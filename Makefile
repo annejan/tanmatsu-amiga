@@ -1,3 +1,14 @@
+# Amiga 500 for the Tanmatsu and the Konsool: esp32ami's Amiga 500.
+#
+#   make build DEVICE=tanmatsu [RELEASE=1]     patches core/ first (tools/get-core.sh)
+#   make install DEVICE=tanmatsu [RELEASE=1]   into AppFS, over badgelink
+#   make install-sd DEVICE=tanmatsu [RELEASE=1]  onto the SD card, over badgelink
+#   make uninstall-appfs                       the launcher's AppFS copy away (after install-sd)
+#   make run DEVICE=tanmatsu
+#   make hosttest                              the PC checks (hosttest/; make build first)
+#
+# The app goes on the badge over badgelink, not over a serial port.
+
 # Device parameters
 DEVICE ?= tanmatsu
 PORT ?= /dev/ttyACM0
@@ -5,8 +16,16 @@ PORT ?= /dev/ttyACM0
 # Application metadata (see metadata/metadata.json)
 APP_SLUG ?= com.annejan.amiga
 APP_TITLE ?= Amiga 500
-APP_REVISION ?= 1
+# The revision: metadata/metadata.json's (the launcher keeps an AppFS copy
+# of an app from the app repository until its revision changes)
+APP_REVISION ?= $(shell sed -n 's/^ *"revision": *\([0-9]*\).*/\1/p' metadata/metadata.json)
+APP_EXECUTABLE ?= amiga500.bin
 APP_DIR ?= /int/apps/$(APP_SLUG)
+
+# badgelink: a clone of esp32-component-badgelink with its tools installed
+# (make badgelink), or BADGELINK=<another clone>
+BADGELINK ?= badgelink
+BADGELINK_TOOLS := $(abspath $(BADGELINK))/tools
 
 # Build parameters
 # RELEASE=1: no log, crash report or other debugging aids (sdkconfigs/release
@@ -59,6 +78,11 @@ export IDF_GITHUB_ASSETS
 .PHONY: all
 all: build
 
+# The emulator: copies of the submodules' components with patches/ applied
+.PHONY: core
+core:
+	tools/get-core.sh
+
 # Badgelink
 .PHONY: badgelink
 badgelink:
@@ -66,54 +90,70 @@ badgelink:
 	git clone https://github.com/badgeteam/esp32-component-badgelink.git badgelink
 	cd badgelink/tools; ./install.sh
 
+.PHONY: check-badgelink
+check-badgelink:
+	if [ ! -x "$(BADGELINK_TOOLS)/badgelink.sh" ]; then \
+		echo "No badgelink in $(BADGELINK): run make badgelink, or give BADGELINK=<a clone>" >&2; exit 1; \
+	fi
+
 .PHONY: install
 install: build install-metadata
-	cd badgelink/tools; ./badgelink.sh appfs upload $(APP_SLUG) "$(APP_TITLE)" $(APP_REVISION) ../../$(BUILD)/application.bin
+	cd "$(BADGELINK_TOOLS)"; ./badgelink.sh appfs upload $(APP_SLUG) "$(APP_TITLE)" $(APP_REVISION) $(abspath $(BUILD))/application.bin
 
 # Install on the SD card instead of in AppFS. The launcher lists the app from
 # $(SD_APP_DIR) and copies the binary into AppFS when it starts; with
 # "Auto-cleanup AppFS" on, it makes room by removing such a copy of another
 # app. BIN= names another binary, such as a release download. "fs mkdir" on
 # a folder that exists makes badgelink time out, hence "fs stat" first.
-# After a new binary on the card: "appfs delete $(APP_SLUG)", or the launcher
-# starts the old copy.
+# The launcher does not replace a copy that is in AppFS already: after a new
+# binary on the card, make uninstall-appfs, or the launcher starts the old
+# copy.
 SD_APP_DIR ?= /sd/apps/$(APP_SLUG)
-APP_EXECUTABLE ?= amiga500.bin
 BIN ?= $(BUILD)/application.bin
 .PHONY: install-sd
-install-sd: $(if $(filter $(BUILD)/application.bin,$(BIN)),build)
-	cd badgelink/tools; \
+install-sd: $(if $(filter $(BUILD)/application.bin,$(BIN)),build) check-badgelink
+	cd "$(BADGELINK_TOOLS)"; \
 	for dir in /sd/apps $(SD_APP_DIR); do \
 		./badgelink.sh fs stat $$dir > /dev/null 2>&1 || ./badgelink.sh fs mkdir $$dir; \
 	done; \
 	for f in metadata.json icon16.png icon32.png icon64.png; do \
-		./badgelink.sh fs upload $(SD_APP_DIR)/$$f ../../metadata/$$f; \
+		./badgelink.sh fs upload $(SD_APP_DIR)/$$f $(CURDIR)/metadata/$$f; \
 	done; \
 	./badgelink.sh fs upload $(SD_APP_DIR)/$(APP_EXECUTABLE) $(abspath $(BIN))
 
-# uae4all's own pictures and colours, which it reads from the card.
-.PHONY: install-data
-install-data:
-	cd badgelink/tools; \
-	for dir in /sd/amiga /sd/amiga/data; do \
-		./badgelink.sh fs stat $$dir > /dev/null 2>&1 || ./badgelink.sh fs mkdir $$dir; \
+# Removes the AppFS copy and the metadata in $(APP_DIR) of "make install" (or
+# of an older version). The app on the SD card stays; the launcher copies
+# it into AppFS again when it starts it.
+.PHONY: uninstall-appfs
+uninstall-appfs: check-badgelink
+	cd "$(BADGELINK_TOOLS)"; \
+	./badgelink.sh appfs delete $(APP_SLUG) || true; \
+	for f in metadata.json icon16.png icon32.png icon64.png; do \
+		./badgelink.sh fs delete $(APP_DIR)/$$f || true; \
 	done; \
-	for f in text.bmp background.bmp window.bmp splash.bmp colors.txt; do \
-		./badgelink.sh fs upload /sd/amiga/data/$$f ../../components/amiga/uae4all/data/$$f; \
-	done
+	./badgelink.sh fs rmdir $(APP_DIR) || true
 
 .PHONY: install-metadata
-install-metadata:
-	cd badgelink/tools; \
+install-metadata: check-badgelink
+	cd "$(BADGELINK_TOOLS)"; \
 	./badgelink.sh fs mkdir $(APP_DIR) || true; \
-	./badgelink.sh fs upload $(APP_DIR)/metadata.json ../../metadata/metadata.json; \
-	./badgelink.sh fs upload $(APP_DIR)/icon16.png ../../metadata/icon16.png; \
-	./badgelink.sh fs upload $(APP_DIR)/icon32.png ../../metadata/icon32.png; \
-	./badgelink.sh fs upload $(APP_DIR)/icon64.png ../../metadata/icon64.png
+	for f in metadata.json icon16.png icon32.png icon64.png; do \
+		./badgelink.sh fs upload $(APP_DIR)/$$f $(CURDIR)/metadata/$$f; \
+	done
 
 .PHONY: run
-run:
-	cd badgelink/tools; ./badgelink.sh start $(APP_SLUG)
+run: check-badgelink
+	cd "$(BADGELINK_TOOLS)"; ./badgelink.sh start $(APP_SLUG)
+
+# The PC checks of the core, the port's plain-C parts and the menu (hosttest/).
+# They use PAX as an ESP-IDF build fetched it into managed_components/.
+.PHONY: hosttest
+hosttest: core
+	if [ ! -d managed_components/robotman2412__pax-gfx ]; then \
+		echo "No managed_components/robotman2412__pax-gfx: make build DEVICE=tanmatsu first (it fetches PAX)" >&2; \
+		exit 1; \
+	fi
+	$(MAKE) -C hosttest -j8
 
 # Preparation
 
@@ -184,7 +224,7 @@ clean:
 
 .PHONY: fullclean
 fullclean: clean
-	rm -rf build
+	rm -rf build core hosttest/build
 	rm -f sdkconfig_*
 	rm -f sdkconfig
 	rm -f sdkconfig.old
@@ -200,11 +240,11 @@ checkbuildenv:
 # Building
 
 .PHONY: build
-build: check-sdk icons checkbuildenv
+build: check-sdk icons checkbuildenv core
 	source "$(IDF_SOURCE)" >/dev/null && idf.py $(IDF_PARAMS) build
 
 .PHONY: reconfigure
-reconfigure: check-sdk checkbuildenv
+reconfigure: check-sdk checkbuildenv core
 	source "$(IDF_SOURCE)" >/dev/null && idf.py $(IDF_PARAMS) reconfigure
 
 # Hardware
@@ -302,7 +342,9 @@ main/fat/icons/%.png: main/static/icons/%.svg
 .PHONY: buildall
 buildall:
 	$(MAKE) build DEVICE=tanmatsu
+	$(MAKE) build DEVICE=tanmatsu RELEASE=1
 	$(MAKE) build DEVICE=konsool
+	$(MAKE) build DEVICE=konsool RELEASE=1
 
 # Vscode
 .PHONY: vscode

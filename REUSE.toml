@@ -1,21 +1,22 @@
 version = 1
 
-# Amiga 500 for Tanmatsu: the emulator is uae4all, under the GNU General
-# Public License. The port is under the GPL version 3 or later, and so is the
-# app as a whole. The root LICENSE file explains this and has the text.
-# Source files carry their own SPDX headers; this file covers the rest.
+# Amiga 500 for Tanmatsu. The emulator is esp32ami with esp32emu's Musashi,
+# under the MIT licence. The port is under the GPL version 3 or later, and
+# so is the app as a whole. The root LICENSE file explains this and has the
+# text. Source files carry their own SPDX headers; this file covers the rest.
 #
 # When more than one entry matches a file, the last one counts. So the
 # entries go from the whole to the part.
 
-# The app, its build glue and its metadata. The port's files in
-# components/amiga/port carry their own SPDX headers.
+# The app, its build glue, its checks and its metadata. The port's files in
+# components/port carry their own SPDX headers.
 [[annotations]]
 path = [
     "main/**",
     "metadata/**",
-    "components/amiga/**",
+    "components/port/**",
     "tools/**",
+    "hosttest/**",
     "README.md",
     "REUSE.toml",
     ".gitmodules",
@@ -39,67 +40,97 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
 SPDX-License-Identifier = "CC0-1.0"
 
-# The SDL 1.2 headers, from sdl12-compat.
+# Changes to esp32ami and esp32emu (MIT), applied by tools/get-core.sh to
+# copies in core/: under the licence of the code they change. 20-* is the
+# tune series, 30-*, 31-* the hang fixes and 40-* a display fix;
+# hosttest/ref holds the hang fixes as first written, for the PC comparison.
 [[annotations]]
-path = "components/amiga/shim/**"
+path = ["patches/**", "hosttest/ref/**"]
 precedence = "override"
-SPDX-FileCopyrightText = "1997-2026 Sam Lantinga"
-SPDX-License-Identifier = "Zlib"
-
-# uae4all, a git submodule: https://codeberg.org/rofl0r/uae4all
-# UAE's README (docs/README) says "the GNU General Public License" and names
-# no version; the text that comes with it is version 2 (docs/COPYING), whose
-# section 9 then lets you choose any version.
-[[annotations]]
-path = "components/amiga/uae4all/**"
-precedence = "override"
-SPDX-FileCopyrightText = ["1995-2001 Bernd Schmidt and the UAE authors", "2005-2006 Chui and the uae4all authors"]
-SPDX-License-Identifier = "GPL-2.0-or-later"
-
-# The LZMA SDK 4.63 inside uae4all: public domain (7zVersion.h).
-[[annotations]]
-path = "components/amiga/patches/uae4all-*.patch"
-precedence = "override"
-SPDX-FileCopyrightText = ["1995-2001 Bernd Schmidt and the UAE authors", "2005-2006 Chui and the uae4all authors", "2026 Anne Jan Brouwer"]
-SPDX-License-Identifier = "GPL-2.0-or-later"
-
-[[annotations]]
-path = "components/amiga/uae4all/src/lib7z/**"
-precedence = "override"
-SPDX-FileCopyrightText = "Igor Pavlov"
-SPDX-License-Identifier = "LZMA-SDK-9.11-to-9.20"
-
-# The FAME 68000 core inside uae4all. Its files name their authors and no
-# licence. The app does not build them: Musashi takes their place.
-[[annotations]]
-path = "components/amiga/uae4all/src/m68k/fame/**"
-precedence = "override"
-SPDX-FileCopyrightText = ["Stephane Dallongeville", "2006-2009 Oscar Orallo Pelaez"]
-SPDX-License-Identifier = "LicenseRef-FAME-no-licence-statement"
-
-# Musashi, a git submodule: https://github.com/kstenerud/Musashi
-[[annotations]]
-path = "components/amiga/Musashi/**"
-precedence = "override"
-SPDX-FileCopyrightText = "1998-2019 Karl Stenerud"
+SPDX-FileCopyrightText = ["2026 Robert Lucencic", "2026 Anne Jan Brouwer"]
 SPDX-License-Identifier = "MIT"
 
-# SoftFloat 2b inside Musashi (as MAME packaged it), for the 68040's FPU.
-# The app does not build it.
+# esp32ami, a git submodule: https://github.com/rlucencic/esp32ami
+# (its LICENSE: MIT). Its files carry no headers of their own.
 [[annotations]]
-path = "components/amiga/Musashi/softfloat/**"
+path = "external/esp32ami/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Robert Lucencic"
+SPDX-License-Identifier = "MIT"
+
+# esp32emu, a git submodule: https://github.com/rlucencic/esp32emu
+# (its LICENSE: MIT). The app builds only its musashi and emudbg components.
+# Its files carry no headers of their own, except ESP-IDF's (below).
+[[annotations]]
+path = "external/esp32emu/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Robert Lucencic"
+SPDX-License-Identifier = "MIT"
+
+# ESP-IDF's esp_lcd and fatfs, changed, in esp32emu (its README: Apache 2.0).
+# The source files carry Espressif's SPDX headers; this covers the rest.
+# The app does not build them.
+[[annotations]]
+path = ["external/esp32emu/components/esp_lcd/**", "external/esp32emu/components/fatfs/**", "external/esp32emu/idf6/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2015-2026 Espressif Systems (Shanghai) CO LTD", "2026 Robert Lucencic"]
+SPDX-License-Identifier = "Apache-2.0"
+
+# ChaN's FatFs inside those (the licence in ff.c's header: one clause,
+# BSD-1-Clause). The app does not build it.
+[[annotations]]
+path = [
+    "external/esp32emu/components/fatfs/src/**",
+    "external/esp32emu/components/fatfs/port/**",
+    "external/esp32emu/idf6/fatfs/src/**",
+    "external/esp32emu/idf6/fatfs/port/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2022 ChaN"
+SPDX-License-Identifier = "BSD-1-Clause"
+
+# Musashi in esp32emu: https://github.com/kstenerud/Musashi (MIT, see
+# musashi/readme.txt), from Matt Evans' fork (https://github.com/evansm7/Musashi,
+# esp32emu's musashi/README.md), with esp32emu's changes (MIT).
+[[annotations]]
+path = "external/esp32emu/components/musashi/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["1998-2019 Karl Stenerud", "Matt Evans", "2026 Robert Lucencic"]
+SPDX-License-Identifier = "MIT"
+
+# The DSP56001's ROM tables in esp32emu, transcribed from Motorola's data
+# sheet; the bootstrap listing in it is "(C) Copyright 1986 Motorola Inc."
+# (see the file's header). esp32emu gives the file under MIT. The app does
+# not build it.
+[[annotations]]
+path = "external/esp32emu/components/dsp56k/dsp56k_rom.c"
+precedence = "override"
+SPDX-FileCopyrightText = ["1986 Motorola Inc.", "2026 Robert Lucencic"]
+SPDX-License-Identifier = "MIT"
+
+# SoftFloat 2b inside Musashi (as MAME packaged it), for the FPU. The app
+# does not build it: it has no FPU (CONFIG_M68K_NO_FPU, patch 11).
+[[annotations]]
+path = "external/esp32emu/components/musashi/musashi/softfloat/**"
 precedence = "override"
 SPDX-FileCopyrightText = "John R. Hauser"
 SPDX-License-Identifier = "LicenseRef-SoftFloat-2b"
 
-# ESP-IDF v6.0.2's PPA driver, with L8 blend input added
-# (components/esp_driver_ppa/src/ppa_blend.c), from tanmatsu-descent. Its
-# sources carry their own SPDX headers.
+# emu8950 in esp32emu: https://github.com/digital-sound-antiques/emu8950
+# (its LICENSE: MIT). The app does not build it.
 [[annotations]]
-path = "components/esp_driver_ppa/**"
-precedence = "closest"
-SPDX-FileCopyrightText = "2023-2026 Espressif Systems (Shanghai) CO LTD"
-SPDX-License-Identifier = "Apache-2.0"
+path = "external/esp32emu/components/emu8950/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2001-2020 Mitsutaka Okazaki"
+SPDX-License-Identifier = "MIT"
+
+# The Gallant font, from NetBSD, in esp32emu's terminal (its header: the
+# BSD licence with three clauses). The app does not build it.
+[[annotations]]
+path = "external/esp32emu/components/term/gallant12x22.c"
+precedence = "override"
+SPDX-FileCopyrightText = ["1992, 1993 The Regents of the University of California", "2026 Robert Lucencic"]
+SPDX-License-Identifier = "BSD-3-Clause"
 
 # USB mice, gamepads and keyboards: konsool-HID's badge_hid, as in
 # tanmatsu-descent. Its sources carry their own SPDX headers.

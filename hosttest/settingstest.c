@@ -1,0 +1,122 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Checks components/port/settings.c: the defaults, a file written and read
+// again, and damaged or strange files.
+
+#include <stdio.h>
+#include <string.h>
+
+#include "drawrate.h"
+#include "settings.h"
+
+static int failed, checks;
+
+#define CHECK(cond, what)                                   \
+    do {                                                    \
+        checks++;                                           \
+        if (!(cond)) {                                      \
+            failed++;                                       \
+            printf("FAIL: %s (line %d)\n", what, __LINE__); \
+        }                                                   \
+    } while (0)
+
+int main(int argc, char** argv) {
+    settings_t s, t;
+    settings_defaults(&s);
+    CHECK(s.kick[0] == '\0' && s.df0[0] == '\0' && s.chip_kb == 512 && s.slow_kb == 512, "defaults: memory");
+    CHECK(strcmp(s.view, "pal") == 0 && s.draw == DRAW_AUTO && s.volume == 100, "defaults: view, draw auto, volume");
+
+    strcpy(s.kick, "kick13.rom");
+    strcpy(s.df0, "Workbench 1.3 (disk 1).adf");
+    s.chip_kb = 1024;
+    s.slow_kb = 0;
+    strcpy(s.view, "wide");
+    s.draw   = 4;
+    s.volume = 35;
+    char text[1024];
+    int  n = settings_format(&s, text, sizeof(text));
+    CHECK(n > 0 && (size_t)n < sizeof(text), "formats");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, text) == 8, "all eight read back");
+    CHECK(memcmp(&s, &t, sizeof(s)) == 0, "the same after a round");
+    // auto: written as "auto", read back
+    s.draw = DRAW_AUTO;
+    n      = settings_format(&s, text, sizeof(text));
+    CHECK(strstr(text, "\ndrawrate=auto\n") != NULL, "drawrate=auto in the file");
+    CHECK(strstr(text, "\ndraw=") == NULL, "no old draw= in the file");
+    settings_defaults(&t);
+    t.draw = 2;
+    CHECK(settings_parse(&t, text) == 8 && t.draw == DRAW_AUTO, "drawrate=auto read back");
+    s.draw = 1;
+    n      = settings_format(&s, text, sizeof(text));
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, text) == 8 && t.draw == 1, "drawrate=1 read back: every frame");
+    s.draw = 4;
+    // A file of 0.2.0 (draw=1, 2 or 4). That app wrote draw=1 at every
+    // start, also when nobody chose it: draw=1 gives auto
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "draw=1\n") == 1 && t.draw == DRAW_AUTO, "an old file's draw=1: auto");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "draw=2\n") == 1 && t.draw == 2, "an old file's draw=2");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "draw=4\n") == 1 && t.draw == 4, "an old file's draw=4");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "# Amiga 500: the last choices (the app writes this file)\nkick=kick.rom\ndf0=\ndf1=\n"
+                             "chip=512\nslow=512\nview=pal\ndraw=1\nvolume=100\n") == 8 &&
+              t.draw == DRAW_AUTO,
+          "a whole file of 0.2.0 with draw=1: auto");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "kick=kick.rom\nvolume=50\n") == 2 && t.draw == DRAW_AUTO,
+          "a file without draw: auto");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "drawrate=0\ndrawrate=Auto\ndrawrate=\ndraw=auto\ndraw=0\n") == 0 && t.draw == DRAW_AUTO,
+          "drawrate=0, Auto, empty, draw=auto, draw=0: not used");
+
+    // Bad values are left out; the rest is read
+    settings_defaults(&t);
+    int used = settings_parse(&t, "kick=../../etc/kick.rom\r\ndf0=a.adf\r\nchip=768\nslow=256\ndraw=3\nvolume=101\n"
+                                  "view=\nnoise\n# comment=1\nunknown=2\ndf1=b.adf");
+    CHECK(used == 2, "two good lines of nine");
+    CHECK(t.kick[0] == '\0', "a name with a folder is not used");
+    CHECK(strcmp(t.df0, "a.adf") == 0 && strcmp(t.df1, "b.adf") == 0, "CR LF and no newline at the end");
+    CHECK(t.chip_kb == 512 && t.slow_kb == 512 && t.draw == DRAW_AUTO && t.volume == 100 && strcmp(t.view, "pal") == 0,
+          "bad numbers keep the defaults");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "df0=\n") == 1 && t.df0[0] == '\0', "df0= is an empty drive");
+    char longname[200];
+    memset(longname, 'x', sizeof(longname));
+    memcpy(longname, "kick=", 5);
+    longname[sizeof(longname) - 1] = '\0';
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, longname) == 0 && t.kick[0] == '\0', "a name too long is left out");
+    CHECK(settings_parse(&t, "") == 0 && settings_parse(&t, NULL) == 0, "nothing");
+
+    // Through a file
+    if (argc > 1) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/amiga500.cfg", argv[1]);
+        remove(path);
+        settings_defaults(&t);
+        CHECK(!settings_load(&t, path), "no file: false");
+        CHECK(settings_save(&s, path), "saves");
+        settings_defaults(&t);
+        CHECK(settings_load(&t, path) && memcmp(&s, &t, sizeof(s)) == 0, "loads what was saved");
+        FILE* f = fopen(path, "w");
+        if (f != NULL) {
+            fputs("\x01\x02 not a setting\n", f);
+            fclose(f);
+        }
+        settings_defaults(&t);
+        CHECK(!settings_load(&t, path), "a file with no setting in it: false");
+        f = fopen(path, "w");
+        if (f != NULL) {
+            fclose(f);
+        }
+        CHECK(!settings_load(&t, path), "an empty file: false");
+        remove(path);
+    }
+
+    printf("settingstest: %d checks, %d failed\n", checks, failed);
+    return failed ? 1 : 0;
+}

@@ -1,83 +1,439 @@
 # Amiga 500 for Tanmatsu
 
-An Amiga 500 on the [Tanmatsu](https://tanmatsu.cloud) and the Konsool, the
-ESP32-P4 badges of badge.team: the OCS chipset with 1 MB of chip RAM, sound,
-a joystick on the arrow keys and the badge's keyboard as the Amiga's.
+An Amiga 500 on the [Tanmatsu](https://tanmatsu.cloud), the ESP32-P4 badge
+of badge.team. It has a 68000, the OCS chipset (with the ECS Agnus for 1 MB
+of chip RAM), PAL, sound, two floppy drives, a joystick on the arrow keys
+and the badge's keyboard as the Amiga's keyboard. There is a build for the
+Konsool too, but nobody has run it on a Konsool (see below).
 
-The emulator is [uae4all](https://codeberg.org/rofl0r/uae4all) with the
-[Musashi](https://github.com/kstenerud/Musashi) 68000 core, both as
-unchanged git submodules. This repository adds the code between the two
-(`components/amiga/glue/`), the badge's platform layer
-(`components/amiga/port/`) and one patch to uae4all's blitter
-(`components/amiga/patches/`), which the build applies to copies of three
-files: without it, filled vector objects show as outlines or not at all.
+The emulator is Robert Lucencic's
+[esp32ami](https://github.com/rlucencic/esp32ami), with the
+[Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
+as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
+unchanged git submodules. The build applies six patches to copies of them
+(see [The emulator and the patches](#the-emulator-and-the-patches)).
 
-Status: it boots Kickstart 1.3 and 3.1 on a Tanmatsu and plays a demo with
-music. The emulation keeps time; heavy scenes are drawn at 12 to 14 frames a
-second. A USB mouse works. Not tested: the Konsool, a USB keyboard or gamepad. Not there
-yet: more memory than 1 MB of chip RAM (disks that want 512 KB of chip and
-512 KB of other RAM do not run), a second drive, saved states.
+Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
+to 14 pictures a second. Version 0.2.0 uses esp32ami. It keeps the
+emulation at 50 frames a second, and the panel shows up to 44 pictures a
+second. esp32ami also has the second drive and 512 KB of slow RAM.
+
+## Status
+
+Measured on a Tanmatsu with the debug build of the same port (before the
+menu was added), view `pal`, a picture every frame:
+
+| Kickstart, disk, memory | Speed | Core 1 busy | Pictures a second |
+|---|---|---|---|
+| 3.1, Everyway, 1 MB chip | 100 % | 25 to 83 % | up to 44 |
+| 1.3, State of the Art, 512 KB chip + 512 KB slow | 100 % | 27 to 68 % | up to 27 |
+| 3.1, Desert Dream (two disks), 1 MB chip + 512 KB slow | 100 % in 132 of 156 five-second periods; down to 88 % in the heaviest parts, with sound gaps there | up to 100 % | up to 44 |
+
+The figures come from the lines of `figures.txt` after the first line of
+each run.
+
+- After the start there are no sound gaps (`under=0`, `short=0`), except
+  in Desert Dream: there the sound had gaps in 28 of 156 five-second
+  periods. The first line of figures has some gaps: the Kickstart and the
+  disk load then.
+- In view `pal` most frames took less than 20 ms (a frame is 20 ms). The
+  longest frame was 19.4 ms in Everyway with 1 MB chip and 19.8 ms with
+  1 MB chip + 512 KB slow. State of the Art had frames up to 22.7 ms, and
+  Desert Dream up to 28.7 ms in its heaviest parts. In State of the Art
+  the sound stayed without gaps.
+- In the views `overscan` and `lace` (Everyway, 1 MB chip + 512 KB slow)
+  some frames took up to 30 ms. Core 1 was busy up to 85 %. The sound
+  stayed without gaps.
+- About 267 KB of internal RAM stays free.
+- The panel shows at most about 44 pictures a second. The limit is the
+  flip of the two panel buffers, not the emulator. The emulation itself
+  stays at 50 frames a second.
+
+Not tested on a badge yet:
+
+- The menu, the settings file and the start screen with the last choices
+  (they are new in 0.2.0). The PC checks test the menu's logic and its
+  pictures, the keys and the restart.
+- The draw rate `auto` (see [Draw rate](#draw-rate)). The PC checks test
+  its rule on frame times shaped like the ones measured on the badge, not
+  on the badge itself.
+- Patch 40 (see the patch table). The PC checks show that the box is
+  right. The extra time to draw those lines on the badge is not measured.
+- The Konsool. The badge-bsp version that the app uses (2.0.3) has no
+  Konsool target. The Konsool build is the Tanmatsu build with another
+  name, as in most Tanmatsu apps: it compiles, but nobody has run it on a
+  Konsool.
+- The release build. The figures above are from the debug build.
+- A USB keyboard and a USB gamepad. A USB mouse worked with 0.1.0.
+
+Not there: hard disks, saved states, `.adz` and `.dms` images, writing to
+disks. Kickstarts for the A1200, A4000 and CD32 need a 68020; the app tells
+you so and does not start them.
 
 ## What you need
 
-Bring your own: the app has no Kickstart ROM and no disks. On the SD card,
-in the folder `/amiga`:
+The app has no Kickstart ROM and no disks. Put them on the SD card, in the
+folder `/amiga`:
 
-| Path | What |
+| File | What |
 |---|---|
-| `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. A Kickstart is under copyright: use the ROM of your own Amiga, or buy one (Amiga Forever, AmigaOS 3.2). |
-| other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. |
-| `*.adf`, `*.adz` | Disk images |
-| `data/` | uae4all's own pictures: `make install-data` copies them from the submodule |
+| `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. The app shows it first. |
+| `kick13.rom`, other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. |
+| `*.adf` | Disk images. At most 64 files of each kind. |
 
-A Kickstart for the Amiga 1200 (3.1 rev 40.68) needs a 68020 and does not
-start.
+A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
+(for example with Amiga Forever).
+
+The disks are always read only. The app opens no disk image for writing. A
+program that saves to disk tells you that the disk is write protected.
+
+The app writes these files in the same folder:
+
+| File | What |
+|---|---|
+| `amiga500.cfg` | The last choices: Kickstart, disks, memory, view, draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
+| `log.txt`, `log.old.txt` | The debug build's log, of this run and the run before. It holds the crash report of the run before, if there was a crash. |
+
+## Starting
+
+With last choices whose Kickstart is still on the card, the app shows them.
+Choose "Start" to start with them, or "Choose again".
+
+To choose again, the app asks in turn:
+
+1. Which Kickstart (only with more than one).
+2. Which disk in DF0 ("(none)" is the last line).
+3. Which disk in DF1 ("(none)" is the first line).
+4. How much memory: 512 KB chip + 512 KB slow (an A500 with the trapdoor
+   card), 1 MB chip, or 1 MB chip + 512 KB slow.
+
+Each list starts on the last choice. Up and Down choose. Enter goes to the
+next question; on the last one it starts the Amiga. Esc or the power button
+goes back to the launcher.
 
 ## Keys
 
+The app's own keys go with the logo key: the meta key with the badger or
+the Nicolai Electronics logo on it. The Fn key does the same. The purple
+diamond key is not used. "logo+F" means: hold the logo key (or Fn), and
+press F.
+
 | Key | On the Amiga |
 |---|---|
-| The keyboard | The Amiga's keyboard |
-| Arrow keys | Joystick in port 2 (and the cursor keys) |
-| Left space | The joystick's button |
-| Middle and right space | Space |
-| Logo key | Left Amiga |
-| Fn + Alt | Right Amiga |
-| Fn + F1 to F4 | F7 to F10 |
-| Fn + Backspace, Fn + Tab | Del, Help |
-| Fn + up | Full speed while held |
-| Volume keys | Speaker volume |
-| Power button | The menu: back, another disk in DF0, reset, leave. Twice: leave at once. |
+| The keyboard | The Amiga's keys, by position |
+| Arrow keys | The joystick in port 2, and the cursor keys |
+| Left space | The joystick's fire button |
+| logo+left space | The left mouse button |
+| Middle space | Space |
+| logo+middle space | The right mouse button |
+| Right space | Space |
+| logo+left Alt | Left Amiga |
+| logo+right Alt | Right Amiga |
+| logo+F1, F2, F3, F4 | F7, F8, F9, F10 |
+| logo+Tab | Help |
+| logo+Backspace | Del |
+| logo+right Shift | Caps Lock |
+| Volume keys | The volume of the speaker |
+| Power button | The menu |
+| Power button twice (within 1.5 s) | Back to the launcher |
+| logo+M, logo+Esc | The menu |
+| logo+F | The speed figures on the screen, on or off |
+| logo+D | The draw rate: auto, every frame, every 2nd frame, every 4th frame |
+| logo+V | The next view |
+| logo+R | Reset the Amiga |
+| logo+N | The next disk image into DF0 |
 
-A USB mouse is the Amiga's mouse in port 1.
+Esc alone is the Amiga's Esc. Caps Lock latches, as on the Amiga: press
+logo+right Shift once to set it, and once more to release it.
+
+Amiga + a letter: hold the logo key, press Alt (the Amiga key), then the
+letter. While an Amiga key is down, logo + a letter goes to the Amiga, not
+to the app. So Left Amiga + N puts the Workbench in front, and does not
+change the disk; Left Amiga + M does not open the menu.
+
+The badge's keyboard has no Caps Lock, F11, Insert or Delete. On a USB
+keyboard they work: Caps Lock is Caps Lock, F11 and Insert give Help, and
+Delete gives Del.
+
+A USB mouse is the Amiga's mouse in port 1. A USB gamepad is the joystick
+in port 2.
+
+## The menu
+
+The power button, logo+M or logo+Esc opens the menu. The Amiga stops
+between two frames while the menu is open. The sound is silent. The keys
+that were down are let go, so no key stays down on the Amiga.
+
+Two presses of the power button within 1.5 seconds go back to the launcher.
+After the menu closes, the next press opens the menu again.
+
+| Line | What it does |
+|---|---|
+| Back to the Amiga | The Amiga goes on where it stopped. |
+| DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
+| Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
+| Kickstart | Choose another Kickstart. The Amiga restarts. |
+| Memory | Choose other memory. The Amiga restarts. |
+| View | How the picture fills the screen (Left and Right). |
+| Draw | The draw rate: auto, every frame, every 2nd, every 4th (Left and Right). |
+| Volume | The volume of the speaker, in steps of 5 % (Left and Right). |
+| Figures | The speed figures on the screen, on or off (Left and Right). |
+| Leave to the launcher | Back to the launcher. |
+
+A restart (Kickstart or memory) loses what the Amiga was doing. The menu
+asks first: Enter restarts, Esc goes back. The disks stay in the drives.
+
+In the menu: Up and Down choose, Left and Right change a value, Enter (or a
+space bar) does it, Esc (or Backspace) goes back one page. On the pages
+with the disks, the Kickstarts and the memory, Left goes back too, and `*`
+marks the one in use now. The bottom lines show the keys of each page. The
+power button leaves to the launcher. The menu saves the choices to
+`amiga500.cfg` when it closes.
+
+## Views
+
+esp32ami makes a picture of 720 x 568. The views put it on the 800 x 480
+panel:
+
+| View | From the picture | On the panel |
+|---|---|---|
+| pal (the default) | 256 lines, 720 wide | 720 x 480 |
+| overscan | all 284 lines | 675 x 479 |
+| wide | 256 lines, the middle 640 columns | 800 x 480 |
+| lace | both fields, 512 lines | 720 x 480 |
+| plain | 240 lines, each line two times, no scaling | 720 x 480 |
+
+If a view shows nothing or garbage, press logo+V until you get `plain`.
+
+## Draw rate
+
+The emulation (core 1) and the pictures (core 0) use the same memory bus.
+In heavy scenes a picture every frame slows the emulation down: it falls
+behind real time, and the sound has gaps. Fewer pictures give the
+emulation more time.
+
+| Draw rate | Pictures a second (at most) |
+|---|---|
+| auto (the default) | The app chooses every frame, every 2nd or every 4th (below) |
+| every frame | 44 (the panel's limit) |
+| every 2nd frame | 25 |
+| every 4th frame | 12.5 |
+
+To change it, press logo+D or use the menu's "Draw" line. A notice shows
+`draw auto` or `draw 1/2`. The menu shows what auto uses now.
+
+Auto looks at the frames of each half second (25 frames):
+
+- Fewer pictures (every 2nd, then every 4th): the 25 frames took longer
+  than real time, and after 5 or more of them the sound buffer held less
+  than one frame of sound. Without sound: the 25 frames took longer than
+  real time, and 5 or more of them took longer than 20 ms. In the PC
+  model of Desert Dream's heaviest parts this comes within one second.
+- More pictures (one step): no frame was behind, and the frames took at
+  most 17.5 ms on average (7/8 of a frame), for 2 seconds in a row. Or they
+  took at most 12 ms on average for 2 seconds.
+- If the emulation falls behind within 5 seconds after a step to more
+  pictures, auto waits twice as long before the next step (at most 16
+  seconds). This stops a change at every half second. The longer wait is
+  not for the step at 12 ms: that step always comes after 2 seconds. A
+  step that holds 5 seconds sets the wait back to 2 seconds.
+
+The cost is a few additions and comparisons after each frame.
+
+The settings file keeps the choice as `drawrate=auto`, `1`, `2` or `4`.
+A file of 0.2.0 has `draw=1`, `draw=2` or `draw=4`. 0.2.0 wrote `draw=1`
+at every start, also when nobody chose it, so the app reads `draw=1` as
+auto. It reads `draw=2` and `draw=4` as they are.
 
 ## Building
 
+You need ESP-IDF v6.0.2. Put its path in `.IDF_PATH` and the path of its
+tools in `.IDF_TOOLS_PATH`, as in the other Tanmatsu projects.
+
 ```
 git submodule update --init
-make build DEVICE=tanmatsu           # debug build: log in /amiga/log.txt
-make build DEVICE=tanmatsu RELEASE=1 # release build
-make install-sd DEVICE=tanmatsu      # onto the SD card, over badgelink
-make install-data                    # uae4all's pictures, once
+make build DEVICE=tanmatsu            # the debug build: log on the card
+make build DEVICE=tanmatsu RELEASE=1  # the release build
+make build DEVICE=konsool             # the Konsool (not tested)
+make buildall                         # all four
 ```
 
-`make install` puts the app in the badge's AppFS instead. The build needs a
-C compiler for the build machine too: Musashi makes its opcode handlers with
-a small program.
+The build copies the emulator from the submodules to `core/` and applies
+`patches/` there (`tools/get-core.sh`, also `make core`). It does this
+again only when a submodule's commit, a patch or the script changes. The
+submodules stay unchanged. `core/` is not in git.
+
+The app goes on the badge over badgelink, not over a serial port.
+`BADGELINK` is the folder of a badgelink clone (`make badgelink` makes one
+here).
+
+```
+make install-sd DEVICE=tanmatsu [RELEASE=1]  # to /sd/apps/com.annejan.amiga
+make uninstall-appfs                         # then: the launcher's old copy away
+```
+
+Or, into AppFS (this also puts the name and the icons in
+`/int/apps/com.annejan.amiga`):
+
+```
+make install DEVICE=tanmatsu [RELEASE=1]
+make run DEVICE=tanmatsu
+```
+
+The app is `com.annejan.amiga`, its executable `amiga500.bin`, its revision
+2 (0.1.0 had revision 1).
+
+The launcher starts an app from the SD card through a copy in AppFS. It
+makes that copy the first time, and does not replace it when a new binary
+comes on the card. So after each `make install-sd`, run
+`make uninstall-appfs`. It removes the AppFS copy and the files of
+`make install` in `/int/apps/com.annejan.amiga`; the app on the card
+stays. Then start the app from the launcher: the launcher copies the new
+binary into AppFS. (`make run` starts only the copy in AppFS.) This also
+holds when 0.1.0 is on the badge: without `make uninstall-appfs` the
+launcher starts the old uae4all binary.
+
+## The figures
+
+Each line in `figures.txt` covers the 5 seconds before it. A line that
+starts with `#` gives the version, the build, the Kickstart, the memory and
+the disks for the lines after it. The app writes one at the start, and a
+new one after a restart or a disk change.
+
+| Field | Meaning | Good value |
+|---|---|---|
+| `fps`, `speed` | Frames emulated per second; that as % of 50 | 50, 100 |
+| `core1` | % of the time core 1 is in the emulator | below 100 |
+| `maxframe` | The longest frame, in ms | below 20 |
+| `pics` | Pictures on the panel per second | |
+| `draw` | The draw rate in use: `1`, `2`, `4` (a picture every frame, every 2nd, every 4th). `a` before it: the draw rate is auto (`draw=a2`: auto, now every 2nd frame). | |
+| `drawchg` | Changes of the draw rate by auto in the 5 seconds | 0 to 2 |
+| `render`, `ppa`, `blit`, `flipwait` | ms per picture: draw, scale and turn, flip, wait for the flip | |
+| `same` | Pictures per second not drawn, because nothing changed | |
+| `under` | Frames that ended with less than one frame of sound ready | 0 |
+| `short` | Sound blocks the emulator could not fill (silence put in) | 0 |
+| `int`, `psram` | Internal RAM and PSRAM free, in KB | |
+| `stk_*` | Stack left (bytes) of each task | not near 0 |
+| `pc`, `halt` | The 68000's program counter; 1 if it stopped | |
+| `df0` | Tracks read from DF0 | |
+
+`speed=100 under=0` means real time. With auto, a heavy scene shows as
+`draw=a2` or `draw=a4`, `drawchg=1` or `2` at its start, and `speed=100`
+again after it.
+
+The debug build also writes the system log to `log.txt`. After a crash it
+writes a crash report there at the next start. To get source lines from
+the addresses:
+`riscv32-esp-elf-addr2line -pfiaC -e build/tanmatsu/application.elf <addresses>`.
+If no frame comes for 30 seconds (not while the menu is open), the debug
+build writes where each task waits, and restarts.
 
 ## How it is put together
 
-- uae4all's FAME 68000 core is not built. `glue/m68k_intrf_musashi.cpp`
-  gives uae4all the same interface on Musashi.
-- uae4all draws and plays through SDL 1.2. `port/sdl12_*.c` is the part of
-  SDL 1.2 that it uses, on the badge's display, sound and keys (from
-  [tanmatsu-descent](https://github.com/annejan/tanmatsu-descent)).
-- uae4all's start menu is not built. The app asks for the Kickstart and the
-  disk before the emulator starts, and has its own menu on the power button.
+| Folder | What |
+|---|---|
+| `external/esp32ami`, `external/esp32emu` | The emulator, as git submodules |
+| `patches/` | The changes to them (below) |
+| `tools/get-core.sh` | Copies the emulator to `core/` and applies the patches |
+| `components/port/` | The badge side: the tasks, the panel, the sound, the keys, the menu, the settings, the figures |
+| `components/badge_hid/` | USB mice, gamepads and keyboards (from konsool-HID) |
+| `main/main.c` | The start: the SD card, the choices, then `port_run()` |
+| `hosttest/` | Checks on the PC (below) |
+| `metadata/` | The launcher's name, description and icons |
+
+Only esp32emu's `musashi` and `emudbg` components are built, and esp32ami's
+`amiga` component.
+
+| Task | Core | Job |
+|---|---|---|
+| `ami-emu` | 1, alone | `amiga_run_frame()`. Keeps two frames of sound ahead of the speaker. With the draw rate auto, it chooses the draw rate after each frame (`drawrate.c`). Between two frames it changes disks, resets and restarts the Amiga, and stops for the menu. |
+| `ami-pres` | 0 | Draws the view, scales and turns it with the PPA, flips the panel |
+| `ami-snd` | 0 | Sound to the speaker at 44100 Hz |
+| main | 0 | Keys, the menu, the figures |
+| `usb-hid`, `ami-log`, `ami-watch` | 0 | USB mouse and gamepad; the debug build's log writer and stall watch |
+
+## The emulator and the patches
+
+The submodules are at esp32ami `84056d4` and esp32emu `5a234ed`.
+`tools/get-core.sh` copies them with `git archive` and applies the patches
+in name order, with `patch` (or `git apply` if `patch` is not there):
+
+| Patch | What it does | Why |
+|---|---|---|
+| `10-port-esp32ami-component-build.diff` | esp32ami's `amiga` component asks for `esp_timer` itself. It builds the 68EC020 translator only when the CPU is not fixed to a 68000, and defines `AMI_68000_ONLY` with `CONFIG_M68K_68000`. With `CONFIG_M68K_ONE_UNIT` it builds `cpu_unit.c` instead of `mem.c`. | Upstream gets `esp_timer` through its own `main`. An A500 needs only the 68000. |
+| `11-port-esp32emu-musashi-build.diff` | Musashi gets two options in CMake and Kconfig: `CONFIG_M68K_NO_FPU` (no FPU, so SoftFloat is not built; the source side is in patch 20) and `CONFIG_M68K_ONE_UNIT` (the 68000 and the memory in one unit). | Speed and size. An A500 has no FPU. |
+| `20-tune-all-identical-output.diff` | Speed changes: the 68000 fixed at compile time, Musashi and the memory in one unit, faster bus counting, faster blitter loops and drawing. It also has the source side of `CONFIG_M68K_NO_FPU`: FPU and MMU opcodes become line-F exceptions, and `m68kcpu.c` no longer includes `m68kfpu.c`. | Speed. The output stays the same, frame by frame (the PC checks show this). Patch 11 needs it: without it, `m68kcpu.c` still needs SoftFloat. |
+| `30-hang-fix-1-copjmp-read-strobe.diff` | A read of COPJMP1 or COPJMP2 restarts the copper. | 9 Fingers stopped without it. |
+| `31-hang-fix-2-blit-free-slots.diff` | During a blit the 68000 gets the bus slots that the blitter leaves free. | Interference and Desert Dream stopped without it. One line differs from the fix as first written (`hosttest/ref/`), because patch 20 changed that line. |
+| `40-display-bplcon1-mid-line.diff` | A write to BPLCON1 (the scroll delays) while a line is shown changes the words that Denise loads after the write. esp32ami took BPLCON1 once a line, so such a write reached only the next line. A line with such a write is now drawn word by word, as vAmiga draws it (OCS and ECS, lores and hires). Other lines are drawn as before. | The turning box in Kefrens' Desert Dream (about frames 15186 to 16763 on the PC) was a stack of blocks: the copper writes BPLCON1 many times on each line. In the PC checks only the box frames of Desert Dream change; the sound and the 68000 do not change. |
+
+Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
+are the two hang fixes. Patch 40 changes only the picture.
+
+## PC checks
+
+`hosttest/` builds the emulator five times on the PC: as upstream, with the
+speed changes, with the hang fixes as first written, with the app's patches
+before patch 40, and as the app has it.
+It also builds the port's plain-C parts and PAX. It takes PAX from
+`managed_components/`, so run `make build DEVICE=tanmatsu` once first.
+
+```
+make build DEVICE=tanmatsu   # once: fetches PAX
+make hosttest                # builds the checks; runs keystest, statstest, settingstest, menutest, drawtest
+hosttest/run.sh ew1m <kickstart 3.1> <disk.adf> - 1024 0 3000 3000
+P40=1518 hosttest/run.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 512 17000 16247
+hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
+```
+
+- `run.sh` compares each frame's picture, sound and 68000 program counter.
+  The build with the speed changes must equal upstream. The build with
+  the app's patches before patch 40 must equal the build with the hang
+  fixes as first written. The app's build must have the same sound and
+  program counter as the build before patch 40. Its pictures can differ
+  only in a program that writes BPLCON1 while a line is shown. The number
+  of such frames must be `P40` (0 if not given). Desert Dream: `P40=1518`
+  of 17000 frames, all in the box part. The disk
+  images must not change, and the app must refuse all six ways to open
+  them for writing.
+- `keystest`, `statstest`, `settingstest` and `menutest` check the key map,
+  the figures line, the settings file and the menu. `menutest` also draws
+  each page of the menu to `hosttest/build/out/menu-*.png`.
+- `drawtest` checks the rule of the draw rate auto: step by step, and on
+  frame times shaped like the ones measured on the badge (Desert Dream's
+  heavy parts at 88 to 96 %, a heavy part followed by one at full speed,
+  a light scene, a disk load, a scene on the edge, no sound). It runs
+  them through a model of the sound buffer and the pacing, and gives the
+  speed, the sound gaps and the changes with a fixed draw rate and with
+  auto.
+- `restart.sh` checks the menu's restart. With no disk, the picture and
+  the sound after a restart must be the same as after a fresh start, frame
+  by frame. The 68000's program counter can differ in a few frames: some
+  state outlives the restart, and nobody has found where yet. The script
+  gives the number of those frames. With a disk the frames can differ: a
+  drive turns at a slightly different speed each turn, and esp32ami's
+  drive keeps turning through a restart, as a real drive does. Then the
+  disk must still load and the 68000 must not stop.
+
+The checks read the Kickstart ROMs and disk images from where they are.
+None of them is in the repository.
 
 ## Licence
 
-GPL-3.0-or-later as a whole. UAE and uae4all are under the GNU General
-Public License, Musashi under the MIT licence. See `LICENSE` and
-`REUSE.toml`. Amiga and Kickstart are trademarks of their owners; this is
-not an official product.
+The app as a whole is under the GNU General Public License, version 3 or
+later. The port is under that licence. esp32ami, esp32emu, Musashi and the
+patches are under the MIT licence. Some other files have other licences:
+BSD-2-Clause, CC0-1.0, and the Unlicense or CC0-1.0 (in badge_hid). Each
+file says which, or `REUSE.toml` does. Parts of esp32emu that the app does
+not build have other licences again (Apache-2.0, BSD-1-Clause,
+BSD-3-Clause, SoftFloat's); `REUSE.toml` names them. `reuse
+--include-submodules lint` passes.
+
+`LICENSE` has the GNU General Public License, and the MIT and BSD-2-Clause
+texts with the copyright notices of the parts under them. ESP-IDF, the BSP
+and the components they fetch are linked into the app under their own
+licences (Apache-2.0 and BSD-3-Clause among them).
+
+Amiga and Kickstart are trademarks of their owners. This is not an
+official product.

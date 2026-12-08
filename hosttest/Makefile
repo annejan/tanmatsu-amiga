@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# PC checks of the emulator core and the port's plain-C parts.
+#
+#   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
+#                                   the five builds, keystest, statstest,
+#                                   menutest, settingstest and drawtest
+#   hosttest/run.sh ...             see run.sh
+#   hosttest/restart.sh ...         see restart.sh
+#
+# Five builds of esp32ami's core, from source trees mktrees.sh makes in
+# build/src-<name> (from the submodules in external/, at the commits this
+# repository pins):
+#   up     upstream, unchanged (68000 fixed by flags, separate files)
+#   tune   upstream + patches/20 (identical-output series), the app's flags
+#   fix    upstream + ref/hang-fix-original.diff (the hang fixes as written)
+#   pre40  the app's patches before 40 (10, 11, 20, 30, 31), the app's flags
+#   app    core/ as the app builds it: patches 10, 11, 20, 30, 31, 40
+# The front end (hosttest.c) links the port's views.c, overlay.c, stats.c
+# and rofiles.c (the read-only guard) and PAX for the overlay's text.
+# menutest draws the menu's pages with PAX into build/out.
+
+HERE    := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+PROJ    := $(abspath $(HERE)..)
+B       := $(HERE)build
+PORT    := $(PROJ)/components/port
+# PAX as the build fetched it (make build first)
+PAX     ?= $(PROJ)/managed_components/robotman2412__pax-gfx
+CC      := gcc
+WARN    := -Wall -Wextra -Wno-unused-parameter
+BASE    := -O2 -g -DEMUDBG_OFF -DM68K_NO_BUS_ERRORS -DM68K_PROGRAM_READS
+# The app's: the 68000 fixed, no FPU or SoftFloat, Musashi and mem.c in one unit
+APPDEFS := -DAMI_68000_ONLY -DM68K_NO_FPU -DHT_TUNED
+
+PAX_LIB := $(B)/pax/libpax_gfx.a
+PAX_INC := -I$(PAX)/core/include -I$(PAX)/core/src/ptq/src
+
+all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest $(B)/menutest \
+     $(B)/settingstest $(B)/drawtest
+	mkdir -p $(B)/out
+	$(B)/keystest
+	$(B)/statstest $(B)/out/statstest-log.txt
+	$(B)/settingstest $(B)/out
+	$(B)/menutest $(B)/out
+	$(B)/drawtest
+	for f in $(B)/out/menu-*.ppm; do magick "$$f" "$${f%.ppm}.png" && rm -f "$$f"; done
+
+$(B)/.trees: $(HERE)mktrees.sh $(wildcard $(PROJ)/patches/*.diff) $(HERE)ref/hang-fix-original.diff $(PROJ)/core/.patched
+	$(HERE)mktrees.sh
+	touch $@
+
+$(PAX_LIB):
+	cmake -S $(PAX) -B $(B)/pax -DPAX_STATIC=ON -DCMAKE_BUILD_TYPE=Release >/dev/null
+	cmake --build $(B)/pax -j8 --target pax_gfx >/dev/null
+
+# One core build: $(1) name, $(2) source root, $(3) 1 for the one unit, $(4) defines
+define core
+$(1)_AMI  := $(2)/esp32ami/components/amiga
+$(1)_M68K := $(2)/esp32emu/components/musashi
+$(1)_INC  := -I$$($(1)_AMI)/include -I$$($(1)_AMI) -I$$($(1)_M68K) -I$$($(1)_M68K)/musashi -I$$($(1)_M68K)/generated -I$(2)/esp32emu/components/emudbg/include
+$(1)_DEFS := $(BASE) $(4)
+$(B)/ht-$(1): $(B)/.trees $(HERE)hosttest.c $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(PAX_LIB)
+	mkdir -p $(B)/obj-$(1)
+	set -e; cd $(B)/obj-$(1); \
+	srcs="$$$$(ls $$($(1)_AMI)/*.c | grep -v -e '/jit.c$$$$' -e '/jit_rv.c$$$$' -e '/cpu_unit.c$$$$' $(if $(filter 1,$(3)),-e '/mem.c$$$$'))"; \
+	if [ "$(3)" = 1 ]; then srcs="$$$$srcs $$($(1)_AMI)/cpu_unit.c"; \
+	else srcs="$$$$srcs $$($(1)_M68K)/musashi/m68kcpu.c $$($(1)_M68K)/generated/m68kops.c"; fi; \
+	case "$(4)" in *M68K_NO_FPU*) ;; *) srcs="$$$$srcs $$($(1)_M68K)/musashi/softfloat/softfloat.c";; esac; \
+	for s in $$$$srcs $$($(1)_M68K)/musashi/m68kdasm.c $$($(1)_M68K)/m68k_dbg.c $(2)/esp32emu/components/emudbg/emudbg.c; do $(CC) $$($(1)_DEFS) -w $$($(1)_INC) -c $$$$s -o $$$$(basename $$$$s .c).o & done; wait
+	$(CC) $$($(1)_DEFS) $(WARN) -Werror $$($(1)_INC) -I$(PORT) $(PAX_INC) -o $$@ $(HERE)hosttest.c \
+	    $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(B)/obj-$(1)/*.o $(PAX_LIB) \
+	    -Wl,--wrap=fopen -Wl,--wrap=remove -Wl,--wrap=rename -lm -lpthread -lz
+endef
+
+$(eval $(call core,up,$(B)/src-up,0,))
+$(eval $(call core,tune,$(B)/src-tune,1,$(APPDEFS)))
+$(eval $(call core,fix,$(B)/src-fix,0,))
+$(eval $(call core,pre40,$(B)/src-pre40,1,$(APPDEFS)))
+$(eval $(call core,app,$(PROJ)/core,1,$(APPDEFS)))
+
+$(B)/keystest: $(HERE)keystest.c $(PORT)/keys.c $(PORT)/keys.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -I$(PROJ)/core/esp32ami/components/amiga/include -o $@ $(HERE)keystest.c $(PORT)/keys.c
+
+$(B)/statstest: $(HERE)statstest.c $(PORT)/stats.c $(PORT)/stats.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)statstest.c $(PORT)/stats.c
+
+$(B)/menutest: $(HERE)menutest.c $(PORT)/menu.c $(PORT)/menu.h $(PORT)/drawrate.h $(PAX_LIB)
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) $(PAX_INC) -o $@ $(HERE)menutest.c $(PORT)/menu.c $(PAX_LIB) -lm -lpthread
+
+$(B)/settingstest: $(HERE)settingstest.c $(PORT)/settings.c $(PORT)/settings.h $(PORT)/drawrate.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)settingstest.c $(PORT)/settings.c
+
+$(B)/drawtest: $(HERE)drawtest.c $(PORT)/drawrate.c $(PORT)/drawrate.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)drawtest.c $(PORT)/drawrate.c -lm
+
+clean:
+	rm -rf $(B)
+
+.PHONY: all clean

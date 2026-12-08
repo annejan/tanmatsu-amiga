@@ -1,6 +1,6 @@
-[submodule "components/amiga/uae4all"]
-	path = components/amiga/uae4all
-	url = https://codeberg.org/rofl0r/uae4all.git
-[submodule "components/amiga/Musashi"]
-	path = components/amiga/Musashi
-	url = https://github.com/kstenerud/Musashi
+[submodule "external/esp32ami"]
+	path = external/esp32ami
+	url = https://github.com/rlucencic/esp32ami.git
+[submodule "external/esp32emu"]
+	path = external/esp32emu
+	url = https://github.com/rlucencic/esp32emu.git

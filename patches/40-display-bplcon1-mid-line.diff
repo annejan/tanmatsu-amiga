@@ -1,0 +1,266 @@
+# BPLCON1 written while a line is shown: the words Denise loads from then
+# on take the new scroll delays. esp32ami took BPLCON1 once a line, at the
+# bitplane fetch (DDFSTRT), so a write later in the line only reached the
+# next line. Kefrens' Desert Dream turns its "Desert Dream" box with
+# copper writes of BPLCON1 every 4 colour clocks across each line (delays
+# 7-9 per 8 pixels: the box's sides narrow and widen) and new plane
+# pointers each line; each line then showed whole at the previous line's
+# last delay, the box a stack of slabs shifted by up to 15 pixels (the
+# "very blocky" bouncing and rotating block). The writes now go into the
+# line's change list (as colour writes do, at the beam's pixel), and a line
+# with any is drawn word by word (place_words()): each plane word where
+# its delay at load time puts it, a later word over an earlier one, colour
+# 0 in a gap, as vAmiga draws them. OCS and ECS lores and hires lines;
+# AGA and super-hires lines as before. Lines without such a write are
+# drawn as before (Everyway, Workbench 3.1, Kickstart 1.3 and 3.1: the
+# same picture, sound and PC hashes on every frame).
+# Apply from core/ with patch -p1 after 31-hang-fix-2-blit-free-slots.diff.
+# Offered under the MIT terms of the file it changes.
+diff -u a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c
++++ b/esp32ami/components/amiga/display.c
+@@ -88,11 +88,14 @@
+ #define FMODE_BSCAN2    0x4000
+ 
+ /* A colour write: from this pixel of the picture on, colour reg (AGA: of
+- * the 256) is rgb
++ * the 256) is rgb. scroll: a BPLCON1 write instead (rgb its value), for
++ * the words Denise loads from this pixel on (OCS and ECS lores and hires
++ * lines: place_words())
+  */
+ typedef struct {
+     uint16_t x;
+     uint8_t reg;
++    uint8_t scroll;
+     uint32_t rgb;
+ } change_t;
+ 
+@@ -105,6 +108,7 @@
+     uint8_t planes, ncolors;        /* planes 0: no bitplanes on this line */
+     uint16_t words;
+     uint16_t changes;
++    bool scroll;                    /* BPLCON1 written while the line was shown (in change[]) */
+     uint8_t sprites;                /* shown on this line */
+     bool brdsprt;                   /* BPLCON3's BRDSPRT: they show in the border too */
+     uint8_t spr_words;              /* each one's words (16 pixels each) */
+@@ -152,6 +156,7 @@
+     uint16_t data[MAX_WORDS];
+     int changes;
+     change_t change[MAX_CHANGES];
++    bool scroll;                    /* a BPLCON1 write among them */
+     uint32_t late[NCOLORS / 32];    /* colours changed after the log filled */
+     uint32_t late_value[NCOLORS];
+     int ncolors;                    /* 32, AGA 256 */
+@@ -466,6 +471,7 @@
+ {
+     s.fetched = false;
+     s.changes = 0;
++    s.scroll = false;
+     int vstart, vstop, hstart, hstop;
+     diw(&vstart, &vstop, &hstart, &hstop);
+     if (ami.line == 0) {
+@@ -644,7 +650,7 @@
+     /* the same colour again changes nothing */
+     uint32_t now = s.color[reg];
+     for (int j = i - 1; j >= 0; j--) {
+-        if (s.change[j].reg == reg) {
++        if (s.change[j].reg == reg && !s.change[j].scroll) {
+             now = s.change[j].rgb;
+             break;
+         }
+@@ -654,10 +660,33 @@
+         return;
+     }
+     memmove(&s.change[i + 1], &s.change[i], (s.changes - i) * sizeof(change_t));
+-    s.change[i] = (change_t){ (uint16_t)x, (uint8_t)reg, c };
++    s.change[i] = (change_t){ .x = (uint16_t)x, .reg = (uint8_t)reg, .rgb = c };
+     s.changes++;
+ }
+ 
++/* BPLCON1 written after this line's fetch (the copper's writes across the
++ * line: Desert Dream's turning box): the words Denise loads from the
++ * beam's pixel on take the new delays. OCS and ECS only; a log that is
++ * full keeps it for the next line only, as before.
++ */
++static void log_scroll(uint16_t v, int at)
++{
++    if (!s.fetched || ami.aga || v == s.bplcon1 || s.changes == MAX_CHANGES) {
++        return;
++    }
++    int h = at / 2 - ami.line_start / 2;
++    int x = 4 * h + 6 - 2 * FIRST_LORES;
++    x = x < 0 ? 0 : x > PIC_W ? PIC_W : x;
++    int i = s.changes;
++    while (i > 0 && s.change[i - 1].x > x) {
++        i--;
++    }
++    memmove(&s.change[i + 1], &s.change[i], (s.changes - i) * sizeof(change_t));
++    s.change[i] = (change_t){ .x = (uint16_t)x, .scroll = 1, .rgb = v };
++    s.changes++;
++    s.scroll = true;
++}
++
+ void display_write(uint32_t reg, uint16_t v, int at)
+ {
+     if (reg >= 0x180 && reg <= 0x1BE) {
+@@ -720,6 +749,7 @@
+         display_dma_changed(at);
+         break;
+     case 0x102:
++        log_scroll(v, at);
+         s.bplcon1 = v;
+         break;
+     case 0x104:
+@@ -1299,7 +1329,9 @@
+ static void apply_changes(void)
+ {
+     for (int i = 0; i < s.changes; i++) {
+-        set_line_color(s.change[i].reg, s.change[i].rgb);
++        if (!s.change[i].scroll) {
++            set_line_color(s.change[i].reg, s.change[i].rgb);
++        }
+     }
+     for (int w = 0; w < NCOLORS / 32; w++) {
+         while (s.late[w]) {
+@@ -1362,7 +1394,7 @@
+         }
+     }
+     for (int i = 0; i < s.changes; i++) {
+-        h = mix(h, (uint32_t)s.change[i].x << 16 | s.change[i].reg);
++        h = mix(h, (uint32_t)s.change[i].x << 16 | (uint32_t)s.change[i].scroll << 8 | s.change[i].reg);
+         h = mix(h, s.change[i].rgb);
+     }
+     uint32_t key = h | 1;
+@@ -1403,6 +1435,7 @@
+         r->ncolors = (uint8_t)(s.ncolors - 1);
+         r->words = (uint16_t)s.words;
+         r->changes = (uint16_t)s.changes;
++        r->scroll = s.scroll;
+         r->sprites = (uint8_t)nspr;
+         r->brdsprt = brd;
+         r->spr_words = (uint8_t)nw;
+@@ -1492,6 +1525,7 @@
+     uint16_t pix[NCOLORS];          /* a pixel's RGB565 (EHB's halves, BPLAM) */
+     uint16_t shi[32], slo[32];      /* ECS super-hires: each register's upper and lower gun bits */
+     uint32_t ham;
++    uint16_t con1;                  /* the row's BPLCON1 as delays() takes it (0: place_words() placed them) */
+     uint32_t mode;                  /* (tune) aga, ehb, bplam and the colours' number rgb[] and pix[] were made
+                                      * for, bit 31 set (0: for none yet) */
+     const row_t *row;               /* the row in line[] */
+@@ -1555,7 +1589,7 @@
+  */
+ static void delays(const row_t *r, int *d1, int *d2)
+ {
+-    uint16_t c = r->con1;
++    uint16_t c = d.con1;
+     *d1 = (c & 15) << 2;
+     *d2 = ((c >> 4) & 15) << 2;
+     if (d.aga) {
+@@ -1878,9 +1912,11 @@
+     while (x < WIDE_W) {
+         bool changed = false;
+         while (ci < n && 2 * (int)r->change[ci].x <= x) {
+-            set_color(r->change[ci].reg, r->change[ci].rgb);
++            if (!r->change[ci].scroll) {
++                set_color(r->change[ci].reg, r->change[ci].rgb);
++                changed = true;
++            }
+             ci++;
+-            changed = true;
+         }
+         if (changed && !d.aga) {
+             shres_colors();
+@@ -1921,6 +1957,70 @@
+     }
+ }
+ 
++/* A line whose BPLCON1 changed while it was shown (OCS and ECS, lores
++ * or hires): each plane word in odd[] and even[] where Denise put it,
++ * with the delay k it had at the word's k-th pixel (the first such k,
++ * the lowest; else the delay at its last pixel). A word over an earlier
++ * one where they meet, colour 0 in a gap, as vAmiga draws them. The
++ * delays are then in the places: compose() and pf_code() take 0.
++ */
++static void place_words(const row_t *r)
++{
++    static int16_t at[MAX_CHANGES + 1];     /* lores pixel each delay holds from */
++    static uint16_t val[MAX_CHANGES + 1];
++    int n = 1;
++    at[0] = -32768;
++    val[0] = r->con1;
++    for (int i = 0; i < r->changes; i++) {
++        if (r->change[i].scroll) {
++            at[n] = (int16_t)(r->change[i].x / 2 + FIRST_LORES);
++            val[n++] = (uint16_t)r->change[i].rgb;
++        }
++    }
++    bool hires = r->con0 & BPLCON0_HIRES;
++    int words = r->words, step = hires ? 8 : 16, unit = hires ? 2 : 1;
++    memset(d.odd + MARGIN, 0, d.filled);
++    memset(d.even + MARGIN, 0, d.filled);
++    d.filled = words * 16 + 32;
++    d.con1 = 0;
++    for (int g = 0; g < 2; g++) {
++        uint8_t *buf = (g ? d.even : d.odd) + MARGIN;
++        int seg = 0, shift = 4 * g;
++        for (int w = 0; w < words; w++) {
++            int base = r->first + step * w;
++            while (seg + 1 < n && at[seg + 1] <= base) {
++                seg++;
++            }
++            int k = -1, j = seg;
++            for (; j < n; j++) {
++                int a = at[j] > base ? at[j] - base : 0;
++                if (a >= 16) {
++                    break;
++                }
++                int e = j + 1 < n && at[j + 1] - base < 16 ? at[j + 1] - base : 16;
++                int v = (val[j] >> shift) & 15;
++                if (v >= a && v < e) {
++                    k = v;
++                    break;
++                }
++            }
++            if (k < 0) {
++                k = (val[j - 1] >> shift) & 15;
++            }
++            uint32_t px[4] = { 0, 0, 0, 0 };
++            for (int p = g; p < r->planes; p += 2) {
++                uint16_t v = r->data[p * words + w];
++                expanded_t hi = s_p2c[v >> 8], lo = s_p2c[v & 0xFF];
++                px[0] |= hi.lo << p;
++                px[1] |= hi.hi << p;
++                px[2] |= lo.lo << p;
++                px[3] |= lo.hi << p;
++            }
++            memcpy(buf + 16 * w + unit * k, px, sizeof(px));
++        }
++    }
++}
++
+ /* A line, PIC_W pixels or (wide) WIDE_W */
+ static void draw(const row_t *r, uint16_t *out, bool wide, bool narrow)
+ {
+@@ -1953,7 +2053,10 @@
+             }
+         }
+     }
+-    if (r->planes) {
++    d.con1 = r->con1;
++    if (r->planes && r->scroll && !d.aga && !(r->con0 & BPLCON0_SHRES)) {
++        place_words(r);
++    } else if (r->planes) {
+         memset(d.odd + MARGIN, 0, d.filled);
+         memset(d.even + MARGIN, 0, d.filled);
+         int words = r->words;
+@@ -1987,7 +2090,9 @@
+     int ci = 0, x = 0, n = r->changes;
+     while (x < PIC_W) {
+         while (ci < n && (int)r->change[ci].x <= x) {
+-            set_color(r->change[ci].reg, r->change[ci].rgb);
++            if (!r->change[ci].scroll) {
++                set_color(r->change[ci].reg, r->change[ci].rgb);
++            }
+             ci++;
+         }
+         int end = ci < n ? (int)r->change[ci].x : PIC_W;

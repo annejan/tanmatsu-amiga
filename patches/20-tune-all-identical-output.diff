@@ -1,0 +1,1474 @@
+# cumulative: the unmodified clone to all-identical-output (levers 1-7d)
+diff --git a/esp32ami/components/amiga/amiga.c b/esp32ami/components/amiga/amiga.c
+index dd0f41d..50b39b5 100644
+--- a/esp32ami/components/amiga/amiga.c
++++ b/esp32ami/components/amiga/amiga.c
+@@ -182,6 +182,12 @@ bool amiga_init(const amiga_config_t *config)
+         AMI_LOGW("not a Kickstart image (%lu bytes)", (unsigned long)config->kickstart_size);
+         return false;
+     }
++#ifdef AMI_68000_ONLY
++    if (config->model == AMIGA_A1200) {
++        AMI_LOGW("this build has the 68000 only: no A1200");
++        return false;
++    }
++#endif
+     memset(&ami, 0, sizeof(ami));
+     ami.model = config->model;
+     ami.ecs = config->ecs || config->model == AMIGA_A1200;
+@@ -359,14 +365,16 @@ static void run_cpu(int until)
+     }
+     /* (the 68EC020 runs two of its clocks a 68000 one: the remainder kept;
+      * its instruction cache follows CACR as it was) */
+-    if (ami.cpu_shift) {
++    if (AMI_CPU_SHIFT) {
+         mem_cacr(m68k_get_reg(NULL, M68K_REG_CACR));
+     }
+     ami.cpu_running = true;
+-    int used = m68k_execute((until - ami.cycle) << ami.cpu_shift) + ami.cpu_rem;
++    int used = m68k_execute((until - ami.cycle) << AMI_CPU_SHIFT) + AMI_CPU_REM;
+     ami.cpu_running = false;
+-    ami.cycle += used >> ami.cpu_shift;
++    ami.cycle += used >> AMI_CPU_SHIFT;
++#ifndef AMI_68000_ONLY
+     ami.cpu_rem = used & ((1 << ami.cpu_shift) - 1);
++#endif
+ }
+ 
+ static inline int min_int(int a, int b)
+@@ -435,7 +443,7 @@ static void run_line(void)
+         }
+         /* an interrupt raised while the 68000's last bus cycle waited for
+          * the DMA: one more instruction first (mem.c, bus_waited_over()) */
+-        if (ami.ipl > ipl && !ami.cpu_shift && bus_waited_over(next)) {
++        if (ami.ipl > ipl && !AMI_CPU_SHIFT && bus_waited_over(next)) {
+             m68k_set_irq(ipl);
+             run_cpu(ami.cycle + 1);
+             m68k_set_irq(ami.ipl);
+diff --git a/esp32ami/components/amiga/amiga_internal.h b/esp32ami/components/amiga/amiga_internal.h
+index 47e8f80..4dea0ff 100644
+--- a/esp32ami/components/amiga/amiga_internal.h
++++ b/esp32ami/components/amiga/amiga_internal.h
+@@ -146,6 +146,19 @@ typedef struct {
+ 
+ #define EXT_ROM_SIZE    (512 * 1024)    /* the extension ROM's, at $E00000 */
+ 
++/* (tune) AMI_68000_ONLY: an A500/A600-only build, with Musashi's 68000 fixed
++ * at compile time (no M68K_RUNTIME, no M68K_HOST_LOOP, no AMI_JIT). The
++ * 68EC020's branches in the hot paths then fold away; amiga_init() refuses
++ * an A1200.
++ */
++#ifdef AMI_68000_ONLY
++#define AMI_CPU_SHIFT   0
++#define AMI_CPU_REM     0
++#else
++#define AMI_CPU_SHIFT   ami.cpu_shift
++#define AMI_CPU_REM     ami.cpu_rem
++#endif
++
+ extern amiga_t ami;
+ extern cia_t cia[2];
+ 
+@@ -410,7 +423,7 @@ void space_frame(void);                     /* once a frame, from the frame loop
+ static inline int ami_now(void)
+ {
+     extern int m68ki_initial_cycles, m68ki_remaining_cycles;
+-    return ami.cycle + (ami.cpu_running ? (m68ki_initial_cycles - m68ki_remaining_cycles + ami.cpu_rem) >> ami.cpu_shift
++    return ami.cycle + (ami.cpu_running ? (m68ki_initial_cycles - m68ki_remaining_cycles + AMI_CPU_REM) >> AMI_CPU_SHIFT
+                                         : 0);
+ }
+ 
+diff --git a/esp32ami/components/amiga/audio.c b/esp32ami/components/amiga/audio.c
+index 642c9d0..25c4f1b 100644
+--- a/esp32ami/components/amiga/audio.c
++++ b/esp32ami/components/amiga/audio.c
+@@ -258,23 +258,42 @@ static void emit(void)
+     __atomic_store_n(&s_write, s_write + 1, __ATOMIC_RELEASE);
+ }
+ 
+-AMI_HOT void audio_line(void)
++/* (tune) A line in stretches: up to the next byte boundary of a playing
++ * channel (or the line's end) nothing a channel does changes, so the
++ * samples that end inside the stretch need only the two sums; the channels'
++ * counters go down once, at its end. The same steps as before in the same
++ * order: where a byte and a sample end together, the byte first.
++ */
++static void line_in_order(int32_t remaining)
+ {
+-    int32_t remaining = ami_line_cck(ami.line) * 256;
+     while (remaining > 0) {
+-        int32_t step = remaining < au.sample_left ? remaining : au.sample_left;
++        int32_t stretch = remaining;
+         for (int c = 0; c < 4; c++) {
+-            if (au.ch[c].playing && au.ch[c].cnt < step) {
+-                step = au.ch[c].cnt;
++            if (au.ch[c].playing && au.ch[c].cnt < stretch) {
++                stretch = au.ch[c].cnt;
++            }
++        }
++        int32_t out_l = au.ch[0].out + au.ch[3].out, out_r = au.ch[1].out + au.ch[2].out;
++        int32_t left = stretch, sample_left = au.sample_left;
++        for (;;) {
++            int32_t step = left < sample_left ? left : sample_left;
++            au.acc_l += out_l * step;
++            au.acc_r += out_r * step;
++            left -= step;
++            sample_left -= step;
++            if (left <= 0) {
++                break;
+             }
++            /* (a sample ends inside the stretch) */
++            au.sample_left = sample_left;
++            emit();
++            sample_left += au.period;
+         }
+-        au.acc_l += (au.ch[0].out + au.ch[3].out) * step;
+-        au.acc_r += (au.ch[1].out + au.ch[2].out) * step;
+-        remaining -= step;
+-        au.sample_left -= step;
++        au.sample_left = sample_left;
++        remaining -= stretch;
+         for (int c = 0; c < 4; c++) {
+             chan_t *ch = &au.ch[c];
+-            if (ch->playing && (ch->cnt -= step) <= 0) {
++            if (ch->playing && (ch->cnt -= stretch) <= 0) {
+                 next_byte(c);
+             }
+         }
+@@ -285,6 +304,72 @@ AMI_HOT void audio_line(void)
+     }
+ }
+ 
++#define LINE_SAMPLES    8
++
++/* (tune) A line, channel by channel. Without an attached channel (ADKCON's
++ * low byte) none changes what another plays, so their order in time does
++ * not matter: the samples that end in this line are found first, then each
++ * channel adds its level times the clocks to each sample's sum, stepping
++ * through its own bytes. The sums are whole numbers: the same in any
++ * order. A byte that ends where a sample does comes before it, as in
++ * line_in_order(): its new level counts from there on. (With no channel
++ * playing line_in_order() has one stretch to do: left to it.)
++ */
++AMI_HOT void audio_line(void)
++{
++    int32_t total = ami_line_cck(ami.line) * 256;
++    bool playing = au.ch[0].playing | au.ch[1].playing | au.ch[2].playing | au.ch[3].playing;
++    if (!playing || (ami.adkcon & 0xFF) || total / au.period + 2 > LINE_SAMPLES) {
++        line_in_order(total);
++        return;
++    }
++    int32_t end[LINE_SAMPLES], acc[2][LINE_SAMPLES + 1];
++    int n = 0;
++    int32_t t = au.sample_left;
++    acc[0][0] = acc[1][0] = 0;
++    while (t <= total) {
++        end[n++] = t;
++        acc[0][n] = acc[1][n] = 0;
++        t += au.period;
++    }
++    for (int c = 0; c < 4; c++) {
++        chan_t *ch = &au.ch[c];
++        int32_t *a = acc[(c ^ (c >> 1)) & 1];   /* (channels 0 and 3 left, 1 and 2 right) */
++        int32_t pos = 0, out;
++        int k = 0;
++        while (ch->playing && ch->cnt <= total - pos) {
++            int32_t to = pos + ch->cnt;
++            out = ch->out;
++            while (k < n && end[k] <= to) {
++                a[k] += out * (end[k] - pos);
++                pos = end[k++];
++            }
++            a[k] += out * (to - pos);
++            pos = to;
++            next_byte(c);
++        }
++        if (ch->playing) {
++            ch->cnt -= total - pos;
++        }
++        out = ch->out;
++        if (out) {
++            while (k < n) {
++                a[k] += out * (end[k] - pos);
++                pos = end[k++];
++            }
++            a[k] += out * (total - pos);
++        }
++    }
++    for (int k = 0; k < n; k++) {
++        au.acc_l += acc[0][k];
++        au.acc_r += acc[1][k];
++        emit();
++    }
++    au.acc_l += acc[0][n];
++    au.acc_r += acc[1][n];
++    au.sample_left = t - total;
++}
++
+ /* For the web page (another task: plain copies) */
+ void amiga_get_sound(amiga_sound_t *s)
+ {
+diff --git a/esp32ami/components/amiga/blitter.c b/esp32ami/components/amiga/blitter.c
+index 028cdcb..3f1bbdb 100644
+--- a/esp32ami/components/amiga/blitter.c
++++ b/esp32ami/components/amiga/blitter.c
+@@ -182,27 +182,16 @@ static int blit_cookie(void)
+ bool blit_generic;                          /* (host/blit_test.c: blit_area()'s own loop alone) */
+ #endif
+ 
+-static int blit_area(void)
++/* (tune) blit_area()'s own loop: every blit the paths above don't take.
++ * Inline, so that a caller with constant channels, direction, fill and
++ * minterm gets a loop without their tests (the steps and their order are
++ * the same for all: the reads A, B, C, then D's write, word by word).
++ * Chip RAM's base and mask are read once: a blit changes neither.
++ */
++static inline __attribute__((always_inline)) int blit_area_loop(unsigned use, bool desc, bool fill, uint8_t lf)
+ {
+     uint16_t con0 = blit.con0, con1 = blit.con1;
+-#ifndef ESP_PLATFORM
+-    if (!blit_generic)
+-#endif
+-    {
+-        if (con0 == (USEA | USED | 0xF0) && !(con1 & (LINE | IFE | EFE))) {
+-            return blit_copy();
+-        }
+-        if ((con0 & 0x0F00) == USED && ((con0 & 0xFF) == 0x00 || (con0 & 0xFF) == 0xFF) && !(con1 & (IFE | EFE))) {
+-            return blit_const();
+-        }
+-        if ((con0 & 0x0FFF) == (USEA | USEB | USEC | USED | 0xCA) && !(con1 & (DESC | IFE | EFE))) {
+-            return blit_cookie();
+-        }
+-    }
+-    bool desc = con1 & DESC;
+     int ash = con0 >> 12, bsh = con1 >> 12;
+-    uint8_t lf = con0 & 0xFF;
+-    bool fill = (con1 & (IFE | EFE)) != 0;
+     int ex = (con1 & EFE) ? 1 : 0;
+     int inc = desc ? -2 : 2;
+     int32_t mod[4];
+@@ -211,31 +200,33 @@ static int blit_area(void)
+     }
+     uint32_t apt = blit.pt[A], bpt = blit.pt[B], cpt = blit.pt[C], dpt = blit.pt[D];
+     uint16_t adat = blit.dat[A], bdat = blit.dat[B], cdat = blit.dat[C];
+-    uint16_t aold = 0, bold = 0;
++    uint16_t aold = 0, bold = 0, fw = blit.afwm, lw = blit.alwm;
+     uint32_t w = blit.width, h = blit.height;
+-    bool zero = true;
++    uint8_t *const chip = ami.chip;
++    const uint32_t m = ami.chip_mask & ~1u;
++    uint16_t any = 0;
+ 
+     for (uint32_t y = 0; y < h; y++) {
+         int carry = (con1 & FCI) ? 1 : 0;
+         for (uint32_t x = 0; x < w; x++) {
+-            if (con0 & USEA) {
+-                adat = chip_read16(apt);
++            if (use & (USEA >> 8)) {
++                adat = *(const uint16_t *)(chip + (apt & m));
+                 apt += inc;
+             }
+-            if (con0 & USEB) {
+-                bdat = chip_read16(bpt);
++            if (use & (USEB >> 8)) {
++                bdat = *(const uint16_t *)(chip + (bpt & m));
+                 bpt += inc;
+             }
+-            if (con0 & USEC) {
+-                cdat = chip_read16(cpt);
++            if (use & (USEC >> 8)) {
++                cdat = *(const uint16_t *)(chip + (cpt & m));
+                 cpt += inc;
+             }
+             uint16_t am = adat;
+             if (x == 0) {
+-                am &= blit.afwm;
++                am &= fw;
+             }
+             if (x == w - 1) {
+-                am &= blit.alwm;
++                am &= lw;
+             }
+             uint16_t a, b;
+             if (!desc) {
+@@ -254,24 +245,22 @@ static int blit_area(void)
+                 carry = hi >> 8;
+                 d = (uint16_t)((lo & 0xFF) | ((hi & 0xFF) << 8));
+             }
+-            if (d) {
+-                zero = false;
+-            }
+-            if (con0 & USED) {
+-                chip_write16(dpt, d);
++            any |= d;
++            if (use & (USED >> 8)) {
++                *(uint16_t *)(chip + (dpt & m)) = d;
+                 dpt += inc;
+             }
+         }
+-        if (con0 & USEA) {
++        if (use & (USEA >> 8)) {
+             apt += mod[A];
+         }
+-        if (con0 & USEB) {
++        if (use & (USEB >> 8)) {
+             bpt += mod[B];
+         }
+-        if (con0 & USEC) {
++        if (use & (USEC >> 8)) {
+             cpt += mod[C];
+         }
+-        if (con0 & USED) {
++        if (use & (USED >> 8)) {
+             dpt += mod[D];
+         }
+     }
+@@ -282,8 +271,56 @@ static int blit_area(void)
+     blit.dat[A] = adat;
+     blit.dat[B] = bdat;
+     blit.dat[C] = cdat;
+-    blit.zero = zero;
+-    return (int)(w * h) * s_word_cck[(con0 >> 8) & 0xF];
++    blit.zero = any == 0;
++    return (int)(w * h) * s_word_cck[use];
++}
++
++/* (tune) The loop for the blits demos do most, their tests folded away:
++ * A, C and D ascending with a minterm of A's mask and C alone (clear the
++ * mask's shape out of C, or set it: 99% of Everyway's words), and A to D
++ * descending with a fill (State of the Art's polygons: half its words)
++ */
++static int __attribute__((noinline)) blit_acd_asc(uint8_t lf)
++{
++    switch (lf) {
++    case 0x0A: return blit_area_loop(0xB, false, false, 0x0A);
++    case 0xFA: return blit_area_loop(0xB, false, false, 0xFA);
++    case 0xCA: return blit_area_loop(0xB, false, false, 0xCA);
++    case 0xEA: return blit_area_loop(0xB, false, false, 0xEA);
++    case 0x5A: return blit_area_loop(0xB, false, false, 0x5A);
++    default:   return blit_area_loop(0xB, false, false, lf);
++    }
++}
++
++static int __attribute__((noinline)) blit_ad_fill_desc(void)
++{
++    return blit_area_loop(0x9, true, true, 0xF0);
++}
++
++static int blit_area(void)
++{
++    uint16_t con0 = blit.con0, con1 = blit.con1;
++#ifndef ESP_PLATFORM
++    if (!blit_generic)
++#endif
++    {
++        if (con0 == (USEA | USED | 0xF0) && !(con1 & (LINE | IFE | EFE))) {
++            return blit_copy();
++        }
++        if ((con0 & 0x0F00) == USED && ((con0 & 0xFF) == 0x00 || (con0 & 0xFF) == 0xFF) && !(con1 & (IFE | EFE))) {
++            return blit_const();
++        }
++        if ((con0 & 0x0FFF) == (USEA | USEB | USEC | USED | 0xCA) && !(con1 & (DESC | IFE | EFE))) {
++            return blit_cookie();
++        }
++        if ((con0 & 0x0F00) == (USEA | USEC | USED) && !(con1 & (DESC | IFE | EFE))) {
++            return blit_acd_asc(con0 & 0xFF);
++        }
++        if ((con0 & 0x0FFF) == (USEA | USED | 0xF0) && (con1 & DESC) && (con1 & (IFE | EFE))) {
++            return blit_ad_fill_desc();
++        }
++    }
++    return blit_area_loop((con0 >> 8) & 0xF, (con1 & DESC) != 0, (con1 & (IFE | EFE)) != 0, con0 & 0xFF);
+ }
+ 
+ /*
+diff --git a/esp32ami/components/amiga/cpu_unit.c b/esp32ami/components/amiga/cpu_unit.c
+new file mode 100644
+index 0000000..059a30f
+--- /dev/null
++++ b/esp32ami/components/amiga/cpu_unit.c
+@@ -0,0 +1,36 @@
++/*
++ * (tune) The 68000 and its memory in one compilation unit: mem.c's bus
++ * callbacks, then Musashi's core and its opcode handlers, which reach the
++ * callbacks' quick paths inline (no call for a read, a write or an
++ * instruction word from plain memory). Built instead of mem.c, m68kcpu.c
++ * and m68kops.c; nothing else changes.
++ *
++ * Musashi is Copyright Karl Stenerud, MIT licence (musashi/readme.txt);
++ * mem.c is esp32ami's (MIT, see LICENSE). This file: the same MIT terms.
++ */
++#define AMI_CPU_UNIT
++#include "mem.c"
++
++/* Musashi's handlers and its loop take the inline ones */
++#define m68k_read_memory_8(a)       mem_read8(a)
++#define m68k_read_memory_16(a)      mem_read16(a)
++#define m68k_read_memory_32(a)      mem_read32(a)
++#define m68k_write_memory_8(a, v)   mem_write8((a), (v))
++#define m68k_write_memory_16(a, v)  mem_write16((a), (v))
++#define m68k_write_memory_32(a, v)  mem_write32((a), (v))
++#define m68k_read_immediate_16(a)   mem_imm16(a)
++#define m68k_read_immediate_32(a)   mem_imm32(a)
++#define m68k_read_pcrelative_8(a)   mem_read8((a) & 0xFFFFFF)
++#define m68k_read_pcrelative_16(a)  mem_read16((a) & 0xFFFFFF)
++#define m68k_read_pcrelative_32(a)  mem_read32((a) & 0xFFFFFF)
++
++/* an instruction word by the PC, and the quick loop's own function (a
++ * 68000-only build: the 68EC020's words come another way) */
++#ifdef AMI_68000_ONLY
++#define M68K_PROGRAM_WORD(pc)       prefetch16((pc), false)
++#define M68K_OPCODE_WORD(pc)        prefetch16((pc), true)
++#define M68K_QUICK_LOOP_FUNC
++#endif
++
++#include "m68kcpu.c"
++#include "m68kops.c"
+diff --git a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+index 90c1021..ca96c25 100644
+--- a/esp32ami/components/amiga/display.c
++++ b/esp32ami/components/amiga/display.c
+@@ -1492,9 +1492,12 @@ static struct {
+     uint16_t pix[NCOLORS];          /* a pixel's RGB565 (EHB's halves, BPLAM) */
+     uint16_t shi[32], slo[32];      /* ECS super-hires: each register's upper and lower gun bits */
+     uint32_t ham;
++    uint32_t mode;                  /* (tune) aga, ehb, bplam and the colours' number rgb[] and pix[] were made
++                                     * for, bit 31 set (0: for none yet) */
+     const row_t *row;               /* the row in line[] */
+     uint32_t key;
+     bool wide;                      /* line[] drawn WIDE_W wide */
++    bool narrow;                    /* (tune) line[] drawn PIC_W / 2 wide: a lores pixel once (amiga_screen_lores()) */
+     uint16_t line[WIDE_W] __attribute__((aligned(4)));
+     uint16_t tmp[WIDE_W] __attribute__((aligned(4)));
+ } d;
+@@ -1536,6 +1539,12 @@ static void fill2(uint16_t *out, int a, int b, uint16_t c0, uint16_t c1)
+ 
+ static inline void fill(uint16_t *out, int a, int b, uint16_t c)
+ {
++    if (d.narrow) {
++        for (int i = a / 2; i < b / 2; i++) {
++            out[i] = c;
++        }
++        return;
++    }
+     fill2(out, a, b, c, c);
+ }
+ 
+@@ -1625,6 +1634,33 @@ static void compose(const row_t *r, uint16_t *out, int xa, int xb)
+     const uint8_t *pe = d.even + MARGIN + FIRST_LORES - r->first - d2 / 4;
+     uint32_t *o32 = (uint32_t *)out;
+     int pa = xa / 2, pb = xb / 2;
++    if (d.narrow) {
++        /* (tune) the loops below, a lores pixel stored once */
++        if (con0 & BPLCON0_DPF) {
++            for (int p = pa; p < pb; p++) {
++                out[p] = d.rgb[dpf_index(r, po[p] | pe[p])];
++            }
++        } else if (ham) {
++            for (int p = pa; p < pb; p++) {
++                out[p] = to565(ham_pixel(po[p] | pe[p], ham8));
++            }
++        } else {
++            const uint16_t *pix = d.pix;
++            int p = pa;
++            for (; p + 4 <= pb; p += 4) {
++                uint16_t v0 = pix[po[p] | pe[p]], v1 = pix[po[p + 1] | pe[p + 1]];
++                uint16_t v2 = pix[po[p + 2] | pe[p + 2]], v3 = pix[po[p + 3] | pe[p + 3]];
++                out[p] = v0;
++                out[p + 1] = v1;
++                out[p + 2] = v2;
++                out[p + 3] = v3;
++            }
++            for (; p < pb; p++) {
++                out[p] = pix[po[p] | pe[p]];
++            }
++        }
++        return;
++    }
+     if (con0 & BPLCON0_DPF) {
+         for (int p = pa; p < pb; p++) {
+             o32[p] = d.rgb[dpf_index(r, po[p] | pe[p])] * 0x10001u;
+@@ -1637,8 +1673,19 @@ static void compose(const row_t *r, uint16_t *out, int xa, int xb)
+         }
+         return;
+     }
+-    for (int p = pa; p < pb; p++) {
+-        o32[p] = d.pix[po[p] | pe[p]] * 0x10001u;
++    /* (tune) four pixels a step: the loop's own count and test once for them */
++    const uint16_t *pix = d.pix;
++    int p = pa;
++    for (; p + 4 <= pb; p += 4) {
++        uint32_t v0 = pix[po[p] | pe[p]], v1 = pix[po[p + 1] | pe[p + 1]];
++        uint32_t v2 = pix[po[p + 2] | pe[p + 2]], v3 = pix[po[p + 3] | pe[p + 3]];
++        o32[p] = v0 * 0x10001u;
++        o32[p + 1] = v1 * 0x10001u;
++        o32[p + 2] = v2 * 0x10001u;
++        o32[p + 3] = v3 * 0x10001u;
++    }
++    for (; p < pb; p++) {
++        o32[p] = pix[po[p] | pe[p]] * 0x10001u;
+     }
+ }
+ 
+@@ -1776,7 +1823,22 @@ static void draw_sprites(const row_t *r, uint16_t *out, bool wide)
+     bool ecs_shres = wide && !d.aga && (r->con0 & BPLCON0_SHRES) && r->planes;
+     int step = wide ? 1 : 2, scale = wide ? 2 : 1;
+     int x0 = r->brdsprt ? 0 : r->x0 * scale, x1 = r->brdsprt ? (wide ? WIDE_W : PIC_W) : r->x1 * scale;
+-    for (int u = lo; u <= hi; u++) {
++    /* (tune) A lores pixel once: the loop below gives both its halves the
++     * same (a lores sprite pixel is 4 units from a multiple of 4, the
++     * window's edges are even, the playfields' code a lores pixel's:
++     * row_lores()), so the first half's is the pixel's.
++     */
++    for (int u = lo; d.narrow && u <= hi; u++) {
++        if (!col[u] || (u & 3)) {
++            continue;
++        }
++        int x = u / 2;
++        if (x < x0 || x >= x1 || pair[u] >= pf_code(r, x, 1)) {
++            continue;
++        }
++        out[x / 2] = d.rgb[col[u]];
++    }
++    for (int u = lo; !d.narrow && u <= hi; u++) {
+         if (!col[u] || u % step) {
+             continue;
+         }
+@@ -1860,8 +1922,9 @@ static void draw_shres(const row_t *r, uint16_t *out)
+ }
+ 
+ /* A line, PIC_W pixels or (wide) WIDE_W */
+-static void draw(const row_t *r, uint16_t *out, bool wide)
++static void draw(const row_t *r, uint16_t *out, bool wide, bool narrow)
+ {
++    d.narrow = narrow;
+     if (r->key == 0) {
+         memset(out, 0, (wide ? WIDE_W : PIC_W) * sizeof(uint16_t));
+         return;
+@@ -1870,8 +1933,25 @@ static void draw(const row_t *r, uint16_t *out, bool wide)
+     d.aga = ncolors > 32;
+     d.ehb = !d.aga || (r->planes == 6 && !(r->con0 & (BPLCON0_HAM | BPLCON0_DPF)) && !(r->con2 & BPLCON2_KILLEHB));
+     d.bplam = d.aga && !d.ehb ? (uint8_t)(r->con4 >> 8) : 0;
+-    for (int i = 0; i < ncolors; i++) {
+-        set_color(i, r->pal[i]);
++    /* (tune) A colour that rgb[] and pix[] already hold, made the same way
++     * (set_color() is their only writer, and color[] what it was given):
++     * nothing to do. Most rows begin with the palette the row before
++     * began with.
++     */
++    uint32_t mode = 0x80000000u | (uint32_t)d.aga << 30 | (uint32_t)d.ehb << 29 | (uint32_t)d.bplam << 16 | (uint32_t)ncolors;
++    if (mode != d.mode) {
++        d.mode = mode;
++        for (int i = 0; i < ncolors; i++) {
++            set_color(i, r->pal[i]);
++        }
++    } else {
++        const uint32_t *pal = r->pal;
++        for (int i = 0; i < ncolors; i++) {
++            uint32_t c = pal[i];
++            if (c != d.color[i]) {
++                set_color(i, c);
++            }
++        }
+     }
+     if (r->planes) {
+         memset(d.odd + MARGIN, 0, d.filled);
+@@ -1969,30 +2049,115 @@ int amiga_screen_width(void)
+     return s_wide ? WIDE_W : PIC_W;
+ }
+ 
+-static void render(int y, uint16_t *dst, bool wide)
++static void render(int y, uint16_t *dst, bool wide, bool narrow)
+ {
+     s_draws++;
+     int row = y >> 1;
++    size_t size = (wide ? WIDE_W : narrow ? PIC_W / 2 : PIC_W) * sizeof(uint16_t);
+     if (s.rows == NULL || row < 0 || row >= PIC_LINES) {
+-        memset(dst, 0, (wide ? WIDE_W : PIC_W) * sizeof(uint16_t));
++        memset(dst, 0, size);
+         return;
+     }
+     int f = s_weave ? y & 1 : 0;
+     uint32_t pinned = PINNED(__atomic_load_n(&s.state[f], __ATOMIC_ACQUIRE));
+     const row_t *r = &buffer(f, (int)pinned)[row];
+-    if (r != d.row || r->key != d.key || wide != d.wide) {
++    if (r != d.row || r->key != d.key || wide != d.wide || narrow != d.narrow) {
+         d.row = NULL;               /* (half drawn: see display_dbg_line()) */
+-        draw(r, d.line, wide);
++        draw(r, d.line, wide, narrow);
+         d.row = r;
+         d.key = r->key;
+         d.wide = wide;
+     }
+-    memcpy(dst, d.line, (wide ? WIDE_W : PIC_W) * sizeof(uint16_t));
++    memcpy(dst, d.line, size);
++}
++
++/* (tune) A row whose picture is lores pixels throughout, each twice in the
++ * PIC_W wide line: no hires or super-hires planes (lores planes, the
++ * border and the colour changes are stored a pair at a time: compose(),
++ * fill()), and no sprite off the lores grid (OCS's and ECS's sprite pixels
++ * are lores ones from a multiple of 4 units; AGA's can be finer)
++ */
++static bool row_lores(const row_t *r)
++{
++    if (r->key == 0) {
++        return true;
++    }
++    if (r->planes && (r->con0 & (BPLCON0_HIRES | BPLCON0_SHRES))) {
++        return false;
++    }
++    if (r->sprites) {
++        if (r->ncolors + 1 > 32) {
++            return false;
++        }
++        for (int k = 0; k < r->sprites; k++) {
++            if (r->spr_x[k] & 3) {
++                return false;
++            }
++        }
++    }
++    return true;
++}
++
++static bool s_lores;                /* the presenter's frame: amiga_screen_lores() said so */
++
++/* (tune) After amiga_screen_signature(): every line of the presenter's
++ * frame is lores. amiga_render_line_rgb565_lores() then gives its lines
++ * AMIGA_SCREEN_WIDTH / 2 wide, each pixel once: what
++ * amiga_render_line_rgb565() gives with each pixel twice, for a presenter
++ * whose scaler does the doubling. (The pinned frame's records are read:
++ * the writer leaves them alone.)
++ */
++bool amiga_screen_lores(void)
++{
++    s_lores = false;
++    if (s.rows == NULL || s_wide) {
++        return false;
++    }
++    for (int f = 0; f < (s_weave ? 2 : 1); f++) {
++        const row_t *rows = buffer(f, (int)PINNED(__atomic_load_n(&s.state[f], __ATOMIC_ACQUIRE)));
++        for (int i = 0; i < PIC_LINES; i++) {
++            if (!row_lores(&rows[i])) {
++                return false;
++            }
++        }
++    }
++    s_lores = true;
++    return true;
++}
++
++/* (only when amiga_screen_lores() said yes for this frame) */
++void amiga_render_line_rgb565_lores(int y, uint16_t *dst)
++{
++    if (s_lores) {
++        render(y, dst, false, true);
++        return;
++    }
++    /* (asked without the check: every other pixel, never past dst's half width) */
++    render(y, d.tmp, false, false);
++    for (int i = 0; i < PIC_W / 2; i++) {
++        dst[i] = d.tmp[2 * i];
++    }
+ }
+ 
+ void amiga_render_line_rgb565(int y, uint16_t *dst)
+ {
+-    render(y, dst, s_wide);
++    render(y, dst, s_wide, false);
++}
++
++/* (tune) Line y of the presenter's frame as a number: its record's key,
++ * the hash display_line_end() and render() already go by. The same number
++ * as when the presenter last drew the line (in a frame of the same width):
++ * the same pixels, and no need to draw it. 0: nothing recorded (black).
++ */
++uint32_t amiga_screen_line_key(int y)
++{
++    int row = y >> 1;
++    if (s.rows == NULL || row < 0 || row >= PIC_LINES) {
++        return 0;
++    }
++    int f = s_weave ? y & 1 : 0;
++    uint32_t pinned = PINNED(__atomic_load_n(&s.state[f], __ATOMIC_ACQUIRE));
++    return buffer(f, (int)pinned)[row].key;
+ }
+ 
+ /* The debugger's picture, from its task (on the board below the presenter,
+@@ -2017,7 +2182,7 @@ void display_dbg_line(int y, uint16_t *dst)
+ {
+     for (int tries = 0; tries < 8; tries++) {
+         uint32_t before = s_draws;
+-        render(y, dst, s_dbg_wide);
++        render(y, dst, s_dbg_wide, false);
+         if (s_draws == before + 1) {
+             return;
+         }
+diff --git a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+index af6f437..6b634b9 100644
+--- a/esp32ami/components/amiga/include/amiga.h
++++ b/esp32ami/components/amiga/include/amiga.h
+@@ -97,6 +97,18 @@ int amiga_screen_height(void);      /* AMIGA_SCREEN_HEIGHT, NTSC's less */
+ uint32_t amiga_screen_signature(void);
+ int amiga_screen_width(void);
+ void amiga_render_line_rgb565(int y, uint16_t *dst);
++/* (tune) A line's number: the same as when the presenter last drew that
++ * line, in a frame of the same width, and its pixels are the same (0:
++ * black, nothing recorded)
++ */
++uint32_t amiga_screen_line_key(int y);
++/* (tune) After amiga_screen_signature(): true when every line of the frame
++ * is lores. amiga_render_line_rgb565_lores() then gives a line
++ * AMIGA_SCREEN_WIDTH / 2 pixels wide, each lores pixel once (the other
++ * call's line has each twice): for a presenter whose scaler doubles.
++ */
++bool amiga_screen_lores(void);
++void amiga_render_line_rgb565_lores(int y, uint16_t *dst);
+ 
+ void amiga_get_status(amiga_status_t *status);
+ /* The display's registers as text (logs) */
+diff --git a/esp32ami/components/amiga/mem.c b/esp32ami/components/amiga/mem.c
+index fd42104..0e5a65e 100644
+--- a/esp32ami/components/amiga/mem.c
++++ b/esp32ami/components/amiga/mem.c
+@@ -48,11 +48,52 @@ static struct {
+     uint8_t cpu020;                     /* ami.cpu_shift */
+     uint8_t kind[256];                  /* the 68000's banks that wait (below) */
+     uint8_t wait[256];                  /* the 68EC020's waits, by bank (0: none) */
+-    uint16_t wait_at[LINE_CCK];         /* the clocks an access at colour clock h waits (below) */
+     const uint8_t *rmap[256];           /* each bank's host memory less the bank's address */
+     uint8_t *wmap[256];                 /* (the byte at a: rmap[a >> 16] + a; NULL: the slow path) */
+ } s_m = { .after = -1 };
+ 
++/* (tune) AMI_CPU_UNIT: this file is part of cpu_unit.c, one compilation unit
++ * with Musashi. The callbacks' quick paths (mem_read8() and the others) are
++ * then inline in the opcode handlers and in m68k_execute()'s loop; what they
++ * leave (the chip bus's waits worked out, the chips' registers) stays out of
++ * line. Musashi's names for them are functions as before, for everyone else.
++ */
++#ifdef AMI_CPU_UNIT
++#define MEM_CB          static inline __attribute__((always_inline))
++#define MEM_FETCH       static inline __attribute__((always_inline))
++#else
++#define MEM_CB          static inline
++#define MEM_FETCH       static AMI_HOT __attribute__((noinline))
++#endif
++
++/* (tune) the CPU's kind where the callbacks ask: a constant in a 68000-only build */
++#ifdef AMI_68000_ONLY
++#define CPU020          0
++#define IC_CPU020       0
++#else
++#define CPU020          s_m.cpu020
++#define IC_CPU020       s_ic.cpu020
++#endif
++
++/* The 68000's prefetch (described at prefetch16(), below) */
++static struct {
++    /* the word fetched ahead's address; (tune) with bit 0 set unless the
++     * next fetch can take the quick path: the word after it (the one that
++     * fetch reads) is then in plain memory of the same 64 KB bank that
++     * waits for nothing now (off the chip bus, or on it with s_m.no_wait),
++     * and `next` is that word in host memory. An instruction word's
++     * address is even, so one compare tells both that it is the word
++     * fetched ahead and that the quick path is there. pref_set_quick()
++     * sets the bit when something it depends on changes: the map,
++     * s_m.no_wait; the fetches themselves keep it as they go.
++     */
++    uint32_t addr;
++    uint32_t data;                          /* and the word */
++    uint32_t end;                           /* (quick) the bank's last word: no next there */
++    const uint16_t *next;
++    uint32_t kind;                          /* (quick) its bank's s_m.kind */
++} s_pref AMI_SDATA = { .addr = 0x1001 };
++
+ #define WAIT_CHIP       8               /* two chip bus cycles (SysInfo: 1.04 times an A1200) */
+ #define WAIT_CUSTOM     8
+ #define WAIT_CIA        20
+@@ -68,8 +109,25 @@ static struct {
+  * for the next even slot free; the wait comes off Musashi's remaining
+  * cycles, as the 68EC020's waits do (it keeps its averages: s_m.wait).
+  */
+-static bool s_taken[EVEN_SLOTS + 1];        /* this line's even slots the DMA has (h / 2) */
++static bool s_taken[EVEN_SLOTS + 1];        /* this line's even slots the DMA has (h / 2); the last never */
+ static bool s_any_taken;
++
++/* (tune) The clocks an access at colour clock h (below LINE_CCK) waits: past
++ * the taken even slots in a row from it on, 4 clocks each. Counted when an
++ * access asks, where a table of them was kept up to date at every slot
++ * taken (the copper's slots come in rows: each one added 4 to all those
++ * before it; few accesses ask). The same value: a slot's wait was 4 more
++ * than the next one's, an odd colour clock's the next even one's.
++ */
++static inline int taken_wait(unsigned h)
++{
++    const bool *t = &s_taken[(h + 1) >> 1];
++    int wait = 0;
++    while (*t++) {
++        wait += 4;
++    }
++    return wait;
++}
+ /* s_m.kind: */
+ #define ON_CHIP_BUS     1                   /* on the chip bus (DMA's slots) */
+ #define ON_E_CLOCK      2                   /* the CIAs (the E clock) */
+@@ -82,21 +140,43 @@ static bool s_any_taken;
+  * need to know when it is), else 0 (banks off the chip bus). Below it,
+  * without SLOW_BLIT, the taken slots alone: wait_at's.
+  */
++
++/* (tune) The prefetch's quick path for the word at address a, the one
++ * fetched ahead (p, kind: the bank's of the word after it, which is in a's
++ * bank unless a is its last), or none
++ */
++static inline void pref_quick(uint32_t a, const uint8_t *p, uint32_t kind)
++{
++    if (!CPU020 && p && kind <= s_m.no_wait && (a & 0xFFFF) != 0xFFFE) {
++        s_pref.addr = a;
++        s_pref.end = a | 0xFFFE;
++        s_pref.next = (const uint16_t *)(p + a + 2);
++        s_pref.kind = kind;
++    } else {
++        s_pref.addr = a | 1;
++    }
++}
++
++static void pref_set_quick(void)
++{
++    uint32_t a = s_pref.addr & ~1u, b = (a >> 16) & 0xFF;
++    pref_quick(a, s_m.rmap[b], s_m.kind[b]);
++}
++
+ void bus_line_start(void)
+ {
+     if (s_any_taken) {
+         memset(s_taken, 0, sizeof(s_taken));
+-        memset(s_m.wait_at, 0, sizeof(s_m.wait_at));
+         s_any_taken = false;
+     }
+     s_m.slow = blit.busy ? SLOW_BLIT : 0;
+     s_m.no_wait = blit.busy ? 0 : ON_CHIP_BUS;
++    pref_set_quick();
+ }
+ 
+-/* An even slot taken at `at` (68000 clocks into the frame). wait_at[h], the
+- * clocks an access at colour clock h waits, is past the taken even slots
+- * from it on, 4 clocks each: a slot newly taken adds 4 to its own and to
+- * those of the taken ones in a row before it (and the odd clocks between).
++/* An even slot taken at `at` (68000 clocks into the frame). The clocks an
++ * access at colour clock h waits are past the taken even slots from it on,
++ * 4 clocks each (taken_wait(), above).
+  * (Not the 2 clocks a 68000 on an odd colour clock would wait for the even
+  * one, which a PAL line's 227 bring about from line to line: with them
+  * SysInfo and xSysInfo both gave 1.03, but Hyperion's and Lethal Xcess's
+@@ -107,27 +187,15 @@ void bus_line_start(void)
+ void bus_take(int at)
+ {
+     int e = (at - ami.line_start) >> 2;     /* (h / 2) */
+-    if (e < 0 || e >= EVEN_SLOTS || s_m.cpu020) {
++    if (e < 0 || e >= EVEN_SLOTS || CPU020) {
+         return;
+     }
+     s_any_taken = true;
+-    s_m.no_wait = 0;
+-    if (s_taken[e]) {
+-        return;
++    if (s_m.no_wait) {
++        s_m.no_wait = 0;
++        pref_set_quick();
+     }
+     s_taken[e] = true;
+-    uint16_t wait = s_m.wait_at[2 * e + 1]; /* (the next even slot's) */
+-    for (;;) {
+-        wait += 4;
+-        s_m.wait_at[2 * e] = wait;
+-        if (e == 0) {
+-            break;
+-        }
+-        s_m.wait_at[2 * e - 1] = wait;
+-        if (!s_taken[--e]) {
+-            break;
+-        }
+-    }
+ }
+ 
+ /* A blit started (until the next line the accesses work their waits out) */
+@@ -135,6 +203,7 @@ void bus_blit_started(void)
+ {
+     s_m.slow |= SLOW_BLIT;
+     s_m.no_wait = 0;
++    pref_set_quick();
+ }
+ 
+ /* The clocks an access at `at` waits for its slot */
+@@ -150,7 +219,7 @@ static inline int slot_wait(int at)
+     if (!s_any_taken || h >= LINE_CCK) {
+         return 0;
+     }
+-    return s_m.wait_at[h];
++    return taken_wait((unsigned)h);
+ }
+ 
+ /* A bus cycle of the 68000's: its wait on the chip bus */
+@@ -181,36 +250,84 @@ static void bus_cycle(uint32_t a)
+  * on the chip bus with only taken slots in the way, wait_at has each
+  * one's wait. false: the bus_cycle() way (a blit started in this line, the
+  * CIAs, the CPU not running; nothing counted yet).
++ * (tune) The second part apart, bus_cycles_slots(): out of line in
++ * cpu_unit.c, where the first is inline at every access of the handlers.
++ */
++#ifdef AMI_CPU_UNIT
++#define MEM_SLOTS       static AMI_HOT __attribute__((noinline))
++#else
++#define MEM_SLOTS       static inline
++#endif
++
++/* (tune) With a blit started in this line (SLOW_BLIT) too: bus_cycle()'s
++ * own steps for a bank on the chip bus, slot_wait() for each cycle. Plain
++ * memory then stays on the callbacks' inline paths; bus_cycle() is left
++ * with the CIAs, the chips' registers and the CPU not running.
+  */
+-static inline bool bus_cycles_quick(int kind, int cycles)
++MEM_SLOTS bool bus_cycles_slots(int kind, int cycles)
+ {
+     extern int m68ki_initial_cycles, m68ki_remaining_cycles;
+     int r = m68ki_remaining_cycles;
+     int n = r == s_m.after ? s_m.n : 0;
+     int wait = 0;
+-    if (__builtin_expect(kind > s_m.no_wait, 0)) {
+-        if (kind != ON_CHIP_BUS || s_m.slow || !ami.cpu_running) {
+-            return false;
++    if (kind != ON_CHIP_BUS || !ami.cpu_running) {
++        return false;
++    }
++    if (__builtin_expect(s_m.slow, 0)) {
++        int at = ami.cycle + m68ki_initial_cycles - r + 4 * n;
++        for (int i = 0; i < cycles; i++) {
++            at += i ? 4 + wait : 0;
++            wait = slot_wait(at);
++            r -= wait;
+         }
++        s_m.last_at = at;
++    } else {
+         /* (slot_wait() without a blit: from the line's start) */
+         int at = ami.cycle + m68ki_initial_cycles - r + 4 * n - ami.line_start;
+         for (int i = 0; i < cycles; i++) {
+             at += i ? 4 + wait : 0;
+             unsigned h = (unsigned)(at >> 1);
+-            wait = h < LINE_CCK ? s_m.wait_at[h] : 0;
++            wait = h < LINE_CCK ? taken_wait(h) : 0;
+             r -= wait;
+         }
+         if (wait) {
+             s_m.last_at = at + ami.line_start;
+         }
+-        m68ki_remaining_cycles = r;
+     }
++    m68ki_remaining_cycles = r;
+     s_m.n = n + cycles;
+     s_m.after = r;
+     s_m.last_wait = wait;
+     return true;
+ }
+ 
++/* (tune) `cycles` bus cycles that wait for nothing, counted: with the
++ * instruction's others while Musashi's remaining cycles are as the last
++ * access left them (s_m.after: no need to write it again), else the first.
++ * first: what to expect (an opcode's fetch finds them changed).
++ */
++static inline __attribute__((always_inline)) void bus_count(int cycles, bool first)
++{
++    extern int m68ki_remaining_cycles;
++    int r = m68ki_remaining_cycles;
++    if (__builtin_expect(r != s_m.after, first)) {
++        s_m.after = r;
++        s_m.n = cycles;
++    } else {
++        s_m.n += cycles;
++    }
++    s_m.last_wait = 0;
++}
++
++static inline __attribute__((always_inline)) bool bus_cycles_quick(int kind, int cycles)
++{
++    if (__builtin_expect(kind > s_m.no_wait, 0)) {
++        return bus_cycles_slots(kind, cycles);
++    }
++    bus_count(cycles, false);
++    return true;
++}
++
+ /* The 68000 decides on an interrupt as its instruction's last bus cycle
+  * begins (WinUAE: 2 clocks into it): one raised while that cycle waits for
+  * the DMA comes after the next instruction. (Musashi doesn't place its
+@@ -288,6 +405,7 @@ void mem_update_map(void)
+             s_m.wmap[b] -= b << 16;
+         }
+     }
++    pref_set_quick();
+ }
+ 
+ /* ---- The CIAs: CIA-A on the data bus's low byte, CIA-B on the high one.
+@@ -347,7 +465,7 @@ static inline bool is_gayle(uint32_t a)
+ /* The 68EC020's wait in the slow path: the custom chips' or a CIA's */
+ static inline void io_wait(uint32_t a)
+ {
+-    if (ami.cpu_shift) {
++    if (AMI_CPU_SHIFT) {
+         ami_cpu_wait(is_cia(a) ? WAIT_CIA : is_custom(a) ? WAIT_CUSTOM : 0);
+     }
+ }
+@@ -580,11 +698,11 @@ static void AMI_HOT __attribute__((noinline)) write32_split(uint32_t a, unsigned
+  * words and the pieces can land in different banks. Every call in them a
+  * tail call: no stack frame.
+  */
+-unsigned int AMI_HOT m68k_read_memory_8(unsigned int a)
++MEM_CB unsigned int mem_read8(unsigned int a)
+ {
+     uint32_t b = a >> 16;
+     const uint8_t *p = s_m.rmap[b];
+-    if (!s_m.cpu020) {
++    if (!CPU020) {
+         int kind = s_m.kind[b];
+         if (p && bus_cycles_quick(kind, 1)) {
+             if (kind) {
+@@ -600,11 +718,11 @@ unsigned int AMI_HOT m68k_read_memory_8(unsigned int a)
+     return p ? p[a ^ 1] : slow_read8(a);
+ }
+ 
+-unsigned int AMI_HOT m68k_read_memory_16(unsigned int a)
++MEM_CB unsigned int mem_read16(unsigned int a)
+ {
+     uint32_t b = a >> 16;
+     const uint8_t *p = s_m.rmap[b];
+-    if (!s_m.cpu020) {
++    if (!CPU020) {
+         int kind = s_m.kind[b];
+         if (p && bus_cycles_quick(kind, 1)) {
+             uint16_t v = rd16(p, a);
+@@ -624,11 +742,11 @@ unsigned int AMI_HOT m68k_read_memory_16(unsigned int a)
+     return p ? rd16(p, a) : slow_read16(a);
+ }
+ 
+-unsigned int AMI_HOT m68k_read_memory_32(unsigned int a)
++MEM_CB unsigned int mem_read32(unsigned int a)
+ {
+     uint32_t b = a >> 16;
+     const uint8_t *p = s_m.rmap[b];
+-    if (!s_m.cpu020) {
++    if (!CPU020) {
+         int kind = s_m.kind[b];
+         if (p && (a & 0xFFFF) <= 0xFFFC && bus_cycles_quick(kind, 2)) {
+             uint16_t lo = rd16(p, a + 2);
+@@ -727,21 +845,14 @@ static inline void ic_longword(uint32_t a, const uint32_t *wait_at)
+  * 68000 (Voyage's trace decoder). The same reads in the same order as
+  * Musashi's; m68k_pulse_reset() invalidated it (mem_cpu_reset()).
+  */
+-static struct {
+-    uint32_t addr;                          /* the word fetched ahead's address */
+-    uint32_t data;                          /* and the word */
+-} s_pref AMI_SDATA = { .addr = 0x1000 };
+-
+ void mem_cpu_reset(void)
+ {
+     JIT_FLUSH();
+-    s_pref.addr = 0x1000;                   /* (Musashi's: the first fetch is from 0) */
++    s_pref.addr = 0x1001;                   /* (Musashi's 0x1000: the first fetch is from 0; no quick path) */
+     s_ic.next = 1;                          /* (and the 68EC020's: the general path) */
+     s_ic.bank = 0x100;
+ }
+ 
+-static unsigned int prefetch16(uint32_t a);
+-
+ /* (the word fetched ahead, the next one read through the slow path) */
+ static unsigned int AMI_HOT __attribute__((noinline)) prefetch_slow(uint32_t a)
+ {
+@@ -750,36 +861,81 @@ static unsigned int AMI_HOT __attribute__((noinline)) prefetch_slow(uint32_t a)
+     return w;
+ }
+ 
+-/* (another word than the one fetched ahead: a branch; read it first) */
+-static unsigned int AMI_HOT __attribute__((noinline)) prefetch_miss(uint32_t a)
+-{
+-    s_pref.data = m68k_read_memory_16(a);
+-    s_pref.addr = a;
+-    return prefetch16(a);
+-}
+-
+-/* The word fetched ahead, and the next one read: m68k_read_memory_16()'s
+- * 68000 path inline, so the common case needs no stack frame */
+-static unsigned int AMI_HOT __attribute__((noinline)) prefetch16(uint32_t a)
+-{
+-    if (__builtin_expect(a != s_pref.addr, 0)) {
+-        return prefetch_miss(a);
++/* Everything but the quick path. Another word than the one fetched ahead
++ * (a branch): read it first. Then the word fetched ahead, and the next
++ * one read: m68k_read_memory_16()'s 68000 path, as it always was.
++ * (tune) A branch into plain memory that waits for nothing, both words in
++ * one bank, does the two reads here: bus_cycles_quick()'s count for each
++ * (the second finds the cycles as the first left them), the bus's word
++ * the second one's.
++ */
++static unsigned int AMI_HOT __attribute__((noinline)) prefetch_other(uint32_t a)
++{
++    if (__builtin_expect(a != (s_pref.addr & ~1u), 1)) {
++        uint32_t b = a >> 16;
++        const uint8_t *p = s_m.rmap[b];
++        uint32_t kind = s_m.kind[b];
++        if (!CPU020 && p && kind <= s_m.no_wait && (a & 0xFFFF) < 0xFFFC) {
++            bus_count(2, true);
++            const uint16_t *src = (const uint16_t *)(p + a);
++            uint16_t v = src[1];
++            if (kind) {
++                ami.bus = v;
++            }
++            s_pref.data = v;
++            s_pref.addr = a + 2;
++            s_pref.end = a | 0xFFFE;
++            s_pref.next = src + 2;
++            s_pref.kind = kind;
++            return src[0];
++        }
++        s_pref.data = m68k_read_memory_16(a);
+     }
+     a = (a + 2) & 0xFFFFFF;
+-    s_pref.addr = a;
++    s_pref.addr = a | 1;                    /* (as the slow path's reads find it) */
+     uint32_t b = a >> 16;
+     const uint8_t *p = s_m.rmap[b];
+     int kind = s_m.kind[b];
++    unsigned int w;
+     if (p && bus_cycles_quick(kind, 1)) {
+-        unsigned int w = s_pref.data;
++        w = s_pref.data;
+         uint16_t v = rd16(p, a);
+         if (kind) {
+             ami.bus = v;
+         }
+         s_pref.data = v;
+-        return w;
++    } else {
++        w = prefetch_slow(a);
++    }
++    /* (after the slow path: it may have changed the map or s_m.no_wait) */
++    b = ((a + 2) >> 16) & 0xFF;
++    pref_quick(a, s_m.rmap[b], s_m.kind[b]);
++    return w;
++}
++
++/* (tune) The word fetched ahead, and the next one read, when that is the
++ * next in line in plain memory that waits for nothing (s_pref.addr even):
++ * its bus cycle counted as bus_cycles_quick() counts one, the word through
++ * s_pref.next (no bank, no mask). a: the address, or the PC unmasked (a PC
++ * with its top byte set takes the other path); opcode: an instruction's
++ * first word (what bus_count() expects)
++ */
++MEM_FETCH unsigned int prefetch16(uint32_t a, bool opcode)
++{
++    if (__builtin_expect(a != s_pref.addr, 0)) {
++        return prefetch_other(a & 0xFFFFFF);
++    }
++    bus_count(1, opcode);
++    unsigned int w = s_pref.data;
++    const uint16_t *next = s_pref.next;
++    uint16_t v = *next;
++    if (s_pref.kind) {
++        ami.bus = v;
+     }
+-    return prefetch_slow(a);
++    s_pref.data = v;
++    s_pref.next = next + 1;
++    s_pref.addr = __builtin_expect(a + 2 != s_pref.end, 1) ? a + 2 : (a + 2) | 1;
++    return w;
+ }
+ 
+ /* The 68EC020's word at s_ic.next */
+@@ -796,10 +952,10 @@ static inline uint32_t fetch_next(uint32_t a)
+     return *w;
+ }
+ 
+-unsigned int AMI_HOT m68k_read_immediate_16(unsigned int a)
++MEM_CB unsigned int mem_imm16(unsigned int a)
+ {
+-    if (!s_ic.cpu020) {
+-        return prefetch16(a);
++    if (!IC_CPU020) {
++        return prefetch16(a, false);
+     }
+     if (__builtin_expect(a == s_ic.next, 1)) {
+         return fetch_next(a);
+@@ -823,16 +979,42 @@ unsigned int AMI_HOT m68k_read_immediate_16(unsigned int a)
+ /* (a long across a 64 KB bank: each word from its own; Darkage's Under
+  * Pressure crashed when they both came from the slow path's zeros)
+  */
+-unsigned int AMI_HOT m68k_read_immediate_32(unsigned int a)
++MEM_CB unsigned int mem_imm32(unsigned int a)
+ {
+-    if (!s_ic.cpu020) {
+-        uint32_t hi = prefetch16(a);
+-        return hi << 16 | prefetch16((a + 2) & 0xFFFFFF);
++    if (!IC_CPU020) {
++        uint32_t hi = prefetch16(a, false);
++        return hi << 16 | prefetch16((a + 2) & 0xFFFFFF, false);
+     }
+     uint32_t hi = m68k_read_immediate_16(a);
+     return hi << 16 | m68k_read_immediate_16((a + 2) & 0xFFFFFF);
+ }
+ 
++/* (tune) Musashi's names, out of line */
++unsigned int AMI_HOT m68k_read_memory_8(unsigned int a)
++{
++    return mem_read8(a);
++}
++
++unsigned int AMI_HOT m68k_read_memory_16(unsigned int a)
++{
++    return mem_read16(a);
++}
++
++unsigned int AMI_HOT m68k_read_memory_32(unsigned int a)
++{
++    return mem_read32(a);
++}
++
++unsigned int AMI_HOT m68k_read_immediate_16(unsigned int a)
++{
++    return mem_imm16(a);
++}
++
++unsigned int AMI_HOT m68k_read_immediate_32(unsigned int a)
++{
++    return mem_imm32(a);
++}
++
+ #ifdef M68K_HOST_LOOP
+ /* The 68EC020's runs of instructions (Musashi's M68K_HOST_LOOP): its quick
+  * loop with the opcode's fetch inline. The word after the last one fetched
+@@ -956,7 +1138,7 @@ const uint16_t *mem_code_ptr(uint32_t a, uint8_t *wait)
+ 
+ int AMI_HOT m68k_host_run(void)
+ {
+-    if (!s_ic.cpu020) {
++    if (!IC_CPU020) {
+         return 0;
+     }
+ #ifdef AMI_JIT
+@@ -1078,12 +1260,12 @@ static void watch_write(uint32_t a, int bytes, uint32_t v)
+ #define WATCH_WRITE(a, n, v) ((void)0)
+ #endif
+ 
+-void AMI_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
++MEM_CB void mem_write8(unsigned int a, unsigned int v)
+ {
+     WATCH_WRITE(a, 1, v);
+     uint32_t b = a >> 16;
+     uint8_t *p = s_m.wmap[b];
+-    if (!s_m.cpu020) {
++    if (!CPU020) {
+         int kind = s_m.kind[b];
+         if (p && bus_cycles_quick(kind, 1)) {
+             if (kind) {
+@@ -1106,12 +1288,12 @@ void AMI_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
+     slow_write8(a, v);
+ }
+ 
+-void AMI_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
++MEM_CB void mem_write16(unsigned int a, unsigned int v)
+ {
+     WATCH_WRITE(a, 2, v);
+     uint32_t b = a >> 16;
+     uint8_t *p = s_m.wmap[b];
+-    if (!s_m.cpu020) {
++    if (!CPU020) {
+         int kind = s_m.kind[b];
+         if (p && bus_cycles_quick(kind, 1)) {
+             if (kind) {
+@@ -1138,12 +1320,12 @@ void AMI_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
+     slow_write16(a, v);
+ }
+ 
+-void AMI_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
++MEM_CB void mem_write32(unsigned int a, unsigned int v)
+ {
+     WATCH_WRITE(a, 4, v);
+     uint32_t b = a >> 16;
+     uint8_t *p = s_m.wmap[b];
+-    if (!s_m.cpu020) {
++    if (!CPU020) {
+         int kind = s_m.kind[b];
+         if (p && (a & 0xFFFF) <= 0xFFFC && bus_cycles_quick(kind, 2)) {
+             if (kind) {
+@@ -1172,6 +1354,21 @@ void AMI_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
+     write32_split(a, v);
+ }
+ 
++void AMI_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
++{
++    mem_write8(a, v);
++}
++
++void AMI_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
++{
++    mem_write16(a, v);
++}
++
++void AMI_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
++{
++    mem_write32(a, v);
++}
++
+ /* ---- Bytes to and from the 68000's memory (byte n of a word at n ^ 1) ---- */
+ 
+ void mem_copy_to(uint32_t a, const uint8_t *src, uint32_t len)
+diff --git a/esp32emu/components/musashi/musashi/m68kcpu.c b/esp32emu/components/musashi/musashi/m68kcpu.c
+index 22cff20..82bdeba 100644
+--- a/esp32emu/components/musashi/musashi/m68kcpu.c
++++ b/esp32emu/components/musashi/musashi/m68kcpu.c
+@@ -48,8 +48,17 @@ extern void m68881_mmu_ops(void);
+ #include "m68kops.h"
+ #include "m68kcpu.h"
+ 
++#ifdef M68K_NO_FPU
++/* (tune) A 68000-only build without the FPU and the MMU: SoftFloat is then
++ * not part of the build. Their opcodes are line-F exceptions, as on a 68000. */
++void m68040_fpu_op0(void) { m68ki_exception_1111(); }
++void m68040_fpu_op1(void) { m68ki_exception_1111(); }
++void m68881_mmu_ops(void) { m68ki_exception_1111(); }
++static void pmmu_reset(void) { }
++#else
+ #include "m68kfpu.c"
+ #include "m68kmmu.h" // uses some functions from m68kfpu.c which are static !
++#endif
+ 
+ 
+ #if M68K_DYNAMIC_INSTR_TABLES
+@@ -1035,6 +1044,30 @@ void m68k_set_cpu_type(unsigned int cpu_type)
+ 
+ /* Execute some instructions until we use up num_cycles clock cycles */
+ /* ASG: removed per-instruction interrupt checks */
++#ifdef M68K_QUICK_LOOP_FUNC
++/* (tune) The quick loop in a function of its own (a 68000 without bus
++ * errors, bus slots, the machine's loop or the packed table): m68k_execute()
++ * calls setjmp(), which keeps the compiler from holding anything of the
++ * loop in registers. Here the two tables' addresses are (they don't change
++ * while it runs). Until the cycles run out or an instruction sets
++ * m68ki_tracing; an address error's longjmp() goes through it.
++ */
++static __attribute__((noinline)) void M68K_FAST_FUNC(m68ki_quick_loop)(void)
++{
++	void (**const jump)(void) = instruction_jump_table;
++	const unsigned char *const cycles = m68ki_cpu.cyc_instruction;
++	do
++	{
++		M68K_QUICK_CALLBACK(REG_PC);
++		REG_PPC = REG_PC;
++		uint ir = m68ki_read_opcode_16();
++		REG_IR = ir;
++		jump[ir]();
++		USE_CYCLES(cycles[ir]);
++	} while(!m68ki_tracing && GET_CYCLES() > 0);
++}
++#endif
++
+ int M68K_FAST_FUNC(m68k_execute)(int num_cycles)
+ {
+ 	/* eat up any reset cycles */
+@@ -1111,6 +1144,16 @@ int M68K_FAST_FUNC(m68k_execute)(int num_cycles)
+ 				}
+ 				goto done;
+ 			}
++#endif
++#ifdef M68K_QUICK_LOOP_FUNC
++			m68ki_quick_loop();
++			if(m68ki_tracing)
++			{
++				m68ki_exception_if_trace();
++				if(GET_CYCLES() > 0)
++					goto traced;
++			}
++			goto done;
+ #endif
+ 			do
+ 			{
+diff --git a/esp32emu/components/musashi/musashi/m68kcpu.h b/esp32emu/components/musashi/musashi/m68kcpu.h
+index 9a7b039..9da50cc 100644
+--- a/esp32emu/components/musashi/musashi/m68kcpu.h
++++ b/esp32emu/components/musashi/musashi/m68kcpu.h
+@@ -95,8 +95,18 @@ typedef uint32 uint64;
+ #define S64(val) val
+ #endif
+ 
++#ifdef M68K_NO_FPU
++/* (tune) the FPU registers' type only (not used without an FPU), and the
++ * integer names the opcode handlers use */
++typedef struct { unsigned short high; unsigned long long low; } floatx80;
++typedef signed char int8;
++typedef signed short int16;
++typedef signed int int32;
++typedef signed long long int64;
++#else
+ #include "softfloat/milieu.h"
+ #include "softfloat/softfloat.h"
++#endif
+ 
+ 
+ /* Allow for architectures that don't have 8-bit sizes */
+@@ -279,7 +289,13 @@ typedef uint32 uint64;
+ #endif /* M68K_INT_GT_32_BIT || M68K_USE_64_BIT */
+ 
+ /* Simulate address lines of 68k family */
++/* (tune) the 68000 fixed at compile time: its 24 address lines a constant
++ * (m68k_set_cpu_type() sets the same; one load less at every access) */
++#if defined(M68K_FIXED_CPU_TYPE) && (M68K_FIXED_CPU_TYPE == CPU_TYPE_000)
++#define ADDRESS_68K(A) ((A)&0x00ffffff)
++#else
+ #define ADDRESS_68K(A) ((A)&CPU_ADDRESS_MASK)
++#endif
+ 
+ 
+ /* Shift & Rotate Macros. */
+@@ -1440,6 +1456,13 @@ M68KI_IMM_INLINE uint m68ki_read_imm_16(void)
+ 
+ #if M68K_EMULATE_PREFETCH
+ 	return m68ki_prefetch_take(0);
++#elif defined(M68K_PROGRAM_WORD)
++	/* (tune) the machine's own fetch of the instruction word at the PC,
++	 * which it gets unmasked (it masks what it has to); the PC moved on
++	 * first, as below */
++	uint pc = REG_PC;
++	REG_PC = pc + 2;
++	return M68K_PROGRAM_WORD(pc);
+ #else
+ 	REG_PC += 2;
+ 	return m68k_read_immediate_16(ADDRESS_68K(REG_PC-2));
+@@ -1455,6 +1478,14 @@ static inline uint m68ki_read_opcode_16(void)
+ 	/* the opcode from the prefetch too: an instruction writing over the
+ 	 * next one runs the old word */
+ 	return m68ki_prefetch_take(1);
++#elif defined(M68K_PROGRAM_WORD)
++	uint pc = REG_PC;
++	REG_PC = pc + 2;
++#ifdef M68K_OPCODE_WORD
++	return M68K_OPCODE_WORD(pc);	/* (an instruction's first word, if the machine tells them apart) */
++#else
++	return M68K_PROGRAM_WORD(pc);
++#endif
+ #else
+ 	REG_PC += 2;
+ 	return m68k_read_instr_16(ADDRESS_68K(REG_PC-2));
+@@ -1488,8 +1519,15 @@ M68KI_IMM_INLINE uint m68ki_read_imm_32(void)
+ #else
+ 	m68ki_set_fc(FLAG_S | FUNCTION_CODE_USER_PROGRAM); /* auto-disable (see m68kcpu.h) */
+ 	/* (no address check: as m68ki_read_imm_16()'s) */
++#ifdef M68K_PROGRAM_WORD
++	uint pc = REG_PC;
++	REG_PC = pc + 4;
++	uint hi = M68K_PROGRAM_WORD(pc);
++	return (hi << 16) | M68K_PROGRAM_WORD(pc + 2);
++#else
+ 	REG_PC += 4;
+ 	return m68k_read_immediate_32(ADDRESS_68K(REG_PC-4));
++#endif
+ #endif /* M68K_EMULATE_PREFETCH */
+ }
+ 

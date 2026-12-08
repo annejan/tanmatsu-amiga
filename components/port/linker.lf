@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Static data that the A500 never or seldom uses goes to PSRAM, to keep
+# internal RAM for the emulator's hot data, the stacks and the drivers.
+# Needs CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y. ESP-IDF's own
+# extram_bss scheme lives in esp_wifi's linker.lf, which is only part of
+# the build with Wi-Fi, so this brings its own (as the uae4all port did).
+#
+#   hdboard, gayle, space   esp32ami's hard disk board, the A600's and A1200's
+#                           Gayle, the free-space reader: not used by an A500
+#                           with floppies
+#   main                    the chooser's file lists
+
+[scheme:ami_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:ami_core_extram]
+archive: libamiga.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        hdboard (ami_extram_bss)
+        gayle (ami_extram_bss)
+        space (ami_extram_bss)
+
+[mapping:ami_main_extram]
+archive: libmain.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        main (ami_extram_bss)

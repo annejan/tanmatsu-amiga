@@ -1,0 +1,66 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The user's disk images and ROMs are never changed. The link wraps fopen(),
+// remove() and rename() (-Wl,--wrap=..., components/port/CMakeLists.txt) and
+// refuses anything that would write, delete or move a file with one of
+// these endings. esp32ami's floppy code then opens the image read-only and
+// marks the disk write protected, so it never flushes tracks to it
+// (floppy.c: fopen "r+b", then "rb"). Plain C: the host test links it too.
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+FILE* __real_fopen(const char* path, const char* mode);
+int   __real_remove(const char* path);
+int   __real_rename(const char* from, const char* to);
+
+FILE* __wrap_fopen(const char* path, const char* mode);
+int   __wrap_remove(const char* path);
+int   __wrap_rename(const char* from, const char* to);
+
+static bool guarded(const char* path) {
+    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".hdf", ".rp9", ".rom", ".zip", ".a500"};
+    if (path == NULL) {
+        return false;
+    }
+    const size_t n = strlen(path);
+    for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
+        const size_t e = strlen(endings[i]);
+        if (n >= e && strcasecmp(path + n - e, endings[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool writes(const char* mode) {
+    return mode != NULL && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+'));
+}
+
+FILE* __wrap_fopen(const char* path, const char* mode) {
+    if (writes(mode) && guarded(path)) {
+        errno = EROFS;
+        return NULL;
+    }
+    return __real_fopen(path, mode);
+}
+
+int __wrap_remove(const char* path) {
+    if (guarded(path)) {
+        errno = EROFS;
+        return -1;
+    }
+    return __real_remove(path);
+}
+
+int __wrap_rename(const char* from, const char* to) {
+    if (guarded(from) || guarded(to)) {
+        errno = EROFS;
+        return -1;
+    }
+    return __real_rename(from, to);
+}

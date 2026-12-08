@@ -14,3 +14,5 @@ idf_component_register(
 # Descent reads the mouse and the gamepad from badge_hid_get_state(), not from
 # the BSP's navigation events (see src/badge_hid_host.c).
 target_compile_definitions(${COMPONENT_LIB} PRIVATE BADGE_HID_NO_NAVIGATION)
+# Amiga 500: core 1 is the emulator's alone, so the USB host's tasks go to core 0.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE BADGE_HID_CORE=0)

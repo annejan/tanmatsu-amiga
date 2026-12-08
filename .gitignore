@@ -17,5 +17,5 @@ sdkconfig_*
 CLAUDE.md
 .vscode
 badgelink
-/gamedata
 /NOTES.md
+/core/

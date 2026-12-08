@@ -1,0 +1,72 @@
+# Port patch 2 of 2 (esp32emu): the musashi component's build for the badge.
+# - CONFIG_M68K_NO_FPU: no SoftFloat (softfloat.c not built, M68K_NO_FPU
+#   defined for every unit that includes m68kcpu.h)
+# - CONFIG_M68K_ONE_UNIT: m68kcpu.c and m68kops.c not built here (the
+#   amiga component's cpu_unit.c includes them)
+# The source side of M68K_NO_FPU (FPU and MMU opcodes as line-F exceptions,
+# SoftFloat's types) is lever 2 of the tune series
+# (20-tune-all-identical-output.diff): the earlier test app carried the same
+# change to m68kcpu.c/m68kcpu.h in this patch; it is left out here so the
+# tune series applies unchanged.
+# Apply from core/ with patch -p1. Offered under the MIT terms of the files.
+diff --git a/esp32emu/components/musashi/CMakeLists.txt b/esp32emu/components/musashi/CMakeLists.txt
+index 56eb1ab..9100d32 100644
+--- a/esp32emu/components/musashi/CMakeLists.txt
++++ b/esp32emu/components/musashi/CMakeLists.txt
+@@ -1,13 +1,24 @@
+ # Musashi 68000 core (evansm7 fork, branch umac-hacks, + patches/)
+ # generated/ holds the m68kmake output; rebuild it with tools/regen_ops.sh.
+-idf_component_register(SRCS "musashi/m68kcpu.c"
+-                            "musashi/m68kdasm.c"
+-                            "musashi/softfloat/softfloat.c"
+-                            "generated/m68kops.c"
+-                            "m68k_dbg.c"
++set(m68k_srcs "musashi/m68kdasm.c" "m68k_dbg.c")
++# (port) CONFIG_M68K_ONE_UNIT: the machine's component compiles m68kcpu.c
++# and m68kops.c inside its own unit (esp32ami's cpu_unit.c)
++if(NOT CONFIG_M68K_ONE_UNIT)
++    list(APPEND m68k_srcs "musashi/m68kcpu.c" "generated/m68kops.c")
++endif()
++# (port) CONFIG_M68K_NO_FPU: no FPU and no MMU, so no SoftFloat
++if(NOT CONFIG_M68K_NO_FPU)
++    list(APPEND m68k_srcs "musashi/softfloat/softfloat.c")
++endif()
++idf_component_register(SRCS ${m68k_srcs}
+                        INCLUDE_DIRS "." "musashi" "generated"
+                        REQUIRES emudbg)
+ 
++if(CONFIG_M68K_NO_FPU)
++    # (every unit that includes m68kcpu.h, the machine's too)
++    target_compile_definitions(${COMPONENT_LIB} PUBLIC M68K_NO_FPU)
++endif()
++
+ # Upstream code; keep its warnings out of the build log
+ target_compile_options(${COMPONENT_LIB} PRIVATE -w)
+ 
+diff --git a/esp32emu/components/musashi/Kconfig b/esp32emu/components/musashi/Kconfig
+index 6d54b61..52912dc 100644
+--- a/esp32emu/components/musashi/Kconfig
++++ b/esp32emu/components/musashi/Kconfig
+@@ -96,4 +96,22 @@ menu "68000 core (Musashi)"
+             (DIVU 76-136 cycles, DIVS 120-156, plus the operand's) instead
+             of the cycle table's worst case (140, 158). The Atari ST's.
+ 
++    config M68K_NO_FPU
++        bool "No FPU, no MMU, no SoftFloat (a 68000 alone)"
++        depends on M68K_68000
++        default n
++        help
++            (port) The 68040's FPU and the 68030's MMU left out: their
++            opcodes are line-F exceptions, as on a 68000, and SoftFloat is
++            not part of the build. Needs the M68K_NO_FPU code in
++            m68kcpu.c and m68kcpu.h.
++
++    config M68K_ONE_UNIT
++        bool "The machine compiles the core in its own unit"
++        default n
++        help
++            (port) m68kcpu.c and m68kops.c are not built here: the
++            machine's component includes them in a unit of its own, with
++            its memory callbacks inline (esp32ami's cpu_unit.c).
++
+ endmenu

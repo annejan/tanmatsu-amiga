@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// esp32ami's Amiga 500 on the Tanmatsu: sets the machine up, starts the
+// emulation task (core 1, alone), the presenter, the speaker and the USB
+// host (core 0), and runs the keys, the menu and the measurement on the
+// caller's task (core 0) until the user leaves.
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define PORT_SD_MOUNT "/sd"
+#define PORT_DIR      PORT_SD_MOUNT "/amiga"
+#define PORT_FIGURES  PORT_DIR "/figures.txt"   // the measured line, every 5 s
+#define PORT_SETTINGS PORT_DIR "/amiga500.cfg"  // the last choices (settings.h)
+#define PORT_LOG      PORT_DIR "/log.txt"       // the debug build's log
+#define PORT_LOG_OLD  PORT_DIR "/log.old.txt"   // the run before's
+#define PORT_MAX_FILES 64                       // Kickstarts, disk images
+
+// The memory choices: chip RAM, and the trapdoor's slow RAM
+typedef struct {
+    const char* name;
+    uint32_t    chip_kb;  // 512 or 1024 (1 MB needs the ECS Agnus)
+    uint32_t    slow_kb;  // 0 or 512
+} port_memory_t;
+
+#define PORT_MEMORY_COUNT 3
+extern const port_memory_t port_memory[PORT_MEMORY_COUNT];
+
+// The choice with these sizes, or -1
+int port_memory_find(int chip_kb, int slow_kb);
+
+typedef struct {
+    const char* const* kicks;  // paths of the Kickstart ROMs on the card
+    int                kick_count;
+    int                kick;   // the one to start with (port_check_kickstart() said yes)
+    const char* const* disks;  // paths of the disk images on the card
+    int                disk_count;
+    int                df0, df1;  // index into disks, -1: empty
+    int                memory;    // index into port_memory
+    int                view;      // view_t (views.h)
+    int                draw;      // 0: auto (drawrate.h), or a picture every frame (1), every 2nd, every 4th
+    int                volume;    // 0 to 100
+    const char*        build;     // "debug" or "release", for the log
+} port_config_t;
+
+// Loads the Kickstart and checks it. False with a message for the user
+// when it cannot be used.
+bool port_check_kickstart(const char* path, char* message, size_t len);
+
+// Runs the Amiga. Returns only on failure, with a message for the user;
+// leaving (the power button twice, the menu) goes back to the launcher.
+void port_run(const port_config_t* config, char* message, size_t len);

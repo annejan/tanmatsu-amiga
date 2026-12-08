@@ -257,16 +257,6 @@ dependencies:
     - esp32s31
     - linux
     version: 1.2.1
-  espressif/zlib:
-    component_hash: 93685dbbacd6fd620b2b7bcbfac628c4f1289e64f7a68fc7604e43dec517595e
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.1'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.4.0
   idf:
     source:
       type: idf
@@ -385,9 +375,8 @@ direct_dependencies:
 - badgeteam/badge-bsp
 - badgeteam/hid-host
 - espressif/usb_host_hid
-- espressif/zlib
 - idf
 - robotman2412/pax-gfx
-manifest_hash: 87fd4d1133e6f2dc7e623b948f9a15da53ede1b058c8eae39ee8e90421bcf603
+manifest_hash: 8b2dd3ecbc6804a6b56a6bf61482426320f5954bf4931a55a9688fd0e2af0ea3
 target: esp32p4
 version: 3.0.0

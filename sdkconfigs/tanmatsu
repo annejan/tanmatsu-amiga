@@ -36,7 +36,7 @@ CONFIG_SPI_FLASH_SUPPORT_WINBOND_CHIP=y
 CONFIG_USB_HOST_HUBS_SUPPORTED=y
 CONFIG_BOOTLOADER_REGION_PROTECTION_ENABLE=n
 
-# Amiga: rev <3 silicon, full speed, bigger L2 cache for the emulator
+# rev <3 silicon, full speed, bigger L2 cache for the emulator
 CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
 CONFIG_ESP32P4_REV_MIN_1=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
@@ -45,17 +45,12 @@ CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_SPIRAM_MEMTEST=n
 CONFIG_FATFS_MAX_LFN=255
 
-# Amiga: the emulator's static data and its call stack live in PSRAM
-# (see components/amiga/linker.lf)
+# Static data the A500 does not use goes to PSRAM (components/port/linker.lf);
+# the machine's memory and tables are allocated there (components/port/port.c).
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-# Only very small allocations from internal RAM. The game allocates 288
-# bytes for every actor, item and bullet of a level (USER, game.h) and 252
-# for every sprite of the status bar and the weapon (PANEL_SPRITE): a few
-# hundred KB in a large level. With the 512 of the other ports those would
-# use up internal RAM. Then the 8 bit picture (64 to 96 KB) no longer fits
-# and goes to PSRAM, where the renderer is several times slower.
+# Only very small allocations from internal RAM (as tanmatsu-amiga)
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=128
 # No serial console on the Tanmatsu: after a crash, start again (the next run
 # logs the reset reason to the SD card) instead of halting on a frozen screen.

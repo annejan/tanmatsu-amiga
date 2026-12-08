@@ -1,0 +1,166 @@
+diff --git a/components/amiga/amiga_internal.h b/components/amiga/amiga_internal.h
+index 47e8f80..0c2660e 100644
+--- a/components/amiga/amiga_internal.h
++++ b/components/amiga/amiga_internal.h
+@@ -332,7 +332,10 @@ typedef struct {
+     int left;                       /* the bus slots it still needs after this line's */
+     int steal;                      /* the 68000's clocks it still takes (spread over its lines) */
+     int steal_line;                 /* of a line */
++    uint8_t cpu_wait;               /* what an access of the 68000's waits while it runs: eighths of a
++                                       bus slot (2 clocks) on average, or BLIT_NO_SLOT (blitter.c) */
+ } blitter_t;
++#define BLIT_NO_SLOT    0xFF            /* its sequence has no bus-free slot */
+ extern blitter_t blit;
+ void blitter_reset(void);
+ void blitter_write(uint32_t reg, uint16_t value, int at);
+diff --git a/components/amiga/blitter.c b/components/amiga/blitter.c
+index 028cdcb..858cbca 100644
+--- a/components/amiga/blitter.c
++++ b/components/amiga/blitter.c
+@@ -31,6 +31,40 @@ enum { A, B, C, D };
+ /* Colour clocks a word takes, by BLTCON0's USE bits (D, C, B, A) */
+ static const uint8_t s_word_cck[16] = { 2, 2, 2, 3, 2, 3, 2, 3, 2, 2, 2, 3, 2, 3, 3, 4 };
+ 
++/* The 68000 while a blit runs. A word's sequence has slots the blitter
++ * doesn't put on the bus, and the 68000 gets those whatever BLTPRI says:
++ * every other slot of D, C or A alone and of a line (4 slots a dot, C and
++ * D), one in three of CD, BD, BC, AB, B and of D or AD with fill (which
++ * adds a slot to D, AD, BD and ABD), one in four of BCD and of BD or ABD
++ * with fill; AD, AC, ACD, ABD, ABC and ABCD have none (the Hardware
++ * Reference Manual's cycle diagram and its errata, as vAmiga's blitter has
++ * them). A bus cycle of the 68000's is 2 slots long: with every other slot
++ * free it loses next to nothing (the cycle table's rounding to 4 clocks
++ * stands for most of the phase it keeps), with one in three or four it
++ * waits for it. The waits are the averages of three loops run against each
++ * kind of blit on vAmiga, in eighths of a slot: 1 (0.25 clocks an access),
++ * 6 (1.5) and 13 (3.3).
++ * Without them the 68000 waited 6 clocks an access during every blit, and
++ * until its end with BLTPRI: twice too slow while a screen was cleared
++ * (Interference's and Desert Dream's dots were never done in a frame).
++ */
++static uint8_t cpu_wait(void)
++{
++    static const uint8_t slots[16] = { 2, 2, 2, 3, 3, 3, 3, 4, 2, 2, 2, 3, 3, 3, 3, 4 };    /* (a word's) */
++    static const uint16_t no_free = 0xEE00;     /* USE codes 9, A, B, D, E, F */
++    int use = (blit.con0 >> 8) & 0xF;
++    if (blit.con1 & LINE) {
++        return 1;
++    }
++    int n = slots[use];
++    bool free_slot = !((no_free >> use) & 1);
++    if ((blit.con1 & (IFE | EFE)) && (use & 3) == 1) {      /* fill, D without C: a slot more, bus-free */
++        n++;
++        free_slot = true;
++    }
++    return !free_slot ? BLIT_NO_SLOT : n == 2 ? (use ? 1 : 0) : n == 3 ? 6 : 13;
++}
++
+ /* Fill: [exclusive][carry in][byte] -> the filled byte, bit 8 the carry out */
+ static uint16_t s_fill[2][2][256];
+ 
+@@ -446,6 +480,7 @@ static void start(int at)
+         JIT_WRITTEN(lo < 0 ? 0 : (uint32_t)lo, (uint32_t)hi);
+     }
+ #endif
++    blit.cpu_wait = cpu_wait();
+     blit.busy = true;
+     bus_blit_started();
+     blit.left = cck;
+diff --git a/components/amiga/custom.c b/components/amiga/custom.c
+index aaaf342..d0b81b6 100644
+--- a/components/amiga/custom.c
++++ b/components/amiga/custom.c
+@@ -180,6 +180,19 @@ static void poll_vhpos_v(uint8_t vbyte)
+     }
+ }
+ 
++/* A read of COPJMP1 or COPJMP2 strobes it as a write does: Agnus decodes
++ * the register's address, whichever way the 68000's bus cycle goes.
++ * 9 Fingers starts its copper list with move.w $dff088,d0 after it has
++ * written COP1LC; without the strobe the old list ran on and wrote its
++ * own address back to COP1LC (the intro's picture stayed, in pieces)
++ */
++static inline void read_strobe(uint32_t reg)
++{
++    if ((reg & 0x1FC) == 0x088) {
++        copper_write(reg, ami.bus, ami_now(), false);
++    }
++}
++
+ /* What the 68000 reads; a write-only register gives the last word on the
+  * bus (Dr. Mario keeps a counter in one)
+  */
+@@ -190,6 +203,7 @@ uint16_t custom_read(uint32_t reg)
+     }
+     uint16_t v = read_reg(reg);
+     ami.bus = v;
++    read_strobe(reg);
+     return v;
+ }
+ 
+@@ -226,6 +240,7 @@ uint16_t custom_read_addr(uint32_t a)
+     }
+     uint16_t v = read_reg(reg);
+     ami.bus = v;
++    read_strobe(reg);
+     if (reg == 0x006 && !(a & 1)) {
+         poll_vhpos_v((uint8_t)(v >> 8));
+     }
+diff --git a/components/amiga/mem.c b/components/amiga/mem.c
+index fd42104..9b75a2f 100644
+--- a/components/amiga/mem.c
++++ b/components/amiga/mem.c
+@@ -45,6 +45,7 @@ static struct {
+     int last_at, last_wait;             /* its last access: when it began, its wait */
+     uint8_t no_wait;                    /* the kinds of bank that can't wait now (below) */
+     uint8_t slow;                       /* SLOW_BLIT: bus_cycle() works the chip bus's waits out */
++    uint8_t blit_frac;                  /* eighths of a slot the blit's free slots still owe (slot_wait()) */
+     uint8_t cpu020;                     /* ami.cpu_shift */
+     uint8_t kind[256];                  /* the 68000's banks that wait (below) */
+     uint8_t wait[256];                  /* the 68EC020's waits, by bank (0: none) */
+@@ -75,7 +76,7 @@ static bool s_any_taken;
+ #define ON_E_CLOCK      2                   /* the CIAs (the E clock) */
+ /* s_m.slow: */
+ #define SLOW_BLIT       1                   /* a blit under way in this line (perhaps ended) */
+-#define BLIT_WAIT       6                   /* a blit leaves the 68000 one slot in four (BLTPRI off) */
++#define BLIT_WAIT       6                   /* a blit without a free slot leaves the 68000 one in four (BLTPRI off) */
+ 
+ /* s_m.no_wait: ON_CHIP_BUS while no slot of this line is taken and no blit
+  * under way in it (an access on the chip bus waits for nothing then: no
+@@ -137,20 +138,30 @@ void bus_blit_started(void)
+     s_m.no_wait = 0;
+ }
+ 
+-/* The clocks an access at `at` waits for its slot */
++/* The clocks an access at `at` waits for its slot: a blit's sequence with
++ * no bus-free slot gives the 68000 one in four, none with BLTPRI; one with
++ * free slots its average wait for them (blit.cpu_wait), and the display's
++ * taken slots as without a blit
++ */
+ static inline int slot_wait(int at)
+ {
+-    int h = (at - ami.line_start) >> 1;
+-    if (h < 0) {
++    if (at < ami.line_start) {
+         return 0;
+     }
++    int wait = 0;
+     if (blit.busy && at < blit.end) {
+-        return (ami.dmacon & DMA_BLTPRI) ? blit.end - at : BLIT_WAIT;
++        if (blit.cpu_wait == BLIT_NO_SLOT) {
++            return (ami.dmacon & DMA_BLTPRI) ? blit.end - at : BLIT_WAIT;
++        }
++        unsigned f = s_m.blit_frac + blit.cpu_wait;
++        s_m.blit_frac = f & 7;
++        wait = (int)(f >> 3) * 2;
+     }
++    int h = (at + wait - ami.line_start) >> 1;
+     if (!s_any_taken || h >= LINE_CCK) {
+-        return 0;
++        return wait;
+     }
+-    return s_m.wait_at[h];
++    return wait + s_m.wait_at[h];
+ }
+ 
+ /* A bus cycle of the 68000's: its wait on the chip bus */

@@ -18,6 +18,8 @@
  * - a USB call that fails logs and gives up on that device or on the host, instead of
  *   aborting the firmware;
  * - unplugging a mouse or a keyboard releases what it held;
+ * - (Amiga 500) its three tasks run on core BADGE_HID_CORE (default 1, as
+ *   before), so that an app can keep a core for itself;
  * - one mouse and one gamepad: the first interface of each that connects is decoded, the
  *   layouts are replaced only while none is in use, and only that interface's unplug
  *   forgets it;
@@ -27,6 +29,10 @@
  * - button presses and releases are latched (badge_hid_take_state()), so a tap, or a
  *   release and a new press, between two reads of the state is not lost.
  */
+
+#ifndef BADGE_HID_CORE
+#define BADGE_HID_CORE 1
+#endif
 
 #include "badge_hid_host.h"
 #include <stdio.h>
@@ -1001,7 +1007,7 @@ esp_err_t badge_hid_init(QueueHandle_t event_queue) {
      * - initialize USB Host library
      */
     // Core 1: core 0 runs the game, and these tasks write the state the game reads.
-    task_created = xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096, xTaskGetCurrentTaskHandle(), 2, NULL, 1);
+    task_created = xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096, xTaskGetCurrentTaskHandle(), 2, NULL, BADGE_HID_CORE);
     assert(task_created == pdTRUE);
 
     // Wait for usb_lib_task to install the host. It always notifies, so this cannot hang, and
@@ -1021,7 +1027,7 @@ esp_err_t badge_hid_init(QueueHandle_t event_queue) {
     const hid_host_driver_config_t hid_host_driver_config = {.create_background_task = true,
                                                              .task_priority          = 5,
                                                              .stack_size             = 4096,
-                                                             .core_id                = 1,
+                                                             .core_id                = BADGE_HID_CORE,
                                                              .callback               = hid_host_device_callback,
                                                              .callback_arg           = NULL};
 
@@ -1031,7 +1037,7 @@ esp_err_t badge_hid_init(QueueHandle_t event_queue) {
         return res;
     }
 
-    task_created = xTaskCreatePinnedToCore(hid_client_task, "hid_events", 4096, NULL, 2, NULL, 1);
+    task_created = xTaskCreatePinnedToCore(hid_client_task, "hid_events", 4096, NULL, 2, NULL, BADGE_HID_CORE);
     assert(task_created == pdTRUE);
 
     ESP_LOGI(TAG, "Subsystem initialized");

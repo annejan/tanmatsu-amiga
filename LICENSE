@@ -1,24 +1,42 @@
-Amiga for Tanmatsu
-==================
+Amiga 500 for Tanmatsu
+======================
 
-Amiga for Tanmatsu is built from uae4all (https://codeberg.org/rofl0r/uae4all),
-the Amiga 500 emulator that Chui and others made from UAE, the Unix Amiga
-Emulator of Bernd Schmidt and many others, and from Musashi
-(https://github.com/kstenerud/Musashi), the 68000 emulator of Karl Stenerud.
+Amiga 500 for Tanmatsu is built from esp32ami
+(https://github.com/rlucencic/esp32ami), the Amiga emulator of Robert
+Lucencic, with the Musashi 68000 core and the debugger interface of his
+esp32emu (https://github.com/rlucencic/esp32emu). Musashi
+(https://github.com/kstenerud/Musashi) is the 68000 emulator of Karl
+Stenerud; esp32emu has it from Matt Evans' fork
+(https://github.com/evansm7/Musashi). esp32ami, esp32emu and Musashi are
+under the MIT licence. They are git submodules in external/. The build
+applies the changes in patches/ to copies of them; those changes are under
+the MIT licence too.
 
-UAE and uae4all (components/amiga/uae4all) are under the GNU General Public
-License. Their README names no version, so any version applies (section 9
-of version 2, the text they come with). Musashi is under the MIT licence.
-The Tanmatsu port is under the GNU General Public License, version 3 or any
-later version. So the app as a whole is under the GNU General Public
-License, version 3 or any later version, which is below.
+The Tanmatsu port (components/port, main, tools, hosttest) is under the GNU
+General Public License, version 3 or any later version. So the app as a
+whole is under the GNU General Public License, version 3 or any later
+version. Its text is below.
 
-Some smaller parts have other licences, which go together with the GNU
-General Public License: MIT, Zlib, Apache-2.0, CC0-1.0, the Unlicense and
-the public domain (the LZMA SDK). Each file says which, or REUSE.toml does.
+Some smaller parts of the app have other licences, which go together with
+the GNU General Public License: MIT (the panel code, after TIC-80's
+Tanmatsu port; badge_hid), BSD-2-Clause (the speaker and the log on the SD
+card), CC0-1.0 (the build scaffolding of tanmatsu-template, the icons) and
+the Unlicense or CC0-1.0 (in badge_hid). Each file says which, or REUSE.toml
+does. Parts of esp32emu that the app does not build have their own licences
+too (Apache-2.0, BSD-1-Clause, BSD-3-Clause, SoftFloat's); REUSE.toml names
+them.
 
-No Kickstart ROM, no AmigaOS and no disk image is part of this app. A
-Kickstart ROM is under copyright: use one that you own.
+The app is linked with ESP-IDF, the badge's BSP (badge-bsp) and the
+components that they and the app fetch (managed_components/). Those are not
+in this repository and keep their own licences, Apache-2.0 (ESP-IDF, the USB
+host) and BSD-3-Clause (the BMI270 sensor driver) among them.
+
+After the GNU General Public License, this file holds the MIT licence and
+the BSD licence with two clauses, with the copyright notices of the parts
+under them. All licence texts are also in LICENSES/.
+
+No Kickstart ROM, no AmigaOS and no disk image is part of this app or of
+this repository. A Kickstart ROM is under copyright: use one that you own.
 
 -------------------------------------------------------------------------------
 
@@ -254,3 +272,50 @@ The hypothetical commands `show w' and `show c' should show the appropriate part
 You should also get your employer (if you work as a programmer) or school, if any, to sign a “copyright disclaimer” for the program, if necessary. For more information on this, and how to apply and follow the GNU GPL, see <https://www.gnu.org/licenses/>.
 
 The GNU General Public License does not permit incorporating your program into proprietary programs. If your program is a subroutine library, you may consider it more useful to permit linking proprietary applications with the library. If this is what you want to do, use the GNU Lesser General Public License instead of this License. But first, please read <https://www.gnu.org/philosophy/why-not-lgpl.html>.
+
+-------------------------------------------------------------------------------
+
+MIT License
+
+This licence applies to esp32ami, esp32emu (its musashi and emudbg
+components), Musashi, the changes in patches/, the panel code
+(components/port/panel.c, panel.h) and badge_hid (except the files under
+the Unlicense or CC0-1.0).
+
+Copyright (c) 2026 Robert Lucencic (esp32ami, esp32emu)
+Copyright (c) 1998-2002 Karl Stenerud (Musashi)
+Copyright (c) Matt Evans (the changes of his Musashi fork, in esp32emu)
+Copyright (c) 2026 Anne Jan Brouwer (patches/, the panel code)
+Copyright (c) 2024-2025 chegewara, 2025 Badge.Team (badge_hid)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+BSD 2-Clause License
+
+This licence applies to the speaker (components/port/speaker.c, speaker.h)
+and the log on the SD card (components/port/sdlog.c, sdlog.h).
+
+Copyright (c) 2026 Anne Jan Brouwer
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

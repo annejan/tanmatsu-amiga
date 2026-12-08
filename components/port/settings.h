@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The last choices, kept in a small text file on the SD card
+// (/sd/amiga/amiga500.cfg): the Kickstart, the disks in DF0 and DF1, the
+// memory, the view, the draw rate and the volume. One "key=value" a line;
+// files by name, without the folder. Unknown keys and bad values are left
+// out, so an old or damaged file gives the defaults for what is missing.
+// The draw rate is "drawrate=auto" (the default) or 1, 2, 4. A file of
+// 0.2.0 has "draw=1", "draw=2" or "draw=4": 2 and 4 are read as they are,
+// 1 as auto (that app wrote draw=1 also when nobody chose it).
+// Plain C: the host test (hosttest/settingstest.c) checks it.
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define SETTINGS_NAME_LEN 81  // as the file lists (NAME_MAX_LEN in main/main.c)
+
+typedef struct {
+    char kick[SETTINGS_NAME_LEN];  // "": none chosen yet
+    char df0[SETTINGS_NAME_LEN];   // "": empty
+    char df1[SETTINGS_NAME_LEN];
+    int  chip_kb;                  // 512 or 1024
+    int  slow_kb;                  // 0 or 512
+    char view[16];                 // a view's name (views.h): "pal"
+    int  draw;                     // DRAW_AUTO (0, drawrate.h), 1, 2 or 4
+    int  volume;                   // 0 to 100
+} settings_t;
+
+void settings_defaults(settings_t* s);
+
+// Reads "key=value" lines over what s holds. Returns how many were used.
+int settings_parse(settings_t* s, const char* text);
+
+// The file's text. Returns its length (as snprintf).
+int settings_format(const settings_t* s, char* buf, size_t len);
+
+// From and to a file. settings_load() is true when the file gave at least
+// one setting; with no file it leaves s as it is.
+bool settings_load(settings_t* s, const char* path);
+bool settings_save(const settings_t* s, const char* path);

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      # uae4all and Musashi are submodules; REUSE.toml gives their licences.
+      # esp32ami and esp32emu are submodules; REUSE.toml gives their licences.
       - uses: fsfe/reuse-action@v6
         with:
           args: --include-submodules lint
@@ -31,10 +31,10 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          # tools/get-core.sh (run by the build) copies the emulator out of the
+          # submodules with git archive and patches the copies in core/: git
+          # must trust the checkout. It uses patch, or git apply without it.
           git config --global --add safe.directory '*'
-          # Musashi's m68kmake runs on the build machine: it needs a C compiler
-          # for that.
-          command -v cc >/dev/null || (apt-get update -qq && apt-get install -y -qq gcc libc6-dev)
           # The release build: no log, crash report or other debugging aids.
           make build DEVICE=${{ matrix.device }} RELEASE=1 IDF_PATH="$IDF_PATH" IDF_SOURCE="$IDF_PATH/export.sh"
           cp build/${{ matrix.device }}-release/application.bin amiga500-${{ matrix.device }}.bin
