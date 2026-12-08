@@ -58,6 +58,12 @@ SPDX-License-Identifier = "GPL-2.0-or-later"
 
 # The LZMA SDK 4.63 inside uae4all: public domain (7zVersion.h).
 [[annotations]]
+path = "components/amiga/patches/uae4all-*.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["1995-2001 Bernd Schmidt and the UAE authors", "2005-2006 Chui and the uae4all authors", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
 path = "components/amiga/uae4all/src/lib7z/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Igor Pavlov"

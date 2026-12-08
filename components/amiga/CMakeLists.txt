@@ -40,9 +40,37 @@ set(uae_names
     lib7z/7zStream lib7z/Alloc lib7z/Bcj2 lib7z/Bra86 lib7z/BraIA64
     lib7z/Bra lib7z/LzFind lib7z/LzmaDec lib7z/LzmaEnc lib7z/lzma
 )
+# uae4all's blitter turns filled vector objects into outlines or nothing:
+# the fill bit is cut off the blit function index, the fill table is never
+# built, the fill carry is not reset per line, and line mode writes only
+# with the D channel on. patches/uae4all-blitter-fill-line.patch fixes that.
+# The submodule stays unchanged: the three files are patched into the build
+# folder and compiled from there.
+set(P ${CMAKE_CURRENT_BINARY_DIR}/uae4all-patched)
+set(uae_patch ${CMAKE_CURRENT_LIST_DIR}/patches/uae4all-blitter-fill-line.patch)
+set(uae_patched blitter blitfunc custom)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${uae_patch})
+if(NOT EXISTS ${P}/stamp OR ${uae_patch} IS_NEWER_THAN ${P}/stamp)
+    find_program(PATCH_TOOL patch REQUIRED)
+    file(REMOVE_RECURSE ${P})
+    file(MAKE_DIRECTORY ${P}/src)
+    foreach(n ${uae_patched})
+        file(COPY ${U}/${n}.cpp DESTINATION ${P}/src)
+    endforeach()
+    execute_process(COMMAND ${PATCH_TOOL} -p1 -s -d ${P} -i ${uae_patch} RESULT_VARIABLE res)
+    if(NOT res EQUAL 0)
+        message(FATAL_ERROR "${uae_patch} does not apply to uae4all")
+    endif()
+    file(TOUCH ${P}/stamp)
+endif()
+
 set(uae_srcs)
 foreach(n ${uae_names})
-    list(APPEND uae_srcs ${U}/${n}.cpp)
+    if(n IN_LIST uae_patched)
+        list(APPEND uae_srcs ${P}/src/${n}.cpp)
+    else()
+        list(APPEND uae_srcs ${U}/${n}.cpp)
+    endif()
 endforeach()
 
 # Without softfloat/softfloat.c: only the 68040's FPU uses it, and this

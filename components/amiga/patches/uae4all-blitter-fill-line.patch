@@ -1,0 +1,112 @@
+diff -u -r a/src/blitfunc.cpp b/src/blitfunc.cpp
+--- a/src/blitfunc.cpp	2026-12-07 23:23:13.126099734 +0100
++++ b/src/blitfunc.cpp	2026-12-08 10:07:59.693114417 +0100
+@@ -4712,6 +4712,7 @@
+ if (!_hblitsize_l){ 
+ const  uae_u32 mask=b->bltafwm&b->bltalwm;
+ for (j = 0; j < _vblitsize_; j++) {
++		b->blitfc = !!(bltcon1 & 0x4); /* fill carry starts again on each line */
+ 		uae_u32 bltadat, blitahold;
+ 		if (bltadatptr) {
+ 		    bltadat = _CHIPMEM_WGET (bltadatptr);
+@@ -4759,6 +4760,7 @@
+ #endif
+ 	/*if (!b->blitfill) write_log ("minterm %x not present\n",mt); */
+ 	for (j = 0; j < _vblitsize_; j++) {
++	    b->blitfc = !!(bltcon1 & 0x4); /* fill carry starts again on each line */
+ #ifndef USE_BLIT_MASKTABLE
+ 	    {
+ 		uae_u32 bltadat, blitahold;
+@@ -4934,6 +4936,7 @@
+ if (!_hblitsize_l){ 
+ const  uae_u32 mask=b->bltafwm&b->bltalwm;
+ for (j = 0; j < _vblitsize_; j++) {
++		b->blitfc = !!(bltcon1 & 0x4); /* fill carry starts again on each line */
+ 		uae_u32 bltadat, blitahold;
+ 		if (bltadatptr) {
+ 		    bltadat = _CHIPMEM_WGET (bltadatptr);
+@@ -4976,6 +4979,7 @@
+ } } else 
+ #endif
+ 	for (j = 0; j < _vblitsize_; j++) {
++	    b->blitfc = !!(bltcon1 & 0x4); /* fill carry starts again on each line */
+ #ifndef USE_BLIT_MASKTABLE
+ 	    {
+ 		uae_u32 bltadat, blitahold;
+diff -u -r a/src/blitter.cpp b/src/blitter.cpp
+--- a/src/blitter.cpp	2026-12-07 23:23:13.126099734 +0100
++++ b/src/blitter.cpp	2026-12-08 10:21:00.370164405 +0100
+@@ -60,13 +60,16 @@
+ 
+ #ifdef USE_BLIT_MASKTABLE
+ uae_u32 blit_masktable[BLITTER_MAX_WORDS];
++#endif
+ void build_blitfilltable(void)
+ {
+     unsigned int d, fillmask;
+     int i;
+ 
++#ifdef USE_BLIT_MASKTABLE
+     for (i = 0; i < BLITTER_MAX_WORDS; i++)
+ 	blit_masktable[i] = 0xFFFF;
++#endif
+ 
+     for (d = 0; d < 256; d++) {
+ 	for (i = 0; i < 4; i++) {
+@@ -87,7 +90,6 @@
+ 	}
+     }
+ }
+-#endif
+ 
+ static __inline__ uae_u8 * blit_xlateptr(uaecptr bltpt, int bytecount)
+ {
+@@ -131,7 +133,7 @@
+     uaecptr bltadatptr = 0, bltbdatptr = 0, bltcdatptr = 0, bltddatptr = 0;
+ #endif
+ #ifndef USE_SHORT_BLITTABLE
+-    uae_u8 mt = (bltcon0 & 0xFF) | blt_info.blitfill;
++    unsigned mt = (bltcon0 & 0xFF) | blt_info.blitfill; /* 9 bits: 0x100 = fill */
+ #else
+     uae_u8 mt = bltcon0 & 0xFF;
+ #endif
+@@ -275,7 +277,7 @@
+     uaecptr bltadatptr = 0, bltbdatptr = 0, bltcdatptr = 0, bltddatptr = 0;
+ #endif
+ #ifndef USE_SHORT_BLITTABLE
+-    uae_u8 mt = (bltcon0 & 0xFF) | blt_info.blitfill;
++    unsigned mt = (bltcon0 & 0xFF) | blt_info.blitfill; /* 9 bits: 0x100 = fill */
+ #else
+     uae_u8 mt = bltcon0 & 0xFF;
+ #endif
+@@ -396,7 +398,8 @@
+     dbgf("blitter_write -> dmaen=0x%X\n",dmaen(DMA_BLITTER));
+ #endif
+     if (blt_info.bltddat) blt_info.blitzero = 0;
+-    if (bltcon0 & 0x100){
++    /* Line mode (the only caller): the C channel enables the write, D makes no difference. */
++    if (bltcon0 & 0x200){
+ 	if (!dmaen(DMA_BLITTER)) return ; //1;
+ 	chipmem_bank.wput(bltdpt, blt_info.bltddat);
+     }
+@@ -505,7 +508,7 @@
+ 		blitter_write();
+ 		{
+ 		    bltcpt = bltcnxlpt;
+-		    bltdpt = bltdnxlpt;
++		    bltdpt = bltcnxlpt; /* only the first pixel goes to BLTDPT, the others to the C address */
+ 		    blineb = (blineb << 1) | (blineb >> 15);
+ 		    if (--blt_info.vblitsize == 0) {
+ 			bltstate = BLT_done;
+diff -u -r a/src/custom.cpp b/src/custom.cpp
+--- a/src/custom.cpp	2026-12-07 23:23:13.128099759 +0100
++++ b/src/custom.cpp	2026-12-08 10:06:01.156058672 +0100
+@@ -3626,9 +3626,7 @@
+ #endif
+ 
+     gen_custom_tables ();
+-#ifdef USE_BLIT_MASKTABLE
+     build_blitfilltable ();
+-#endif
+ 
+     drawing_init ();

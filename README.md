@@ -7,8 +7,10 @@ a joystick on the arrow keys and the badge's keyboard as the Amiga's.
 The emulator is [uae4all](https://codeberg.org/rofl0r/uae4all) with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core, both as
 unchanged git submodules. This repository adds the code between the two
-(`components/amiga/glue/`) and the badge's platform layer
-(`components/amiga/port/`).
+(`components/amiga/glue/`), the badge's platform layer
+(`components/amiga/port/`) and one patch to uae4all's blitter
+(`components/amiga/patches/`), which the build applies to copies of three
+files: without it, filled vector objects show as outlines or not at all.
 
 Status: it boots Kickstart 1.3 and 3.1 on a Tanmatsu and plays a demo with
 music. The emulation keeps time; heavy scenes are drawn at 12 to 14 frames a
