@@ -20,27 +20,30 @@ second. esp32ami also has the second drive and 512 KB of slow RAM.
 
 ## Status
 
-Measured on a Tanmatsu with the debug build of the same port (before the
-menu was added), view `pal`, a picture every frame:
+Measured on a Tanmatsu with the debug build, view `pal`. Everyway and State
+of the Art: the same port before the menu was added, a picture every frame.
+Desert Dream: version 0.2.0 with the draw rate `auto`.
 
 | Kickstart, disk, memory | Speed | Core 1 busy | Pictures a second |
 |---|---|---|---|
 | 3.1, Everyway, 1 MB chip | 100 % | 25 to 83 % | up to 44 |
 | 1.3, State of the Art, 512 KB chip + 512 KB slow | 100 % | 27 to 68 % | up to 27 |
-| 3.1, Desert Dream (two disks), 1 MB chip + 512 KB slow | 100 % in 132 of 156 five-second periods; down to 88 % in the heaviest parts, with sound gaps there | up to 100 % | up to 44 |
+| 3.1, Desert Dream (two disks), 512 KB chip + 512 KB slow, draw `auto` | 99 to 100 % in all 80 five-second periods after the start | up to 95 % | up to 44 |
 
 The figures come from the lines of `figures.txt` after the first line of
 each run.
 
-- After the start there are no sound gaps (`under=0`, `short=0`), except
-  in Desert Dream: there the sound had gaps in 28 of 156 five-second
-  periods. The first line of figures has some gaps: the Kickstart and the
-  disk load then.
+- After the start there are no sound gaps (`short=0`). The first line of
+  figures has some gaps: the Kickstart and the disk load then.
+- Desert Dream with a picture every frame (before 0.2.0 had `auto`) fell
+  to 88 to 96 % in its heaviest parts, and the sound had gaps there. With
+  `auto` the app draws every 2nd or 4th frame in those parts, and the
+  speed and the sound stay at real time.
 - In view `pal` most frames took less than 20 ms (a frame is 20 ms). The
   longest frame was 19.4 ms in Everyway with 1 MB chip and 19.8 ms with
   1 MB chip + 512 KB slow. State of the Art had frames up to 22.7 ms, and
-  Desert Dream up to 28.7 ms in its heaviest parts. In State of the Art
-  the sound stayed without gaps.
+  Desert Dream up to 23.1 ms. The sound buffer takes up such frames: the
+  sound stayed without gaps.
 - In the views `overscan` and `lace` (Everyway, 1 MB chip + 512 KB slow)
   some frames took up to 30 ms. Core 1 was busy up to 85 %. The sound
   stayed without gaps.
@@ -51,14 +54,6 @@ each run.
 
 Not tested on a badge yet:
 
-- The menu, the settings file and the start screen with the last choices
-  (they are new in 0.2.0). The PC checks test the menu's logic and its
-  pictures, the keys and the restart.
-- The draw rate `auto` (see [Draw rate](#draw-rate)). The PC checks test
-  its rule on frame times shaped like the ones measured on the badge, not
-  on the badge itself.
-- Patch 40 (see the patch table). The PC checks show that the box is
-  right. The extra time to draw those lines on the badge is not measured.
 - The Konsool. The badge-bsp version that the app uses (2.0.3) has no
   Konsool target. The Konsool build is the Tanmatsu build with another
   name, as in most Tanmatsu apps: it compiles, but nobody has run it on a
