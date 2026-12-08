@@ -1,0 +1,9 @@
+FAME (Fast and Accurate Motorola 68000 Emulation Library), the C version by
+Oscar Orallo Pelaez, after FAMEC by Stephane Dallongeville.
+
+The files of FAME in uae4all (src/m68k/fame/) name their authors and carry
+no licence statement. uae4all distributes them with its own sources.
+
+Amiga 500 for Tanmatsu does not build or change these files, and its binary
+has no code from them: the Musashi 68000 core takes their place. They are
+only in the uae4all git submodule, as upstream has them.

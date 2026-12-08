@@ -1,0 +1,6 @@
+[submodule "components/amiga/uae4all"]
+	path = components/amiga/uae4all
+	url = https://codeberg.org/rofl0r/uae4all.git
+[submodule "components/amiga/Musashi"]
+	path = components/amiga/Musashi
+	url = https://github.com/kstenerud/Musashi

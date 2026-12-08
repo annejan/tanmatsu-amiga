@@ -1,0 +1,121 @@
+version = 1
+
+# Amiga 500 for Tanmatsu: the emulator is uae4all, under the GNU General
+# Public License. The port is under the GPL version 3 or later, and so is the
+# app as a whole. The root LICENSE file explains this and has the text.
+# Source files carry their own SPDX headers; this file covers the rest.
+#
+# When more than one entry matches a file, the last one counts. So the
+# entries go from the whole to the part.
+
+# The app, its build glue and its metadata. The port's files in
+# components/amiga/port carry their own SPDX headers.
+[[annotations]]
+path = [
+    "main/**",
+    "metadata/**",
+    "components/amiga/**",
+    "tools/**",
+    "README.md",
+    "REUSE.toml",
+    ".gitmodules",
+    ".github/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The licence text.
+[[annotations]]
+path = ["LICENSE", "metadata/LICENSE"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2007 Free Software Foundation, Inc.", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The icons are original art, drawn by tools/mkicon.py.
+[[annotations]]
+path = "metadata/icon*.png"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "CC0-1.0"
+
+# The SDL 1.2 headers, from sdl12-compat.
+[[annotations]]
+path = "components/amiga/shim/**"
+precedence = "override"
+SPDX-FileCopyrightText = "1997-2026 Sam Lantinga"
+SPDX-License-Identifier = "Zlib"
+
+# uae4all, a git submodule: https://codeberg.org/rofl0r/uae4all
+# UAE's README (docs/README) says "the GNU General Public License" and names
+# no version; the text that comes with it is version 2 (docs/COPYING), whose
+# section 9 then lets you choose any version.
+[[annotations]]
+path = "components/amiga/uae4all/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["1995-2001 Bernd Schmidt and the UAE authors", "2005-2006 Chui and the uae4all authors"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# The LZMA SDK 4.63 inside uae4all: public domain (7zVersion.h).
+[[annotations]]
+path = "components/amiga/uae4all/src/lib7z/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Igor Pavlov"
+SPDX-License-Identifier = "LZMA-SDK-9.11-to-9.20"
+
+# The FAME 68000 core inside uae4all. Its files name their authors and no
+# licence. The app does not build them: Musashi takes their place.
+[[annotations]]
+path = "components/amiga/uae4all/src/m68k/fame/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["Stephane Dallongeville", "2006-2009 Oscar Orallo Pelaez"]
+SPDX-License-Identifier = "LicenseRef-FAME-no-licence-statement"
+
+# Musashi, a git submodule: https://github.com/kstenerud/Musashi
+[[annotations]]
+path = "components/amiga/Musashi/**"
+precedence = "override"
+SPDX-FileCopyrightText = "1998-2019 Karl Stenerud"
+SPDX-License-Identifier = "MIT"
+
+# SoftFloat 2b inside Musashi (as MAME packaged it), for the 68040's FPU.
+# The app does not build it.
+[[annotations]]
+path = "components/amiga/Musashi/softfloat/**"
+precedence = "override"
+SPDX-FileCopyrightText = "John R. Hauser"
+SPDX-License-Identifier = "LicenseRef-SoftFloat-2b"
+
+# ESP-IDF v6.0.2's PPA driver, with L8 blend input added
+# (components/esp_driver_ppa/src/ppa_blend.c), from tanmatsu-descent. Its
+# sources carry their own SPDX headers.
+[[annotations]]
+path = "components/esp_driver_ppa/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2023-2026 Espressif Systems (Shanghai) CO LTD"
+SPDX-License-Identifier = "Apache-2.0"
+
+# USB mice, gamepads and keyboards: konsool-HID's badge_hid, as in
+# tanmatsu-descent. Its sources carry their own SPDX headers.
+[[annotations]]
+path = "components/badge_hid/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2025 Badge.Team"
+SPDX-License-Identifier = "MIT"
+
+# The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
+# which is CC0-1.0.
+[[annotations]]
+path = [
+    "Makefile",
+    "CMakeLists.txt",
+    "esp_idf_project_configuration.json",
+    "dependencies.lock",
+    ".gitignore",
+    "partition_tables/**",
+    "sdkconfigs/**",
+    "main/idf_component.yml",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2024 Nicolai Electronics", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "CC0-1.0"

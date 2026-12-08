@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.10)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# make build RELEASE=1: leave out the debugging aids (see the Makefile)
+if(AMIGA_RELEASE)
+    idf_build_set_property(COMPILE_DEFINITIONS "AMIGA_RELEASE" APPEND)
+endif()
+project(application)

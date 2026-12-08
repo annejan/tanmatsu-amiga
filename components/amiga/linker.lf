@@ -1,0 +1,32 @@
+# uae4all keeps about 11 MB in static arrays (the sprite and colour tables of
+# drawing.cpp, line data) and Musashi has a 256 KB opcode table: that .bss
+# goes to PSRAM. Needs CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y.
+#
+# ESP-IDF's own extram_bss scheme lives in esp_wifi's linker.lf, which is only
+# part of the build when Wi-Fi is, so this component brings its own.
+#
+# Kept in internal RAM: the 68000's registers (m68kcpu), the glue's memory
+# map, and the port's buffers, which other tasks use. A name here is the
+# name of a source file without its ending.
+
+[scheme:amiga_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:amiga]
+archive: libamiga.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (amiga_extram_bss)
+        m68kcpu (default)
+        m68k_intrf_musashi (default)
+        musashi_bridge (default)
+        audio (default)
+        crashlog (default)
+        display (default)
+        sdl12_audio (default)
+        sdl12_events (default)
+        sdl12_video (default)
+        sdlog (default)
+        usb_hid (default)
