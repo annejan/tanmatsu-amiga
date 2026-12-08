@@ -60,6 +60,7 @@ int  musashi_bridge_remaining(void);
 void musashi_bridge_modify_timeslice(int c);
 void musashi_bridge_end_timeslice(void);
 int  musashi_bridge_stopped(void);
+void musashi_bridge_refresh_pc(void);
 unsigned musashi_bridge_get_pc(void);
 void musashi_bridge_set_pc(unsigned v);
 unsigned musashi_bridge_get_sr(void);
@@ -104,6 +105,18 @@ struct musashi_bank {
 	addrbank *ab;       /* handlers when base == 0 */
 };
 static musashi_bank mbank[256];
+
+#ifdef GLUE_INLINE_MEM
+/* Musashi reads and writes real memory inline through this table (see
+ * m68kconf_uae4all.h); the functions below are then only the slow path. */
+extern "C" { uintptr_t musashi_mbase[257]; }
+#define m68k_read_memory_8   musashi_slow_read_8
+#define m68k_read_memory_16  musashi_slow_read_16
+#define m68k_read_memory_32  musashi_slow_read_32
+#define m68k_write_memory_8  musashi_slow_write_8
+#define m68k_write_memory_16 musashi_slow_write_16
+#define m68k_write_memory_32 musashi_slow_write_32
+#endif
 
 void clear_fame_mem_dummy(void)
 {
@@ -216,7 +229,18 @@ static void load_ext_rom(void)
 	fprintf(stderr, "extended ROM %s (%u KB) at $E00000\n", name, (unsigned)(n >> 10));
 }
 
+static void set_zone_1(unsigned bnr, addrbank *banco, unsigned realstart);
 static void set_zone(unsigned bnr, addrbank *banco, unsigned realstart)
+{
+	set_zone_1(bnr, banco, realstart);
+#ifdef GLUE_INLINE_MEM
+	musashi_mbase[bnr] = mbank[bnr].base;
+	if (bnr == 0)
+		musashi_mbase[256] = mbank[0].base ? mbank[0].base - 0x1000000u : 0;
+#endif
+}
+
+static void set_zone_1(unsigned bnr, addrbank *banco, unsigned realstart)
 {
 	if (ext_rom && bnr >= 0xE0 && bnr <= 0xE7) {
 		mbank[bnr].base = (uintptr_t)ext_rom - (0xE0u << 16);
@@ -239,6 +263,7 @@ void init_memmaps(addrbank *banco)
 	load_ext_rom();
 	for (unsigned i = 0; i < 256; i++)
 		set_zone(i, banco, i);
+	musashi_bridge_refresh_pc();
 }
 
 void map_zone(unsigned addr, addrbank *banco, unsigned realstart)
@@ -246,6 +271,7 @@ void map_zone(unsigned addr, addrbank *banco, unsigned realstart)
 	if (addr > 255)
 		return;
 	set_zone(addr, banco, realstart);
+	musashi_bridge_refresh_pc();
 }
 
 /* ---- FAME API subset used by uae4all ----------------------------------- */

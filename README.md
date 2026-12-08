@@ -12,7 +12,7 @@ unchanged git submodules. This repository adds the code between the two
 
 Status: it boots Kickstart 1.3 and 3.1 on a Tanmatsu and plays a demo with
 music. The emulation keeps time; heavy scenes are drawn at 12 to 14 frames a
-second. Not tested: the Konsool, a USB keyboard, mouse or gamepad. Not there
+second. A USB mouse works. Not tested: the Konsool, a USB keyboard or gamepad. Not there
 yet: more memory than 1 MB of chip RAM (disks that want 512 KB of chip and
 512 KB of other RAM do not run), a second drive, saved states.
 
