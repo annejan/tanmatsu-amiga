@@ -30,7 +30,7 @@ typedef struct {
     uint32_t    fast_kb;  // 0, 2048 or 4096
 } port_memory_t;
 
-#define PORT_MEMORY_COUNT 5
+#define PORT_MEMORY_COUNT 7
 extern const port_memory_t port_memory[PORT_MEMORY_COUNT];
 
 // The choice with these sizes, or -1

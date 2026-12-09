@@ -68,7 +68,7 @@ _Static_assert(KEYS_SC_LOGO == BSP_INPUT_SCANCODE_ESCAPED_LEFTMETA, "logo key sc
 _Static_assert(MENU_W <= VIEW_PANEL_W && MENU_H <= VIEW_PANEL_H, "menu size");
 
 #define ROM_MAX         (512 * 1024)
-#define CHIP_MAX_KB     1024
+#define CHIP_MAX_KB     2048
 #define SLOW_MAX_KB     512
 #define FAST_MAX_KB     4096
 #define SOUND_AHEAD     (AMIGA_AUDIO_HZ / 25)  // frames of sound to keep waiting: two video frames
@@ -86,6 +86,8 @@ const port_memory_t port_memory[PORT_MEMORY_COUNT] = {
     {"1 MB chip + 512 KB slow (ECS Agnus)", 1024, 512, 0},
     {"512 KB chip + 512 KB slow + 2 MB fast", 512, 512, 2048},
     {"1 MB chip + 512 KB slow + 4 MB fast", 1024, 512, 4096},
+    {"2 MB chip (A500 Plus with A501+)", 2048, 0, 0},
+    {"2 MB chip + 4 MB fast", 2048, 0, 4096},
 };
 
 // A choice in at most 27 characters, for the notice: "512K chip+512K slow+2M fast"
