@@ -80,7 +80,7 @@ static bool screen_begin(pax_buf_t* fb, size_t* h_res, size_t* v_res) {
             break;
     }
     pax_background(fb, 0xFF000000);
-    pax_draw_text(fb, 0xFF4080FF, pax_font_sky_mono, 24, 48, 40, "Amiga 500");
+    pax_draw_text(fb, 0xFF4080FF, pax_font_sky_mono, 24, 48, 40, "Amiga 500 Plus");
     return true;
 }
 
@@ -321,7 +321,7 @@ void app_main(void) {
 #ifndef AMIGA_RELEASE
     // No serial console on the Tanmatsu: the log goes to the card
     sdlog_start(PORT_LOG, PORT_LOG_OLD);
-    ESP_LOGI(TAG, "Amiga 500 " APP_VERSION " %s build starting", BUILD_NAME);
+    ESP_LOGI(TAG, "Amiga 500 Plus " APP_VERSION " %s build starting", BUILD_NAME);
     crashlog_report();
     crashlog_report_stall();
     sdlog_flush();
@@ -468,7 +468,7 @@ void app_main(void) {
                 "logo+N  next disk in DF0   logo+R  reset   logo+V  view\n"
                 "logo+D  draw rate          logo+F  figures\n\n"
                 "logo: the logo key (or Fn). Disks are read only.",
-                "Amiga 500 " APP_VERSION);
+                "Amiga 500 Plus " APP_VERSION);
     ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, %s", s_rom_paths[rom], df0 >= 0 ? s_disk_paths[df0] : "-",
              df1 >= 0 ? s_disk_paths[df1] : "-", port_memory[mem].name);
 #ifndef AMIGA_RELEASE

@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [tanmatsu, konsool]
+        device: [tanmatsu]
     steps:
       - uses: actions/checkout@v7
         with:

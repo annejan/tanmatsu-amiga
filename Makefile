@@ -1,4 +1,4 @@
-# Amiga 500 for the Tanmatsu and the Konsool: esp32ami's Amiga 500.
+# Amiga 500 for the Tanmatsu: esp32ami's Amiga 500.
 #
 #   make build DEVICE=tanmatsu [RELEASE=1]     patches core/ first (tools/get-core.sh)
 #   make install DEVICE=tanmatsu [RELEASE=1]   into AppFS, over badgelink
@@ -60,10 +60,8 @@ SHELL := /usr/bin/env bash
 
 ifeq ($(DEVICE), tanmatsu)
 IDF_TARGET ?= esp32p4
-else ifeq ($(DEVICE), konsool)
-IDF_TARGET ?= esp32p4
 else
-$(error "The Amiga emulator only runs on the ESP32-P4 badges: DEVICE=tanmatsu or DEVICE=konsool")
+$(error "The Amiga emulator only runs on the Tanmatsu: DEVICE=tanmatsu")
 endif
 
 IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE)
@@ -343,8 +341,6 @@ main/fat/icons/%.png: main/static/icons/%.svg
 buildall:
 	$(MAKE) build DEVICE=tanmatsu
 	$(MAKE) build DEVICE=tanmatsu RELEASE=1
-	$(MAKE) build DEVICE=konsool
-	$(MAKE) build DEVICE=konsool RELEASE=1
 
 # Vscode
 .PHONY: vscode

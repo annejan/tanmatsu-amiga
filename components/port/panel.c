@@ -15,6 +15,7 @@
 // panel memory.
 
 #include "panel.h"
+#include "panel_refresh.h"
 
 #include <string.h>
 
@@ -38,9 +39,12 @@ static char const TAG[] = "panel";
 
 // Handing a buffer to the driver makes the DSI switch to it only when the
 // current refresh ends. Until then the old front buffer may still be
-// scanned out, so it is not written again until a full refresh (about
-// 16.7 ms at 60 Hz) has passed since the flip.
+// scanned out, so it is not written again before the panel's next refresh
+// has started (panel_refresh.c: the driver's on_refresh_done). Without that
+// signal: until a full refresh (about 16.7 ms at 60 Hz) has passed since
+// the flip.
 #define FLIP_SETTLE_US 16800
+#define FLIP_SIGNAL_MS 100  // at most, then the fixed wait
 
 static size_t                   s_panel_w, s_panel_h;  // panel memory (portrait)
 static esp_lcd_panel_handle_t   s_panel;
@@ -185,9 +189,19 @@ esp_err_t panel_present(const uint16_t* pic, const view_layout_t* l, panel_times
 
     int64_t t0 = esp_timer_get_time();
     if (s_last_flip != 0) {
-        int64_t wait = FLIP_SETTLE_US - (t0 - s_last_flip);
-        if (wait > 0) {
-            sleep_us((uint32_t)wait);
+        // The refresh after the last flip: given already when it came while
+        // this picture was drawn
+        bool freed = panel_refresh_available() && panel_refresh_wait(FLIP_SIGNAL_MS);
+        if (!freed) {
+            static bool told;
+            if (panel_refresh_available() && !told) {
+                ESP_LOGW(TAG, "no refresh signal in %d ms: fixed flip wait", FLIP_SIGNAL_MS);
+                told = true;
+            }
+            int64_t wait = FLIP_SETTLE_US - (esp_timer_get_time() - s_last_flip);
+            if (wait > 0) {
+                sleep_us((uint32_t)wait);
+            }
         }
     }
     int64_t t1 = esp_timer_get_time();
@@ -229,6 +243,7 @@ esp_err_t panel_present(const uint16_t* pic, const view_layout_t* l, panel_times
     // For the driver's own buffer this writes the cache back and flips to it
     res = bsp_display_blit(0, 0, s_panel_w, s_panel_h, s_back);
     bsp_display_wait(UINT32_MAX);
+    panel_refresh_clear();  // after the flip, not before: an older signal does not count
     s_last_flip    = esp_timer_get_time();
     times->blit_us = s_last_flip - t2;
     if (res != ESP_OK) {
