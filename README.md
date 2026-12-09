@@ -37,6 +37,11 @@ Version 0.3.2 drops the largest free block (`intbig`) from the figures.
 off; in another Tanmatsu port that took 15 to 27 ms and made the panel's
 refresh interrupt late (blue blinks).
 
+Version 0.3.3 keeps `figures.txt` open instead of opening it for each
+line. On the badge (Desert Dream, debug build) a line took a median of
+24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
+Each line is still flushed and synced, so a crash keeps it.
+
 ## Status
 
 Measured on a Tanmatsu with the debug build, view `pal`. Everyway and State

@@ -863,17 +863,43 @@ static void make_header(void) {
     ESP_LOGI(TAG, "%s", s_header);
 }
 
+// The figures' file stays open: opening it in append mode walks its
+// clusters to the end (13 ms for 130 KB on the badge, more as it grows),
+// and each open and close also writes its folder entry. fflush() and
+// fsync() after each line keep the line on the card if the app crashes.
+static FILE* s_figures;
+
+// Opened at the start in the debug build, before the Amiga runs: the
+// first open of a file that has grown (145 KB) took 343 ms on the badge
+static void open_figures(void) {
+    if (s_figures == NULL) {
+        s_figures = fopen(PORT_FIGURES, "a");
+    }
+}
+
 static void append_figures(const char* line) {
-    FILE* f = fopen(PORT_FIGURES, "a");
-    if (f != NULL) {
-        if (!s_header_written) {
-            s_header_written = true;
-            fputs(s_header, f);
-            fputc('\n', f);
-        }
-        fputs(line, f);
-        fputc('\n', f);
-        fclose(f);
+    open_figures();
+    if (s_figures == NULL) {
+        return;
+    }
+    if (!s_header_written) {
+        s_header_written = true;
+        fputs(s_header, s_figures);
+        fputc('\n', s_figures);
+    }
+    fputs(line, s_figures);
+    fputc('\n', s_figures);
+    if (fflush(s_figures) != 0 || fsync(fileno(s_figures)) != 0) {
+        // (a card error: open it again next time)
+        fclose(s_figures);
+        s_figures = NULL;
+    }
+}
+
+static void close_figures(void) {
+    if (s_figures != NULL) {
+        fclose(s_figures);
+        s_figures = NULL;
     }
 }
 
@@ -959,6 +985,7 @@ static void leave(void) {
     }
     speaker_stop();
     usb_hid_stop();
+    close_figures();
 #ifndef AMIGA_RELEASE
     sdlog_stop();
 #endif
@@ -1353,6 +1380,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     s_draw = c->draw == 1 || c->draw == 2 || c->draw == 4 ? c->draw : DRAW_AUTO;
     speaker_set_volume(c->volume);
     save_settings();  // what the user chose at the start
+#ifndef AMIGA_RELEASE
+    open_figures();  // (the release build writes figures only while they are shown)
+#endif
     s_sound = speaker_start() == ESP_OK;
     amiga_audio_enable(s_sound);
     if (!s_sound) {
