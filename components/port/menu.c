@@ -339,12 +339,12 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
     pax_simple_rect(&b, WHITE, 0, 0, MENU_W, TITLE_H);
     char title[80];
     switch (m->page) {
-        case MENU_PAGE_DISKS: snprintf(title, sizeof(title), "Amiga 500 - disk in DF%d:", m->drive); break;
-        case MENU_PAGE_KICKS: snprintf(title, sizeof(title), "Amiga 500 - Kickstart"); break;
-        case MENU_PAGE_MEMORY: snprintf(title, sizeof(title), "Amiga 500 - memory"); break;
-        case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga 500 - restart?"); break;
-        case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga 500 - save states"); break;
-        default: snprintf(title, sizeof(title), "Amiga 500 - the Amiga waits"); break;
+        case MENU_PAGE_DISKS: snprintf(title, sizeof(title), "Amiga 500 Plus - disk in DF%d:", m->drive); break;
+        case MENU_PAGE_KICKS: snprintf(title, sizeof(title), "Amiga 500 Plus - Kickstart"); break;
+        case MENU_PAGE_MEMORY: snprintf(title, sizeof(title), "Amiga 500 Plus - memory"); break;
+        case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga 500 Plus - restart?"); break;
+        case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga 500 Plus - save states"); break;
+        default: snprintf(title, sizeof(title), "Amiga 500 Plus - the Amiga waits"); break;
     }
     text(&b, BLUE, LEFT, 9, title, 48);
 

@@ -1,10 +1,12 @@
-# Amiga 500 for Tanmatsu
+# Amiga 500 Plus for Tanmatsu
 
 An Amiga 500 on the [Tanmatsu](https://tanmatsu.cloud), the ESP32-P4 badge
-of badge.team. It has a 68000, the OCS chipset (with the ECS Agnus for 1 MB
+of badge.team. From 0.3.1 the app is called Amiga 500 Plus: like
+Commodore's [Amiga 500 Plus](https://en.wikipedia.org/wiki/Amiga_500#Amiga_500_Plus)
+it can have the ECS Agnus with 1 MB of chip RAM, and it adds fast RAM and
+save states. It has a 68000, the OCS chipset (with the ECS Agnus for 1 MB
 of chip RAM), PAL, sound, two floppy drives, a joystick on the arrow keys
-and the badge's keyboard as the Amiga's keyboard. There is a build for the
-Konsool too, but nobody has run it on a Konsool (see below).
+and the badge's keyboard as the Amiga's keyboard.
 
 The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
@@ -22,6 +24,13 @@ RAM (an autoconfig board, as an A500 with a memory expansion on its side).
 Version 0.3.0 adds save states, fast RAM in the memory choices (2 MB or
 4 MB), the colours of a PAL monitor (menu line Colours) and the side
 sprites of Phenomena's megademo.
+
+Version 0.3.1 flips the panel on its refresh signal instead of after a
+fixed 16.8 ms (`components/port/panel_refresh.c`, from tanmatsu-devilutionx).
+The panel now shows up to 50 pictures a second, and the wait for the
+flip went from up to 13.3 ms to at most 0.9 ms a picture (debug build,
+Desert Dream and Everyway with 1 MB chip + 512 KB slow + 4 MB fast).
+The Konsool build is gone.
 
 ## Status
 
@@ -53,16 +62,15 @@ each run.
   some frames took up to 30 ms. Core 1 was busy up to 85 %. The sound
   stayed without gaps.
 - About 267 KB of internal RAM stays free.
-- The panel shows at most about 44 pictures a second. The limit is the
-  flip of the two panel buffers, not the emulator. The emulation itself
-  stays at 50 frames a second.
+- The panel showed at most about 44 pictures a second up to 0.3.0: the
+  app waited a fixed 16.8 ms after each flip. From 0.3.1 it waits for the
+  panel's refresh signal and shows up to 50. With every frame drawn,
+  Desert Dream's heaviest scene then had sound gaps in two 5-second
+  periods (with 4 MB fast RAM), until the draw rate `auto` went to every
+  2nd frame.
 
 Not tested on a badge yet:
 
-- The Konsool. The badge-bsp version that the app uses (2.0.3) has no
-  Konsool target. The Konsool build is the Tanmatsu build with another
-  name, as in most Tanmatsu apps: it compiles, but nobody has run it on a
-  Konsool.
 - The release build. The figures above are from the debug build.
 - A USB keyboard and a USB gamepad. A USB mouse worked with 0.1.0.
 - The speed figures with fast RAM. Fast RAM itself works on the badge
@@ -272,8 +280,7 @@ tools in `.IDF_TOOLS_PATH`, as in the other Tanmatsu projects.
 git submodule update --init
 make build DEVICE=tanmatsu            # the debug build: log on the card
 make build DEVICE=tanmatsu RELEASE=1  # the release build
-make build DEVICE=konsool             # the Konsool (not tested)
-make buildall                         # all four
+make buildall                         # both
 ```
 
 The build copies the emulator from the submodules to `core/` and applies

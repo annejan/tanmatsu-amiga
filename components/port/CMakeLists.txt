@@ -10,6 +10,7 @@ idf_component_register(
     SRCS
         port.c
         panel.c
+        panel_refresh.c
         speaker.c
         usb_hid.c
         views.c
@@ -41,6 +42,10 @@ idf_component_register(
     LDFRAGMENTS linker.lf
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+
+# The BSP's registration of the panel driver's callbacks goes through
+# panel_refresh.c, for the refresh signal of the flip.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_dpi_panel_register_event_callbacks")
 
 # The user's disk images and ROMs are never written (rofiles.c): every
 # fopen(), remove() and rename() of the program goes through the guard.
