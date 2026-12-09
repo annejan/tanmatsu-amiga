@@ -53,14 +53,14 @@ int stats_line(char* buf, size_t len, const stats_counters_t* a, const stats_cou
     int n = snprintf(buf, len,
                      "t=%lld fps=%.1f speed=%.0f core1=%.0f maxframe=%.1f pics=%.1f render=%.1f ppa=%.1f blit=%.1f "
                      "flipwait=%.1f core0p=%.0f same=%.1f lores=%.0f draw=%s%d drawchg=%lu view=%s pace=%s "
-                     "under=%lu short=%lu sndbuf=%lu int=%lu intbig=%lu intmin=%lu psram=%lu",
+                     "under=%lu short=%lu sndbuf=%lu int=%lu intmin=%lu psram=%lu",
                      (long long)(b->t_us / 1000000), f.fps, f.speed, f.core1, f.maxframe, f.pics, f.render, f.ppa,
                      f.blit, f.flipwait, f.core0p, f.same, f.lores, s->draw_auto ? "a" : "", s->draw,
                      (unsigned long)(b->draw_changes - a->draw_changes), s->view,
                      s->timer_pacing ? "timer" : "sound", (unsigned long)(b->under - a->under),
                      (unsigned long)(b->snd_short - a->snd_short), (unsigned long)b->sndbuf_min,
-                     (unsigned long)(s->int_free / 1024), (unsigned long)(s->int_big / 1024),
-                     (unsigned long)(s->int_min / 1024), (unsigned long)(s->psram_free / 1024));
+                     (unsigned long)(s->int_free / 1024), (unsigned long)(s->int_min / 1024),
+                     (unsigned long)(s->psram_free / 1024));
     if (n < 0 || n >= (int)len) {
         return n < 0 ? 0 : (int)len - 1;
     }
@@ -105,8 +105,7 @@ int stats_rows(char rows[OVERLAY_ROWS][OVERLAY_COLS + 1], const stats_counters_t
              (unsigned long)(b->failed - a->failed));
     row(rows[5], "snd short %lu buf %lu", (unsigned long)(b->snd_short - a->snd_short),
              (unsigned long)b->sndbuf_min);
-    row(rows[6], "int %luK big %luK min %luK ps %luM", (unsigned long)(s->int_free / 1024),
-             (unsigned long)(s->int_big / 1024), (unsigned long)(s->int_min / 1024),
+    row(rows[6], "int %luK min %luK ps %luM", (unsigned long)(s->int_free / 1024), (unsigned long)(s->int_min / 1024),
              (unsigned long)(s->psram_free / (1024 * 1024)));
     row(rows[7], "pc %06lx halt %d df0 %lu", (unsigned long)s->pc, s->halted ? 1 : 0,
              (unsigned long)s->df0_reads);

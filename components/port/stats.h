@@ -41,7 +41,7 @@ typedef struct {
     bool        draw_auto;   // draw set to auto: the rate changes by itself
     const char* view;
     bool        timer_pacing;  // paced by the timer, not the speaker
-    uint32_t    int_free, int_big, int_min, psram_free;  // bytes
+    uint32_t    int_free, int_min, psram_free;  // bytes (no largest block: that walks the heap)
     int         stk_emu, stk_pres, stk_snd, stk_keys, stk_usb, stk_hid, stk_log, stk_watch;  // bytes left
     uint32_t    pc;
     bool        halted;

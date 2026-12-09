@@ -822,7 +822,10 @@ static void state(stats_state_t* s) {
     s->view         = view_info(s_view)->name;
     s->timer_pacing = !s_sound || s_timer_pacing;
     s->int_free     = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    s->int_big      = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    // Not heap_caps_get_largest_free_block() (or _get_info()): those walk
+    // every block of the heap with interrupts off, and the panel's refresh
+    // interrupt then comes late (Fallout: 15 to 27 ms, blue blinks). The
+    // free size and the minimum are kept counts.
     s->int_min      = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     s->psram_free   = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     s->stk_emu      = s_emu_done ? -1 : stack_left(s_emu_task);

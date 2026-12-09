@@ -270,7 +270,7 @@ int main(int argc, char** argv) {
         b.t_us = 5000000; b.frames = 250; b.emu_us = 3100000; b.frame_max_us = 18200; b.pics = 250;
         b.render_us = 1500000; b.ppa_us = 2000000; b.blit_us = 25000; b.flipwait_us = 800000;
         b.sndbuf_min = 1210;
-        stats_state_t s = {.hz = 50, .draw = 1, .view = "pal", .int_free = 280000, .int_big = 120000,
+        stats_state_t s = {.hz = 50, .draw = 1, .view = "pal", .int_free = 280000,
                            .int_min = 250000, .psram_free = 20000000, .stk_emu = 8000, .stk_pres = 5000,
                            .stk_snd = 2000, .stk_keys = 5000, .stk_usb = -1, .stk_hid = -1, .stk_log = -1,
                            .stk_watch = -1, .pc = 0xfc0f94, .df0_reads = 123};
