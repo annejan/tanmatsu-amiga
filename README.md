@@ -1,18 +1,20 @@
-# Amiga 500 Plus for Tanmatsu
+# Amiga emulator for Tanmatsu
 
-An Amiga 500 on the [Tanmatsu](https://tanmatsu.cloud), the ESP32-P4 badge
-of badge.team. From 0.3.1 the app is called Amiga 500 Plus: like
-Commodore's [Amiga 500 Plus](https://en.wikipedia.org/wiki/Amiga_500#Amiga_500_Plus)
-it can have the ECS Agnus with 1 MB of chip RAM, and it adds fast RAM and
-save states. It has a 68000, the OCS chipset (with the ECS Agnus for 1 MB
-of chip RAM), PAL, sound, two floppy drives, a joystick on the arrow keys
-and the badge's keyboard as the Amiga's keyboard.
+An Amiga 500 or Amiga 1200 on the [Tanmatsu](https://tanmatsu.cloud), the
+ESP32-P4 badge of badge.team. The A500 has a 68000 and the OCS chipset
+(with the ECS Agnus for 1 or 2 MB of chip RAM, as Commodore's
+[Amiga 500 Plus](https://en.wikipedia.org/wiki/Amiga_500#Amiga_500_Plus)).
+The A1200 has the 68EC020 and the AGA chipset, with 2 MB of chip RAM. Both
+have PAL, sound, two floppy drives, a hard disk, fast RAM, a joystick on
+the arrow keys and the badge's keyboard as the Amiga's keyboard. The A500
+also has save states. The app was called Amiga 500 Plus from 0.3.1 to
+0.5.0, and Amiga emulator from 0.6.0.
 
 The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies nine patches to copies of them
+unchanged git submodules. The build applies ten patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -41,6 +43,21 @@ Version 0.3.3 keeps `figures.txt` open instead of opening it for each
 line. On the badge (Desert Dream, debug build) a line took a median of
 24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
 Each line is still flushed and synced, so a crash keeps it.
+
+Version 0.6.0 adds the Amiga 1200: the 68EC020 at 14 MHz with
+esp32ami's translator (68EC020 code to RISC-V code), the AGA chipset, 2 MB
+of chip RAM and 0, 4 or 8 MB of fast RAM. It needs the A1200's own
+Kickstart: 3.0 (39.106) or 3.1 (40.68). The A1200 is **experimental**:
+Workbench 3.1, WHDLoad, Nexus 7 and the WHDLoad demos run at full speed,
+but the race of OutrunAGA runs at 86 to 98 % with sound gaps. See
+[Status](#status). The A500 is as before: the build now chooses the CPU
+at the start instead of at compile time, and the A500's speed stayed the
+same on the badge. The memory question is now "Which Amiga, and how much
+memory?", and the menu line Memory is now Machine. The start menu draws
+only the lines that change: a move takes about 100 ms instead of 200 to
+700 ms. The app is bigger (1.6 MB, the debug build 2.1 MB): the build's
+partition table has one app slot of 3200 KB instead of two of 2048 KB, as
+the launcher loads at most 3200 KB (found by tanmatsu-scummvm).
 
 Version 0.5.0 adds a hard disk: an `.hdf` image as DH0:, chosen at the
 start or in the menu, and new blank disks of 40, 100 or 500 MB made by
@@ -106,9 +123,26 @@ save states. With 1 MB chip + 512 KB slow + 4 MB fast (a state of about
 5.7 MB) a save took 1.5 seconds and a load 0.9 seconds. The menu's notice
 gives the time.
 
-Not there: hard disks, `.adz` and `.dms` images, writing to
-disks. Kickstarts for the A1200, A4000 and CD32 need a 68020; the app tells
-you so and does not start them.
+The A1200 (0.6.0, debug build, Kickstart 40.68, 2 MB chip + 8 MB fast,
+hard disk with WHDLoad):
+
+| What | Speed | Core 1 busy | Pictures a second |
+|---|---|---|---|
+| Workbench 3.1, the title of OutrunAGA | 99 to 100 % | 18 to 50 % | up to 28 |
+| The race of OutrunAGA | 86 to 98 % | 100 % | about 12 |
+
+- In the race the sound has gaps (about 230 short periods every 5
+  seconds). The 68EC020's translator works there as it should: hardly any
+  new translations and no flushes. The time goes to the game's code and
+  the chipset.
+- Once (with the first 0.6.0 test build) the race stood still after its
+  start, with the music going on, right after a USB gamepad came back.
+  This did not happen again on the badge, and not on the PC.
+- Without the translator (a debug test) the race runs at 72 to 74 %.
+
+Not there: `.adz` and `.dms` images, writing to floppy disks, save states
+on the A1200, the A4000 and the CD32. Kickstarts for the A4000 and CD32
+are refused.
 
 ## What you need
 
@@ -118,7 +152,7 @@ folder `/amiga`:
 | File | What |
 |---|---|
 | `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. The app shows it first. |
-| `kick13.rom`, other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. |
+| `kick13.rom`, other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. For the A1200: its own Kickstart, 3.0 (39.106) or 3.1 (40.68), for example as `kick-a1200.rom`. |
 | `*.adf` | Disk images. At most 64 files of each kind. |
 | `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
 
@@ -133,7 +167,7 @@ The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), machine (`model=500` or `1200`) and memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
 | `harddisk-<size>mb.hdf` | A new blank hard disk, made by the menu. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
 | `log.txt`, `log.old.txt` | The debug build's log, of this run and the run before. It holds the crash report of the run before, if there was a crash. |
@@ -150,10 +184,15 @@ To choose again, the app asks in turn:
 3. Which disk in DF1 ("(none)" is the first line).
 4. Which hard disk ("(none)" is the first line). Only when there is an
    `.hdf` file in `/amiga`.
-5. How much memory: 512 KB chip + 512 KB slow (an A500 with the trapdoor
-   card), 1 MB chip, 1 MB chip + 512 KB slow, 512 KB chip + 512 KB slow +
-   2 MB fast, 1 MB chip + 512 KB slow + 4 MB fast, 2 MB chip (an A500
-   Plus with its A501+ trapdoor card), or 2 MB chip + 4 MB fast.
+5. Which Amiga, and how much memory. The A500: 512 KB chip + 512 KB slow
+   (an A500 with the trapdoor card), 1 MB chip, 1 MB chip + 512 KB slow,
+   512 KB chip + 512 KB slow + 2 MB fast, 1 MB chip + 512 KB slow + 4 MB
+   fast. The A500 Plus: 2 MB chip (with its A501+ trapdoor card), or
+   2 MB chip + 4 MB fast. The A1200: 2 MB chip, 2 MB chip + 4 MB fast, or
+   2 MB chip + 8 MB fast. The Kickstart must fit: the A1200's ROMs (39.106,
+   40.68) only on the A1200, an A500's only on the A500. Kickstart 3.1.4
+   and 3.2 (45 and up) go on both. If they do not fit, the app says so and
+   asks again.
 
 Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
@@ -163,7 +202,9 @@ The fast RAM is a Zorro II autoconfig board. Kickstart 1.3 and 3.1 put it
 at $200000 and add it to the free memory: Workbench 3.1 shows about 2.4 MB
 or 4.5 MB of "other mem". Some old demos and games do not run with fast
 RAM, also on a real Amiga: use the first choice for them. The app takes the
-4 MB for the fast RAM from the PSRAM only when you choose fast RAM.
+8 MB for the fast RAM from the PSRAM only when you choose fast RAM.
+Some WHDLoad installs need much fast RAM: OutrunAGA stops with "Can't
+allocate ExpMem" with 4 MB, and runs with 8 MB.
 
 ## Hard disks
 
@@ -321,9 +362,9 @@ After the menu closes, the next press opens the menu again.
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
-| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. Not possible while a hard disk is in. |
+| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. Not possible while a hard disk is in, and not on the A1200. |
 | Kickstart | Choose another Kickstart. The Amiga restarts. |
-| Memory | Choose other memory. The Amiga restarts. |
+| Machine | Choose the A500 or the A1200, and its memory. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
 | View | How the picture fills the screen (Left and Right). |
 | Colours | `monitor`: the colours as a PAL monitor shows them, with darker middle steps (the default). `direct`: each 4-bit gun as it is, brighter (as 0.2.0). Left and Right. |
 | Draw | The draw rate: auto, every frame, every 2nd, every 4th (Left and Right). |
@@ -331,7 +372,7 @@ After the menu closes, the next press opens the menu again.
 | Figures | The speed figures on the screen, on or off (Left and Right). |
 | Leave to the launcher | Back to the launcher. |
 
-A restart (Kickstart, memory or hard disk) loses what the Amiga was doing. The menu
+A restart (Kickstart, machine or hard disk) loses what the Amiga was doing. The menu
 asks first: Enter restarts, Esc goes back. The disks stay in the drives.
 
 In the menu: Up and Down choose, Left and Right change a value, Enter (or a
@@ -510,15 +551,17 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 
 | Patch | What it does | Why |
 |---|---|---|
-| `10-port-esp32ami-component-build.diff` | esp32ami's `amiga` component asks for `esp_timer` itself. It builds the 68EC020 translator only when the CPU is not fixed to a 68000, and defines `AMI_68000_ONLY` with `CONFIG_M68K_68000`. With `CONFIG_M68K_ONE_UNIT` it builds `cpu_unit.c` instead of `mem.c`. | Upstream gets `esp_timer` through its own `main`. An A500 needs only the 68000. |
+| `10-port-esp32ami-component-build.diff` | esp32ami's `amiga` component asks for `esp_timer` itself. It builds the 68EC020 translator only when the CPU is not fixed to a 68000, and defines `AMI_68000_ONLY` with `CONFIG_M68K_68000`. With `CONFIG_M68K_ONE_UNIT` it builds `cpu_unit.c` instead of `mem.c`. | Upstream gets `esp_timer` through its own `main`. Up to 0.5.0 the app was an A500 and had the 68000 fixed; from 0.6.0 it builds the CPU chosen at the start (`CONFIG_M68K_RUNTIME`), with the translator, as upstream does. |
 | `11-port-esp32emu-musashi-build.diff` | Musashi gets two options in CMake and Kconfig: `CONFIG_M68K_NO_FPU` (no FPU, so SoftFloat is not built; the source side is in patch 20) and `CONFIG_M68K_ONE_UNIT` (the 68000 and the memory in one unit). | Speed and size. An A500 has no FPU. |
-| `20-tune-all-identical-output.diff` | Speed changes: the 68000 fixed at compile time, Musashi and the memory in one unit, faster bus counting, faster blitter loops and drawing. It also has the source side of `CONFIG_M68K_NO_FPU`: FPU and MMU opcodes become line-F exceptions, and `m68kcpu.c` no longer includes `m68kfpu.c`. | Speed. The output stays the same, frame by frame (the PC checks show this). Patch 11 needs it: without it, `m68kcpu.c` still needs SoftFloat. |
+| `20-tune-all-identical-output.diff` | Speed changes: the 68000 fixed at compile time (`AMI_68000_ONLY`; the PC checks still build it, the app no longer does from 0.6.0), Musashi and the memory in one unit, faster bus counting, faster blitter loops and drawing. It also has the source side of `CONFIG_M68K_NO_FPU`: FPU and MMU opcodes become line-F exceptions, and `m68kcpu.c` no longer includes `m68kfpu.c`. | Speed. The output stays the same, frame by frame (the PC checks show this). Patch 11 needs it: without it, `m68kcpu.c` still needs SoftFloat. |
 | `30-hang-fix-1-copjmp-read-strobe.diff` | A read of COPJMP1 or COPJMP2 restarts the copper. | 9 Fingers stopped without it. |
 | `31-hang-fix-2-blit-free-slots.diff` | During a blit the 68000 gets the bus slots that the blitter leaves free. | Interference and Desert Dream stopped without it. One line differs from the fix as first written (`hosttest/ref/`), because patch 20 changed that line. |
 | `40-display-bplcon1-mid-line.diff` | A write to BPLCON1 (the scroll delays) while a line is shown changes the words that Denise loads after the write. esp32ami took BPLCON1 once a line, so such a write reached only the next line. A line with such a write is now drawn word by word, as vAmiga draws it (OCS and ECS, lores and hires). Other lines are drawn as before. | The turning box in Kefrens' Desert Dream (about frames 15186 to 16763 on the PC) was a stack of blocks: the copper writes BPLCON1 many times on each line. In the PC checks only the box frames of Desert Dream change; the sound and the 68000 do not change. |
 | `41-save-states.diff` | Save states: the whole machine between two frames into a buffer and back (`amiga_state_save()`, `amiga_state_load()`). Each unit has one function for its state, the same for saving and loading. The file has a version, a hash, and the machine it needs. A load puts the saved disks back first. | The menu's States page. Without a save or a load, nothing changes: the PC checks give the same hashes on every frame. After a load the hashes are the same as in a run without the save and the load. |
 | `42-display-crt-gamma.diff` | `amiga_set_crt_colours()`: the gun tables with a PAL monitor's gamma (each gun v as v^(2.8/2.2)), or as they were. Off at the start, so without the call every picture is the same as before. | esp32ami's 12-bit colours are right (the same as vAmiga's register colours in Kefrens' Megademo VIII and Desert Dream), but a PAL monitor shows the middle steps darker: gun 8 is 136 of 255 straight, 115 with the gamma. The menu's Colours line. No cost per pixel. |
 | `43-display-sprite-write-before-dma-slot.diff` | A write to SPRxCTL before the sprite's DMA slot on a line with sprite data keeps the sprite on, and a SPRxDATA or SPRxDATB write there gives way to the DMA's word. esp32ami fetches the line's sprite words at the line's start, so such a write turned the sprite off for the whole line. On the Amiga (and in vAmiga) the DMA's data comes after the write and turns it on again. Not when the write makes the line the sprite's VSTOP, or with the sprite DMA off. `AMIGA_STATE_VERSION` goes to 2. | The side scrollers of Phenomena's megademo (part "Another demo from...") did not show: the copper writes SPR6/7POS and CTL at colour clocks 4 to 16 of each line. In the PC checks only Phenomena's pictures change; the sound and the 68000 do not change anywhere. |
+
+| `44-jit-counts.diff` | `jit_counts()`: the 68EC020 translator's counters (translations, flushes, drops, blocks run, kills, links), for the debug build's figures (`jit=` on the A1200). | To see on the badge what the translator does. Changes no output. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -557,6 +600,11 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   much fast RAM. At the end of a run each build's log gives Kickstart's
   free memory by kind, for example `memory free: chip 432 KB slow 511 KB
   fast 1896 KB, fast RAM board at $200000` (Workbench 3.1 with 2 MB fast).
+- `build/ht-a12` is the app's core with the CPU chosen at the start, as
+  the badge builds it from 0.6.0 (without the translator: the PC runs the
+  68EC020's interpreter). `HT_MODEL=1200` makes it an A1200. Desert Dream
+  as an A500 gives the same picture, sound and program counter in every
+  one of 6000 frames as `ht-app` (the 68000 fixed).
 - With `HT_CRT=<frame>` the app's build turns the colours `monitor` on
   from that frame (0: from the start). Switched at frame 1500 of Megademo
   VIII, every picture from 1500 on is the same as with `monitor` from the

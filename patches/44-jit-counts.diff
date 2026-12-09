@@ -1,0 +1,22 @@
+# (port) the JIT's counters for the port's figures (jit_counts())
+--- a/esp32ami/components/amiga/jit.c	2026-12-09 23:12:02.260117395 +0100
++++ b/esp32ami/components/amiga/jit.c	2026-12-09 23:12:02.273434190 +0100
+@@ -270,6 +270,18 @@
+ }
+ #endif
+ 
++/* (port) The counters for the port's figures: translations, flushes,
++ * drops, blocks run, kills, links (since the start) */
++void jit_counts(unsigned long c[6])
++{
++    c[0] = jit_stats.translations;
++    c[1] = jit_stats.flushes;
++    c[2] = jit_stats.drops;
++    c[3] = jit_stats.blocks_run;
++    c[4] = jit_stats.kills;
++    c[5] = jit_stats.links;
++}
++
+ static inline uint32_t hash(uint32_t pc)
+ {
+     return (pc >> 1) & (HASH_SIZE - 1);

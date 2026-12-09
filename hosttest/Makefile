@@ -10,14 +10,15 @@
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
 #
-# Five builds of esp32ami's core, from source trees mktrees.sh makes in
+# Six builds of esp32ami's core, from source trees mktrees.sh makes in
 # build/src-<name> (from the submodules in external/, at the commits this
 # repository pins):
 #   up     upstream, unchanged (68000 fixed by flags, separate files)
 #   tune   upstream + patches/20 (identical-output series), the app's flags
 #   fix    upstream + ref/hang-fix-original.diff (the hang fixes as written)
 #   pre40  the app's patches before 40 (10, 11, 20, 30, 31), the app's flags
-#   app    core/ as the app builds it: patches 10, 11, 20, 30, 31, 40
+#   app    core/ with the 68000 fixed (the app up to 0.5.0): patches 10, 11, 20, 30, 31, 40
+#   a12    core/ with the CPU chosen at run time (the app from 0.6.0; HT_MODEL=1200: the A1200)
 # The front end (hosttest.c) links the port's views.c, overlay.c, stats.c
 # and rofiles.c (the read-only guard) and PAX for the overlay's text.
 # menutest draws the menu's pages with PAX into build/out.
@@ -79,6 +80,8 @@ $(eval $(call core,tune,$(B)/src-tune,1,$(APPDEFS)))
 $(eval $(call core,fix,$(B)/src-fix,0,))
 $(eval $(call core,pre40,$(B)/src-pre40,1,$(APPDEFS)))
 $(eval $(call core,app,$(PROJ)/core,1,$(APPDEFS) -DHT_STATES))
+# The app's core with the CPU chosen at run time (68000 or the A1200's 68EC020)
+$(eval $(call core,a12,$(PROJ)/core,1,-DM68K_RUNTIME -DHT_STATES))
 
 $(B)/keystest: $(HERE)keystest.c $(PORT)/keys.c $(PORT)/keys.h
 	mkdir -p $(B)

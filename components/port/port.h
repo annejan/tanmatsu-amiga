@@ -22,20 +22,26 @@
 #define PORT_MAX_FILES 64                       // Kickstarts, disk images
 #define PORT_NEW_HDS   8                        // hard disks the menu may make in one run
 
-// The memory choices: chip RAM, the trapdoor's slow RAM, and fast RAM (a
+// The machine and memory choices: the A500 (68000, OCS or ECS) or the
+// A1200 (68EC020, AGA), chip RAM, the trapdoor's slow RAM, and fast RAM (a
 // Zorro II autoconfig board that Kickstart puts at $200000)
 typedef struct {
     const char* name;
-    uint32_t    chip_kb;  // 512 or 1024 (1 MB needs the ECS Agnus)
+    int         model;    // 500 or 1200
+    uint32_t    chip_kb;  // 512, 1024 (the ECS Agnus) or 2048
     uint32_t    slow_kb;  // 0 or 512
-    uint32_t    fast_kb;  // 0, 2048 or 4096
+    uint32_t    fast_kb;  // 0, 2048, 4096 or 8192
 } port_memory_t;
 
-#define PORT_MEMORY_COUNT 7
+#define PORT_MEMORY_COUNT 10
 extern const port_memory_t port_memory[PORT_MEMORY_COUNT];
 
-// The choice with these sizes, or -1
-int port_memory_find(int chip_kb, int slow_kb, int fast_kb);
+// The choice with this model and these sizes, or -1
+int port_memory_find(int model, int chip_kb, int slow_kb, int fast_kb);
+
+// Whether the Kickstart that port_check_kickstart() took last runs on the
+// machine of choice `memory`; if not, why (for the screen)
+bool port_memory_fits(int memory, char* message, size_t len);
 
 typedef struct {
     const char* const* kicks;  // paths of the Kickstart ROMs on the card

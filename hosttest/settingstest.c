@@ -29,11 +29,13 @@ int main(int argc, char** argv) {
     CHECK(strcmp(s.view, "pal") == 0 && s.draw == DRAW_AUTO && s.volume == 100, "defaults: view, draw auto, volume");
     CHECK(s.crt, "defaults: monitor colours");
     CHECK(s.hd[0] == '\0' && s.hd_write, "defaults: no hard disk, writes on");
+    CHECK(s.model == 500, "defaults: the A500");
 
     strcpy(s.kick, "kick13.rom");
     strcpy(s.df0, "Workbench 1.3 (disk 1).adf");
     strcpy(s.hd, "Workbench 3.1.hdf");
     s.hd_write = false;
+    s.model    = 1200;
     s.chip_kb  = 2048;
     s.slow_kb  = 0;
     s.fast_kb  = 4096;
@@ -45,8 +47,9 @@ int main(int argc, char** argv) {
     int  n = settings_format(&s, text, sizeof(text));
     CHECK(n > 0 && (size_t)n < sizeof(text), "formats");
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 12, "all twelve read back");
+    CHECK(settings_parse(&t, text) == 13, "all thirteen read back");
     CHECK(strstr(text, "\nchip=2048\n") != NULL, "chip=2048 in the file");
+    CHECK(strstr(text, "\nmodel=1200\nchip=") != NULL, "model=1200 in the file");
     CHECK(strstr(text, "\nhd=Workbench 3.1.hdf\nhdwrite=off\n") != NULL, "hd= and hdwrite=off in the file");
     CHECK(strstr(text, "\nfast=4096\n") != NULL, "fast=4096 in the file");
     CHECK(strstr(text, "\ncolours=direct\n") != NULL, "colours=direct in the file");
@@ -58,12 +61,17 @@ int main(int argc, char** argv) {
     CHECK(strstr(text, "\ndraw=") == NULL, "no old draw= in the file");
     settings_defaults(&t);
     t.draw = 2;
-    CHECK(settings_parse(&t, text) == 12 && t.draw == DRAW_AUTO, "drawrate=auto read back");
+    CHECK(settings_parse(&t, text) == 13 && t.draw == DRAW_AUTO, "drawrate=auto read back");
     s.draw = 1;
     n      = settings_format(&s, text, sizeof(text));
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 12 && t.draw == 1, "drawrate=1 read back: every frame");
+    CHECK(settings_parse(&t, text) == 13 && t.draw == 1, "drawrate=1 read back: every frame");
     s.draw = 4;
+    // model=: 500 or 1200 only; a file without it (before 0.6.0) is an A500's
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "model=1200\n") == 1 && t.model == 1200, "model=1200 read");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "model=600\nchip=1024\n") == 1 && t.model == 500, "model=600 refused");
     // A file of 0.2.0 (draw=1, 2 or 4). That app wrote draw=1 at every
     // start, also when nobody chose it: draw=1 gives auto
     settings_defaults(&t);

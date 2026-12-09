@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Amiga 500: brings up the badge, finds the Kickstart ROMs and disk images
+// Amiga (A500 or A1200): brings up the badge, finds the Kickstart ROMs and disk images
 // in /sd/amiga, and hands over to the port (components/port). It starts
 // with the last choices (/sd/amiga/amiga500.cfg) when the user says so;
-// else it asks for the Kickstart, the disks in DF0 and DF1 and the memory,
+// else it asks for the Kickstart, the disks in DF0 and DF1 and the machine and memory,
 // with the last choices selected.
 
 #include <dirent.h>
@@ -21,6 +21,7 @@
 #include "crashlog.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
@@ -58,31 +59,48 @@ static char s_message[600];
 
 // ---- Screens (before the port owns the panel) ----
 
+// The screens' picture: made once (768 KB of PSRAM), drawn again for each
+// screen, given back before the port takes the panel (screens_done())
+static pax_buf_t s_fb;
+static bool      s_fb_made;
+
+// The list on screen (show_list()); heading NULL: none
+static struct {
+    const char* heading;
+    const void* names;
+    int         count, first, selected, top, rows;
+} s_list;
+
 static bool screen_begin(pax_buf_t* fb, size_t* h_res, size_t* v_res) {
     bsp_display_color_format_t format = 0;
     bsp_display_endianness_t   endian = 0;
     if (bsp_display_get_parameters(h_res, v_res, &format, &endian) != ESP_OK) {
         return false;
     }
-    if (!pax_buf_init(fb, NULL, *h_res, *v_res, PAX_BUF_16_565RGB)) {
-        return false;
+    if (!s_fb_made) {
+        // Made and turned once: show_list()'s quick path draws into it as it is
+        if (!pax_buf_init(&s_fb, NULL, *h_res, *v_res, PAX_BUF_16_565RGB)) {
+            return false;
+        }
+        pax_buf_reversed(&s_fb, endian == BSP_DISPLAY_ENDIAN_BIG);
+        switch (bsp_display_get_default_rotation()) {
+            case BSP_DISPLAY_ROTATION_90:
+                pax_buf_set_orientation(&s_fb, PAX_O_ROT_CCW);
+                break;
+            case BSP_DISPLAY_ROTATION_180:
+                pax_buf_set_orientation(&s_fb, PAX_O_ROT_HALF);
+                break;
+            case BSP_DISPLAY_ROTATION_270:
+                pax_buf_set_orientation(&s_fb, PAX_O_ROT_CW);
+                break;
+            default:
+                break;
+        }
+        s_fb_made = true;
     }
-    pax_buf_reversed(fb, endian == BSP_DISPLAY_ENDIAN_BIG);
-    switch (bsp_display_get_default_rotation()) {
-        case BSP_DISPLAY_ROTATION_90:
-            pax_buf_set_orientation(fb, PAX_O_ROT_CCW);
-            break;
-        case BSP_DISPLAY_ROTATION_180:
-            pax_buf_set_orientation(fb, PAX_O_ROT_HALF);
-            break;
-        case BSP_DISPLAY_ROTATION_270:
-            pax_buf_set_orientation(fb, PAX_O_ROT_CW);
-            break;
-        default:
-            break;
-    }
+    *fb = s_fb;
     pax_background(fb, 0xFF000000);
-    pax_draw_text(fb, 0xFF4080FF, pax_font_sky_mono, 24, 48, 40, "Amiga 500 Plus");
+    pax_draw_text(fb, 0xFF4080FF, pax_font_sky_mono, 24, 48, 40, "Amiga");
     return true;
 }
 
@@ -90,10 +108,18 @@ static void screen_end(pax_buf_t* fb, size_t h_res, size_t v_res, const char* fo
     pax_draw_text(fb, 0xFFA0A0A0, pax_font_sky_mono, 16, 48, pax_buf_get_height(fb) - 56, footer);
     bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(fb));
     bsp_display_wait(UINT32_MAX);  // the driver copies after the call
-    pax_buf_destroy(fb);
+}
+
+static void screens_done(void) {
+    s_list.heading = NULL;
+    if (s_fb_made) {
+        pax_buf_destroy(&s_fb);
+        s_fb_made = false;
+    }
 }
 
 static void show_screen(const char* message, const char* footer) {
+    s_list.heading  = NULL;  // (show_list() draws all again after this)
     pax_buf_t fb    = {0};
     size_t    h_res = 0, v_res = 0;
     if (screen_begin(&fb, &h_res, &v_res)) {
@@ -103,11 +129,42 @@ static void show_screen(const char* message, const char* footer) {
 }
 
 // heading: one line; text: lines below it (or NULL), the list under those;
-// footer: the keys
+// footer: the keys. Drawing all of it takes 200-700 ms on the badge (PAX's
+// text in the rotated picture): when only the selection moved within the
+// lines shown, only its old and its new line are drawn again.
+
+static void list_line(pax_buf_t* fb, char names[][NAME_MAX_LEN], int i, int selected, int top, int first) {
+    char line[NAME_MAX_LEN + 4];
+    snprintf(line, sizeof(line), "%s %.40s", i == selected ? ">" : " ", names[i]);
+    pax_draw_text(fb, i == selected ? 0xFFFFFFFF : 0xFF909090, pax_font_sky_mono, 24, 48, top + 34 * (i - first), line);
+}
+
 static void show_list(const char* heading, const char* text, char names[][NAME_MAX_LEN], int count, int selected,
                       const char* footer) {
-    pax_buf_t fb    = {0};
-    size_t    h_res = 0, v_res = 0;
+    pax_buf_t     fb    = {0};
+    size_t        h_res = 0, v_res = 0;
+    const int64_t t0    = esp_timer_get_time();
+    if (s_fb_made && s_list.heading == heading && s_list.names == (const void*)names && s_list.count == count &&
+        selected >= s_list.first && selected < s_list.first + s_list.rows) {
+        // The same list, the selection still in sight: two lines
+        bsp_display_color_format_t format = 0;
+        bsp_display_endianness_t   endian = 0;
+        if (bsp_display_get_parameters(&h_res, &v_res, &format, &endian) != ESP_OK) {
+            return;
+        }
+        fb = s_fb;
+        const int old = s_list.selected;
+        for (int k = 0; k < 2; k++) {
+            const int i = k == 0 ? old : selected;
+            pax_simple_rect(&fb, 0xFF000000, 40, s_list.top + 34 * (i - s_list.first), pax_buf_get_width(&fb) - 40, 34);
+            list_line(&fb, names, i, selected, s_list.top, s_list.first);
+        }
+        bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&fb));
+        bsp_display_wait(UINT32_MAX);
+        s_list.selected = selected;
+        ESP_LOGI(TAG, "list lines drawn in %lu ms", (unsigned long)((esp_timer_get_time() - t0) / 1000));
+        return;
+    }
     if (screen_begin(&fb, &h_res, &v_res)) {
         pax_draw_text(&fb, 0xFFFFFFFF, pax_font_sky_mono, 16, 48, 80, heading);
         int top = 120;
@@ -120,13 +177,18 @@ static void show_list(const char* heading, const char* text, char names[][NAME_M
         if (first > count - rows) first = count - rows;
         if (first < 0) first = 0;
         for (int i = first; i < count && i < first + rows; i++) {
-            char line[NAME_MAX_LEN + 4];
-            snprintf(line, sizeof(line), "%s %.40s", i == selected ? ">" : " ", names[i]);
-            pax_draw_text(&fb, i == selected ? 0xFFFFFFFF : 0xFF909090, pax_font_sky_mono, 24, 48,
-                          top + 34 * (i - first), line);
+            list_line(&fb, names, i, selected, top, first);
         }
         screen_end(&fb, h_res, v_res, footer);
+        s_list.heading  = heading;
+        s_list.names    = names;
+        s_list.count    = count;
+        s_list.first    = first;
+        s_list.selected = selected;
+        s_list.top      = top;
+        s_list.rows     = rows;
     }
+    ESP_LOGI(TAG, "list drawn in %lu ms", (unsigned long)((esp_timer_get_time() - t0) / 1000));
 }
 
 // A message until a key, then back to the launcher
@@ -234,7 +296,14 @@ static int choose(const char* heading, const char* text, char names[][NAME_MAX_L
     show_list(heading, text, names, count, selected, footer);
     vTaskDelay(pdMS_TO_TICKS(300));  // the key that started the app is not an answer
     xQueueReset(queue);
+    bool moved = false;  // the selection moved since the last picture
     for (;;) {
+        // A picture when no other key waits: a held key's repeats move the
+        // line without one each
+        if (moved && uxQueueMessagesWaiting(queue) == 0) {
+            show_list(heading, text, names, count, selected, footer);
+            moved = false;
+        }
         bsp_input_event_t event;
         if (xQueueReceive(queue, &event, portMAX_DELAY) != pdTRUE) {
             continue;
@@ -249,11 +318,11 @@ static int choose(const char* heading, const char* text, char names[][NAME_MAX_L
         switch (event.args_navigation.key) {
             case BSP_INPUT_NAVIGATION_KEY_UP:
                 selected = (selected + count - 1) % count;
-                show_list(heading, text, names, count, selected, footer);
+                moved    = true;
                 break;
             case BSP_INPUT_NAVIGATION_KEY_DOWN:
                 selected = (selected + 1) % count;
-                show_list(heading, text, names, count, selected, footer);
+                moved    = true;
                 break;
             case BSP_INPUT_NAVIGATION_KEY_RETURN:
             case BSP_INPUT_NAVIGATION_KEY_SPACE_L:
@@ -323,7 +392,7 @@ void app_main(void) {
 #ifndef AMIGA_RELEASE
     // No serial console on the Tanmatsu: the log goes to the card
     sdlog_start(PORT_LOG, PORT_LOG_OLD);
-    ESP_LOGI(TAG, "Amiga 500 Plus " APP_VERSION " %s build starting", BUILD_NAME);
+    ESP_LOGI(TAG, "Amiga " APP_VERSION " %s build starting", BUILD_NAME);
     crashlog_report();
     crashlog_report_stall();
     sdlog_flush();
@@ -346,7 +415,7 @@ void app_main(void) {
     if (rom_count == 0) {
         fatal_message("No Kickstart ROM found.\n\n"
                       "Copy a Kickstart ROM of an Amiga 500\n"
-                      "(1.3 or 3.1, a file that ends in .rom)\n"
+                      "or 1200 (1.3 or 3.1, a file that ends in .rom)\n"
                       "and disk images (.adf) to the folder\n" FOLDER " on the SD card.");
         return;
     }
@@ -387,7 +456,7 @@ void app_main(void) {
     int        df0          = find_name(&s_disks[1], disk_count, last.df0);
     int        df1          = find_name(&s_disks[1], disk_count, last.df1);
     int        hd           = find_name(&s_hds[1], hd_count, last.hd);
-    int        mem          = port_memory_find(last.chip_kb, last.slow_kb, last.fast_kb);
+    int        mem          = port_memory_find(last.model, last.chip_kb, last.slow_kb, last.fast_kb);
     if (mem < 0) {
         mem = 0;
     }
@@ -398,7 +467,7 @@ void app_main(void) {
     bool ask_all = true;
     if (had_settings && rom >= 0) {
         snprintf(s_message, sizeof(s_message),
-                 "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s\nMemory     %s",
+                 "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s\nMachine    %s",
                  s_roms[rom], df0 >= 0 ? s_disks[df0 + 1] : "(none)", df1 >= 0 ? s_disks[df1 + 1] : "(none)",
                  hd >= 0 ? s_hds[hd + 1] : "(none)", hd >= 0 && !last.hd_write ? " (read only)" : "", s_memory[mem]);
         strcpy(s_start[0], "Start");
@@ -409,8 +478,9 @@ void app_main(void) {
             return;
         }
         ask_all = answer == 1;
-        if (!ask_all && !port_check_kickstart(s_rom_paths[rom], s_message, sizeof(s_message))) {
-            show_screen(s_message, "Choose another one in a moment");
+        if (!ask_all && (!port_check_kickstart(s_rom_paths[rom], s_message, sizeof(s_message)) ||
+                         !port_memory_fits(mem, s_message, sizeof(s_message)))) {
+            show_screen(s_message, "Choose again in a moment");
             vTaskDelay(pdMS_TO_TICKS(3000));
             ask_all = true;
         }
@@ -476,15 +546,27 @@ void app_main(void) {
             hd = h - 1;
         }
 
-        mem = choose("How much memory?", NULL, s_memory, PORT_MEMORY_COUNT, mem, FOOT_START);
-        if (mem < 0) {
-            leave();
-            return;
+        // The A500 or the A1200, and its memory: one the Kickstart runs on
+        // (an A1200 ROM only on the A1200, an A500 one only on the A500)
+        for (int i = 0; !port_memory_fits(mem, s_message, sizeof(s_message)) && i < PORT_MEMORY_COUNT; i++) {
+            mem = i;
+        }
+        for (;;) {
+            mem = choose("Which Amiga, and how much memory?", NULL, s_memory, PORT_MEMORY_COUNT, mem, FOOT_START);
+            if (mem < 0) {
+                leave();
+                return;
+            }
+            if (port_memory_fits(mem, s_message, sizeof(s_message))) {
+                break;
+            }
+            show_screen(s_message, "Choose again in a moment");
+            vTaskDelay(pdMS_TO_TICKS(3000));
         }
     }
 
     show_screen("Starting...\n\n"
-                "Power button  the menu: disks, reset, Kickstart, memory,\n"
+                "Power button  the menu: disks, reset, Kickstart, machine,\n"
                 "              view, draw, volume (logo+M, logo+Esc too)\n"
                 "Power twice   back to the launcher\n\n"
                 "Arrows        joystick and cursor    left space: fire\n"
@@ -496,7 +578,7 @@ void app_main(void) {
                 "logo+D  draw rate          logo+F  figures\n\n"
                 "logo: the logo key (or Fn). Floppy disks are read only;\n"
                 "a hard disk (.hdf) is written: keep a copy of it.",
-                "Amiga 500 Plus " APP_VERSION);
+                "Amiga " APP_VERSION);
     ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, DH0 %s, %s", s_rom_paths[rom], df0 >= 0 ? s_disk_paths[df0] : "-",
              df1 >= 0 ? s_disk_paths[df1] : "-", hd >= 0 ? s_hd_paths[hd] : "-", port_memory[mem].name);
 #ifndef AMIGA_RELEASE
@@ -521,6 +603,7 @@ void app_main(void) {
         .volume     = last.volume,
         .build      = BUILD_NAME,
     };
+    screens_done();  // the port draws on the panel itself
     port_run(&config, s_message, sizeof(s_message));
     fatal_message(s_message);
 }

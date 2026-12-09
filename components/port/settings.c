@@ -13,6 +13,7 @@
 
 void settings_defaults(settings_t* s) {
     memset(s, 0, sizeof(*s));
+    s->model   = 500;
     s->chip_kb = 512;
     s->slow_kb = 512;
     strcpy(s->view, "pal");
@@ -61,6 +62,10 @@ static bool one(settings_t* s, const char* key, const char* v) {
     }
     if (strcmp(key, "view") == 0) {
         return v[0] != '\0' && name(v, s->view, sizeof(s->view));
+    }
+    if (strcmp(key, "model") == 0 && number(v, 500, 1200, &n) && (n == 500 || n == 1200)) {
+        s->model = n;
+        return true;
     }
     if (strcmp(key, "chip") == 0 && number(v, 512, 2048, &n) && (n == 512 || n == 1024 || n == 2048)) {
         s->chip_kb = n;
@@ -131,10 +136,10 @@ int settings_format(const settings_t* s, char* buf, size_t len) {
         snprintf(draw, sizeof(draw), "%d", s->draw);
     }
     return snprintf(buf, len,
-                    "# Amiga 500: the last choices (the app writes this file)\n"
-                    "kick=%s\ndf0=%s\ndf1=%s\nhd=%s\nhdwrite=%s\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\n"
+                    "# Amiga: the last choices (the app writes this file)\n"
+                    "kick=%s\ndf0=%s\ndf1=%s\nhd=%s\nhdwrite=%s\nmodel=%d\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\n"
                     "drawrate=%s\nvolume=%d\n",
-                    s->kick, s->df0, s->df1, s->hd, s->hd_write ? "on" : "off", s->chip_kb, s->slow_kb, s->fast_kb,
+                    s->kick, s->df0, s->df1, s->hd, s->hd_write ? "on" : "off", s->model, s->chip_kb, s->slow_kb, s->fast_kb,
                     s->view, s->crt ? "monitor" : "direct", draw, s->volume);
 }
 

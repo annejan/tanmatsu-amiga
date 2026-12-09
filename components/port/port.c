@@ -71,7 +71,7 @@ _Static_assert(MENU_W <= VIEW_PANEL_W && MENU_H <= VIEW_PANEL_H, "menu size");
 #define ROM_MAX         (512 * 1024)
 #define CHIP_MAX_KB     2048
 #define SLOW_MAX_KB     512
-#define FAST_MAX_KB     4096
+#define FAST_MAX_KB     8192
 #define SOUND_AHEAD     (AMIGA_AUDIO_HZ / 25)  // frames of sound to keep waiting: two video frames
 #define SOUND_STALL_US  1000000                // the codec took nothing this long: pace by the timer
 #define LINE_US         5000000                // the measured line
@@ -82,22 +82,26 @@ _Static_assert(MENU_W <= VIEW_PANEL_W && MENU_H <= VIEW_PANEL_H, "menu size");
 #define ANSWER_WAIT_MS  10000                  // a disk or a restart done by the emulation task
 
 const port_memory_t port_memory[PORT_MEMORY_COUNT] = {
-    {"512 KB chip + 512 KB slow (A500)", 512, 512, 0},
-    {"1 MB chip (ECS Agnus)", 1024, 0, 0},
-    {"1 MB chip + 512 KB slow (ECS Agnus)", 1024, 512, 0},
-    {"512 KB chip + 512 KB slow + 2 MB fast", 512, 512, 2048},
-    {"1 MB chip + 512 KB slow + 4 MB fast", 1024, 512, 4096},
-    {"2 MB chip (A500 Plus with A501+)", 2048, 0, 0},
-    {"2 MB chip + 4 MB fast", 2048, 0, 4096},
+    {"A500: 512 KB chip + 512 KB slow", 500, 512, 512, 0},
+    {"A500: 1 MB chip (ECS Agnus)", 500, 1024, 0, 0},
+    {"A500: 1 MB chip + 512 KB slow (ECS Agnus)", 500, 1024, 512, 0},
+    {"A500: 512 KB chip + 512 KB slow + 2 MB fast", 500, 512, 512, 2048},
+    {"A500: 1 MB chip + 512 KB slow + 4 MB fast", 500, 1024, 512, 4096},
+    {"A500 Plus: 2 MB chip (A501+)", 500, 2048, 0, 0},
+    {"A500 Plus: 2 MB chip + 4 MB fast", 500, 2048, 0, 4096},
+    {"A1200: 2 MB chip (68EC020, AGA)", 1200, 2048, 0, 0},
+    {"A1200: 2 MB chip + 4 MB fast", 1200, 2048, 0, 4096},
+    {"A1200: 2 MB chip + 8 MB fast", 1200, 2048, 0, 8192},
 };
 
-// A choice in at most 27 characters, for the notice: "512K chip+512K slow+2M fast"
+// A choice in at most 33 characters, for the notice: "A1200 2M chip+8M fast"
 static const char* memory_short(int memory) {
-    static char          text[40];
+    static char          text[48];
     const port_memory_t* m = &port_memory[memory];
-    int                  n = m->chip_kb >= 1024
-                                 ? snprintf(text, sizeof(text), "%luM chip", (unsigned long)m->chip_kb / 1024)
-                                 : snprintf(text, sizeof(text), "%luK chip", (unsigned long)m->chip_kb);
+    int                  n = m->model == 1200 ? snprintf(text, sizeof(text), "A1200 ") : 0;
+    n += m->chip_kb >= 1024
+             ? snprintf(text + n, sizeof(text) - n, "%luM chip", (unsigned long)m->chip_kb / 1024)
+             : snprintf(text + n, sizeof(text) - n, "%luK chip", (unsigned long)m->chip_kb);
     if (m->slow_kb) {
         n += snprintf(text + n, sizeof(text) - n, "+%luK slow", (unsigned long)m->slow_kb);
     }
@@ -107,9 +111,10 @@ static const char* memory_short(int memory) {
     return text;
 }
 
-int port_memory_find(int chip_kb, int slow_kb, int fast_kb) {
+int port_memory_find(int model, int chip_kb, int slow_kb, int fast_kb) {
     for (int i = 0; i < PORT_MEMORY_COUNT; i++) {
-        if ((int)port_memory[i].chip_kb == chip_kb && (int)port_memory[i].slow_kb == slow_kb &&
+        if (port_memory[i].model == model && (int)port_memory[i].chip_kb == chip_kb &&
+            (int)port_memory[i].slow_kb == slow_kb &&
             (int)port_memory[i].fast_kb == fast_kb) {
             return i;
         }
@@ -295,12 +300,11 @@ bool port_check_kickstart(const char* path, char* message, size_t len) {
         snprintf(s_kick_why, sizeof(s_kick_why), "Not a Kickstart ROM (or an encrypted one).");
         return false;
     }
-    // The A1200's and A4000's ROMs need a 68020; this build has a 68000 only
-    if ((major == 39 && minor == 106) || (major == 40 && (minor == 68 || minor == 70)) ||
-        (major == 40 && minor == 60)) {
-        snprintf(message, len, "Kickstart %d.%d is for an A1200, A4000\nor CD32: it needs a 68020.\n\nThis app is an A500 with a 68000.",
-                 major, minor);
-        snprintf(s_kick_why, sizeof(s_kick_why), "Kickstart %d.%d needs a 68020: not an A500's.", major, minor);
+    // The A4000's and the CD32's need a machine this app is not
+    if ((major == 40 && minor == 70) || (major == 40 && minor == 60)) {
+        snprintf(message, len, "Kickstart %d.%d is for an A4000 or a CD32.\n\nThis app is an A500 or an A1200.", major,
+                 minor);
+        snprintf(s_kick_why, sizeof(s_kick_why), "Kickstart %d.%d: an A4000's or a CD32's.", major, minor);
         return false;
     }
     memcpy(s_kick, s_load, n);
@@ -308,6 +312,27 @@ bool port_check_kickstart(const char* path, char* message, size_t len) {
     s_ks_major = major;
     s_ks_minor = minor;
     return true;
+}
+
+// The A1200's own ROMs (3.0 39.106, 3.1 40.68) need its 68EC020 and AGA;
+// the A500's (1.x, 2.0x, 3.1 40.63) do not know the A1200's Gayle and AGA.
+// Kickstart 3.1.4 and 3.2 (45 and up) have the same numbers for both: the
+// one on the card is taken at its word.
+static bool a1200_rom(int major, int minor) {
+    return (major == 39 && minor == 106) || (major == 40 && minor == 68);
+}
+
+bool port_memory_fits(int memory, char* message, size_t len) {
+    const bool a1200 = port_memory[memory].model == 1200;
+    if (s_ks_major >= 45 || a1200 == a1200_rom(s_ks_major, s_ks_minor)) {
+        return true;
+    }
+    if (a1200) {
+        snprintf(message, len, "KS %d.%d is an A500's: an A1200 needs 39.106 or 40.68.", s_ks_major, s_ks_minor);
+    } else {
+        snprintf(message, len, "KS %d.%d is the A1200's: choose an A1200.", s_ks_major, s_ks_minor);
+    }
+    return false;
 }
 
 // ---- Disks: read only, always ----
@@ -334,6 +359,17 @@ static bool insert_disk(int drive, const char* path) {
 
 static void* psram_alloc(size_t n);
 
+#ifndef AMIGA_RELEASE
+// (debug builds) the translator's counters since the start (jit.c, patch 44)
+void jit_counts(unsigned long c[6]);
+#endif
+
+#ifndef AMIGA_RELEASE
+// (debug builds, a test) the 68EC020 without its translator when the file
+// PORT_DIR "/nojit" is on the card: mem.c's switch, read at each start
+extern bool amiga_jit;
+#endif
+
 // Sets s_cfg up for memory choice `memory` and the Kickstart in s_kick,
 // and (again) starts the machine. The disks stay in their drives.
 static bool start_machine(int memory) {
@@ -347,8 +383,8 @@ static bool start_machine(int memory) {
             return false;
         }
     }
-    s_cfg.model            = AMIGA_A500;
-    s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus
+    s_cfg.model            = m->model == 1200 ? AMIGA_A1200 : AMIGA_A500;
+    s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus (the A1200: AGA)
     s_cfg.chip_size        = m->chip_kb * 1024;
     s_cfg.slow_size        = m->slow_kb * 1024;
     s_cfg.slow             = m->slow_kb ? s_slow : NULL;
@@ -357,6 +393,13 @@ static bool start_machine(int memory) {
     s_cfg.kickstart        = s_kick;
     s_cfg.kickstart_size   = s_rom_size;
     s_cfg.rom              = s_rom;
+#ifndef AMIGA_RELEASE
+    struct stat nojit;
+    amiga_jit = stat(PORT_DIR "/nojit", &nojit) != 0;
+    if (!amiga_jit) {
+        ESP_LOGW(TAG, "test: the 68EC020 without its translator (" PORT_DIR "/nojit)");
+    }
+#endif
     if (!amiga_init(&s_cfg)) {
         return false;
     }
@@ -527,8 +570,8 @@ static bool load_state(int slot, char* why, size_t len) {
         return false;
     }
     // The machine it needs, and its disks, before anything changes
-    const int memory = port_memory_find((int)(m.chip_size / 1024), (int)(m.slow_size / 1024),
-                                         (int)(m.fast_size / 1024));
+    const int memory = port_memory_find(m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
+                                        (int)(m.slow_size / 1024), (int)(m.fast_size / 1024));
     int       kick   = -1;
     for (int i = 0; i < s_conf->kick_count; i++) {
         if (strcmp(s_conf->kicks[i], h.kick) == 0) {
@@ -600,6 +643,16 @@ static bool serve(void) {
             if (!ok) {
                 ESP_LOGW(TAG, "restart: %s", why);
                 snprintf(s_req_message, sizeof(s_req_message), "%s", s_kick_why);
+            } else if (!port_memory_fits(s_req_memory, why, sizeof(why))) {
+                // The Kickstart is not this machine's: the one before back
+                // (port_check_kickstart() has put the new one in its place)
+                ESP_LOGW(TAG, "restart: %s", why);
+                snprintf(s_req_message, sizeof(s_req_message), "%.63s", why);
+                if (s_req_kick != s_kick_index) {
+                    char old[160];
+                    port_check_kickstart(s_conf->kicks[s_kick_index], old, sizeof(old));
+                }
+                ok = false;
             } else {
                 ok = start_machine(s_req_memory);
                 if (!ok) {
@@ -1020,6 +1073,17 @@ static void measure(int64_t now) {
             append_figures(line);
         }
 #else
+        // The 68EC020's translator in this period: translations, flushes,
+        // drops, blocks run, kills, links
+        if (port_memory[s_memory].model == 1200 && amiga_jit) {
+            static unsigned long last[6];
+            unsigned long        c[6];
+            jit_counts(c);
+            const size_t n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, " jit=%lu/%lu/%lu/%lu/%lu/%lu", c[0] - last[0], c[1] - last[1],
+                     c[2] - last[2], c[3] - last[3], c[4] - last[4], c[5] - last[5]);
+            memcpy(last, c, sizeof(last));
+        }
         append_figures(line);
         ESP_LOGI(TAG, "%s", line);
 #endif
@@ -1042,6 +1106,7 @@ static void save_settings(void) {
     snprintf(s.df1, sizeof(s.df1), "%s", disk_name(s_df[1]));
     snprintf(s.hd, sizeof(s.hd), "%s", hd_name(s_hd));
     s.hd_write = s_hd_write;
+    s.model   = port_memory[s_memory].model;
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
     s.slow_kb = (int)port_memory[s_memory].slow_kb;
     s.fast_kb = (int)port_memory[s_memory].fast_kb;
@@ -1235,6 +1300,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
+    m->a1200   = port_memory[s_memory].model == 1200;
     m->view    = s_view;
     m->crt     = s_crt;
     m->draw    = s_draw;
@@ -1330,6 +1396,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 if (got == ANSWER_OK) {
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
+                    m->a1200  = port_memory[s_memory].model == 1200;
                     make_header();
                     notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
                     open = false;
@@ -1402,6 +1469,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                         m->df[1]  = s_df[1];
                         m->kick   = s_kick_index;
                         m->memory = s_memory;
+                        m->a1200  = port_memory[s_memory].model == 1200;
                         make_header();
                     }
                     notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
@@ -1411,6 +1479,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     // (a load may have started the Amiga again before it failed)
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
+                    m->a1200  = port_memory[s_memory].model == 1200;
                 } else {
                     menu_note(m, "The Amiga does not answer.");
                 }

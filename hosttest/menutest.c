@@ -25,9 +25,17 @@ static int failed, checks;
 static const char* const disks[] = {"Workbench1.3.adf", "Extras1.3.adf", "state-of-the-art.adf",
                                     "a-disk-image-with-a-name-much-longer-than-the-screen-is-wide.adf"};
 static const char* const kicks[]    = {"kick.rom", "kick13.rom"};
-static const char* const memories[] = {"512 KB chip + 512 KB slow (A500)", "1 MB chip (ECS Agnus)",
-                                       "1 MB chip + 512 KB slow (ECS Agnus)", "512 KB chip + 512 KB slow + 2 MB fast",
-                                       "1 MB chip + 512 KB slow + 4 MB fast"};
+// (port.c's port_memory[] names)
+static const char* const memories[] = {"A500: 512 KB chip + 512 KB slow",
+                                       "A500: 1 MB chip (ECS Agnus)",
+                                       "A500: 1 MB chip + 512 KB slow (ECS Agnus)",
+                                       "A500: 512 KB chip + 512 KB slow + 2 MB fast",
+                                       "A500: 1 MB chip + 512 KB slow + 4 MB fast",
+                                       "A500 Plus: 2 MB chip (A501+)",
+                                       "A500 Plus: 2 MB chip + 4 MB fast",
+                                       "A1200: 2 MB chip (68EC020, AGA)",
+                                       "A1200: 2 MB chip + 4 MB fast",
+                                       "A1200: 2 MB chip + 8 MB fast"};
 static const char* const views[]    = {"pal", "overscan", "wide", "lace", "plain"};
 static const char* const hds[]      = {"Workbench 3.1.hdf", "harddisk-100mb.hdf"};
 
@@ -38,7 +46,7 @@ static void setup(menu_t* m) {
     m->kicks        = kicks;
     m->kick_count   = 2;
     m->memories     = memories;
-    m->memory_count = 5;
+    m->memory_count = (int)(sizeof(memories) / sizeof(memories[0]));
     m->hds          = hds;
     m->hd_count     = 2;
     m->hd           = -1;
@@ -134,6 +142,12 @@ int main(int argc, char** argv) {
     m.hd = 0;
     a = keys(&m, "dddddde");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.note[0] != '\0', "States with a hard disk: a note");
+    // None on the A1200 either
+    setup(&m);
+    m.a1200 = true;
+    a       = keys(&m, "dddddde");
+    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && strstr(m.note, "A1200") != NULL,
+          "States on the A1200: a note");
 
     // Save states: save in slots 1-3, then load from them; an empty slot loads nothing
     setup(&m);
@@ -273,7 +287,7 @@ int main(int argc, char** argv) {
         } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "ddddddde"},
                      {"confirm", "dddddddede"}, {"memory", "dddddddde"}, {"states", "dddddded"}, {"volume", "uuul"}, {"note", ""},
                      {"draw-auto", "uuuu"}, {"memory-fast", "dddddddd"},
-                     {"hd", "ddde"}, {"hd-new", "dddeddde"}, {"hd-in", "ddd"}, {"hd-states", "dddddde"}};
+                     {"hd", "ddde"}, {"hd-new", "dddeddde"}, {"hd-in", "ddd"}, {"hd-states", "dddddde"}, {"a1200-states", "dddddde"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
             if (strcmp(pages[i].name, "df0-long") == 0) {
@@ -288,6 +302,9 @@ int main(int argc, char** argv) {
             if (strcmp(pages[i].name, "hd-in") == 0 || strcmp(pages[i].name, "hd-states") == 0) {
                 m.hd       = 0;
                 m.hd_write = false;
+            }
+            if (strcmp(pages[i].name, "a1200-states") == 0) {
+                m.a1200 = true;
             }
             if (strcmp(pages[i].name, "memory-fast") == 0) {
                 m.memory = 3;  // the main page with the longest memory name as its value
