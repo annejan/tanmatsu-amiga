@@ -50,6 +50,7 @@
 #include "menu.h"
 #include "overlay.h"
 #include "panel.h"
+#include "rofiles.h"
 #include "sdlog.h"
 #include "settings.h"
 #include "speaker.h"
@@ -157,7 +158,7 @@ static volatile bool s_hold, s_held;
 // reads the new one into the same buffer), and a restart replaces the
 // whole machine. The caller's task fills in the request and sets s_req;
 // the emulation task does it, sets s_answer and clears s_req.
-typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD } req_t;
+typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD, REQ_HD } req_t;
 enum { ANSWER_NONE, ANSWER_OK, ANSWER_FAILED };
 static int  s_req = REQ_NONE;
 static int  s_answer;
@@ -187,6 +188,69 @@ static const char* base_name(const char* path) {
 
 static const char* disk_name(int index) {
     return index >= 0 && index < s_conf->disk_count ? base_name(s_conf->disks[index]) : "";
+}
+
+// The hard disks: the config's, and those the menu made in this run
+#define HD_MAX (PORT_MAX_FILES + PORT_NEW_HDS)
+static char        s_hd_path[HD_MAX][96];
+static const char* s_hd_names[HD_MAX];
+static int         s_hd_count;
+static int         s_hd = -1;           // index into s_hd_path, -1: none
+static bool        s_hd_write = true;   // the Amiga may write to it
+
+static const char* hd_name(int index) {
+    return index >= 0 && index < s_hd_count ? s_hd_names[index] : "";
+}
+
+// Hard disk `index` into DH0: (-1: none), writable as s_hd_write says
+// (the emulation task, or before the first frame). The Amiga sees it at
+// its next start: Kickstart mounts the disk while it boots.
+static bool insert_hd(int index) {
+    amiga_hd_eject(0);  // (closes the image: what was written is on the card)
+    if (index < 0) {
+        ESP_LOGI(TAG, "DH0: none");
+        return true;
+    }
+    rofiles_hdf_writable(s_hd_write);
+    if (!amiga_hd_insert(0, s_hd_path[index])) {
+        ESP_LOGW(TAG, "DH0: cannot use %s", s_hd_path[index]);
+        return false;
+    }
+    ESP_LOGI(TAG, "DH0: %s (%s)", s_hd_path[index], amiga_hd_write_protected(0) ? "write protected" : "written");
+    return true;
+}
+
+// A new blank hard disk of mb MB in PORT_DIR (the caller's task, the
+// Amiga standing still). Its index, or -1.
+static int new_hd(int mb) {
+    if (s_hd_count >= HD_MAX) {
+        return -1;
+    }
+    char path[96];
+    for (int k = 1; k < 100; k++) {
+        struct stat st;
+        if (k == 1) {
+            snprintf(path, sizeof(path), PORT_DIR "/harddisk-%dmb.hdf", mb);
+        } else {
+            snprintf(path, sizeof(path), PORT_DIR "/harddisk-%dmb-%d.hdf", mb, k);
+        }
+        if (stat(path, &st) != 0) {
+            break;
+        }
+    }
+    const int64_t t0 = esp_timer_get_time();
+    rofiles_hdf_writable(true);  // (a new file: also when the Amiga may not write to its disks)
+    // Whole cylinders of 16 heads x 63 sectors (esp32ami's geometry)
+    const bool ok = amiga_hd_create(path, (uint32_t)mb * 1048576u / 516096u * 516096u);
+    rofiles_hdf_writable(s_hd_write);
+    ESP_LOGI(TAG, "new hard disk %s: %s, %lld ms", path, ok ? "made" : "FAILED",
+             (long long)((esp_timer_get_time() - t0) / 1000));
+    if (!ok) {
+        return -1;
+    }
+    snprintf(s_hd_path[s_hd_count], sizeof(s_hd_path[0]), "%s", path);
+    s_hd_names[s_hd_count] = base_name(s_hd_path[s_hd_count]);
+    return s_hd_count++;
 }
 
 // ---- The Kickstart ----
@@ -547,6 +611,18 @@ static bool serve(void) {
             }
             break;
         }
+        case REQ_HD:
+            // Hard disk s_req_index (-1: none); s_req_kick 1: and the Amiga
+            // starts again (else only opened again, writable or not)
+            ok = insert_hd(s_req_index);
+            if (!ok) {
+                snprintf(s_req_message, sizeof(s_req_message), "Cannot use %.36s", hd_name(s_req_index));
+                insert_hd(s_hd);  // the one before
+            } else if (s_req_kick && !start_machine(s_memory)) {
+                snprintf(s_req_message, sizeof(s_req_message), "The Amiga could not be set up.");
+                ok = false;
+            }
+            break;
         case REQ_SAVE:
             ok = save_state(s_req_index, s_req_message, sizeof(s_req_message));
             break;
@@ -854,13 +930,13 @@ static bool s_header_written;
 
 static void make_header(void) {
     snprintf(s_header, sizeof(s_header),
-             "# amiga500 " APP_VERSION " %s kick=%s ks=%d.%d chip=%lu slow=%lu fast=%lu ecs=%d df0=%s df1=%s sound=%d "
-             "hz=%d",
+             "# amiga500 " APP_VERSION " %s kick=%s ks=%d.%d chip=%lu slow=%lu fast=%lu ecs=%d df0=%s df1=%s hd=%s%s "
+             "sound=%d hz=%d",
              s_conf->build, base_name(s_conf->kicks[s_kick_index]), s_ks_major, s_ks_minor,
              (unsigned long)port_memory[s_memory].chip_kb, (unsigned long)port_memory[s_memory].slow_kb,
              (unsigned long)port_memory[s_memory].fast_kb, s_cfg.ecs,
-             s_df[0] >= 0 ? disk_name(s_df[0]) : "-", s_df[1] >= 0 ? disk_name(s_df[1]) : "-", s_sound,
-             amiga_screen_hz());
+             s_df[0] >= 0 ? disk_name(s_df[0]) : "-", s_df[1] >= 0 ? disk_name(s_df[1]) : "-",
+             s_hd >= 0 ? hd_name(s_hd) : "-", s_hd >= 0 && !s_hd_write ? "(ro)" : "", s_sound, amiga_screen_hz());
     s_header_written = false;
     ESP_LOGI(TAG, "%s", s_header);
 }
@@ -964,6 +1040,8 @@ static void save_settings(void) {
     snprintf(s.kick, sizeof(s.kick), "%s", base_name(s_conf->kicks[s_kick_index]));
     snprintf(s.df0, sizeof(s.df0), "%s", disk_name(s_df[0]));
     snprintf(s.df1, sizeof(s.df1), "%s", disk_name(s_df[1]));
+    snprintf(s.hd, sizeof(s.hd), "%s", hd_name(s_hd));
+    s.hd_write = s_hd_write;
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
     s.slow_kb = (int)port_memory[s_memory].slow_kb;
     s.fast_kb = (int)port_memory[s_memory].fast_kb;
@@ -987,6 +1065,9 @@ static void leave(void) {
     }
     speaker_stop();
     usb_hid_stop();
+    if (s_emu_done) {
+        amiga_hd_eject(0);  // closes the image (the emulation task has stopped)
+    }
     close_figures();
 #ifndef AMIGA_RELEASE
     sdlog_stop();
@@ -1149,6 +1230,9 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     menu_t* m  = &s_menu;
     m->df[0]   = s_df[0];
     m->df[1]   = s_df[1];
+    m->hd      = s_hd;
+    m->hd_write = s_hd_write;
+    m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
     m->view    = s_view;
@@ -1253,6 +1337,54 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     menu_note(m, "%s", s_req_message);
                 } else {
                     menu_note(m, "The Amiga does not answer.");
+                }
+                break;
+            }
+            case MENU_DO_HD: {
+                int index = a.index;
+                if (a.new_mb > 0) {
+                    menu_note(m, "Making a hard disk of %d MB...", a.new_mb);
+                    menu_show();
+                    index = new_hd(a.new_mb);
+                    m->hd_count = s_hd_count;
+                    if (index < 0) {
+                        menu_note(m, "Cannot make a hard disk on the card.");
+                        break;
+                    }
+                }
+                menu_note(m, "Starting the Amiga again...");
+                menu_show();
+                const int got = ask(REQ_HD, 0, index, 1, 0) ? wait_answer() : ANSWER_NONE;
+                if (got == ANSWER_OK) {
+                    s_hd  = index;
+                    m->hd = s_hd;
+                    make_header();
+                    if (s_hd >= 0) {
+                        notice("DH0: %.30s%s", hd_name(s_hd), s_hd_write ? "" : " (ro)");
+                    } else {
+                        notice("no hard disk");
+                    }
+                    open = false;
+                } else if (got == ANSWER_FAILED) {
+                    menu_note(m, "%s", s_req_message);
+                } else {
+                    menu_note(m, "The Amiga does not answer.");
+                }
+                break;
+            }
+            case MENU_DO_HD_WRITE: {
+                s_hd_write = m->hd_write;
+                rofiles_hdf_writable(s_hd_write);
+                if (s_hd < 0) {
+                    break;  // for the next hard disk
+                }
+                // The image opened again, writable or not: the Amiga sees
+                // the write protection at its next write
+                const int got = ask(REQ_HD, 0, s_hd, 0, 0) ? wait_answer() : ANSWER_NONE;
+                if (got == ANSWER_OK) {
+                    make_header();
+                } else {
+                    menu_note(m, "%s", got == ANSWER_FAILED ? s_req_message : "The Amiga does not answer.");
                 }
                 break;
             }
@@ -1375,6 +1507,17 @@ void port_run(const port_config_t* c, char* message, size_t len) {
             s_df[d] = -1;
         }
     }
+    for (int i = 0; i < c->hd_count && i < PORT_MAX_FILES; i++) {
+        snprintf(s_hd_path[i], sizeof(s_hd_path[0]), "%s", c->hds[i]);
+        s_hd_names[i] = base_name(s_hd_path[i]);
+        s_hd_count    = i + 1;
+    }
+    s_hd_write = c->hd_write;
+    s_hd       = c->hd >= 0 && c->hd < s_hd_count ? c->hd : -1;
+    if (!insert_hd(s_hd)) {
+        notice("DH0: cannot use %.30s", hd_name(s_hd));
+        s_hd = -1;
+    }
 
     s_view = c->view >= 0 && c->view < VIEW_COUNT ? (view_t)c->view : VIEW_PAL;
     s_crt  = c->crt;
@@ -1404,6 +1547,8 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     for (int i = 0; i < VIEW_COUNT; i++) {
         s_view_names[i] = view_info((view_t)i)->name;
     }
+    s_menu.hds          = s_hd_names;
+    s_menu.hd_count     = s_hd_count;
     s_menu.disks        = s_disk_names;
     s_menu.disk_count   = c->disk_count < PORT_MAX_FILES ? c->disk_count : PORT_MAX_FILES;
     s_menu.kicks        = s_kick_names;

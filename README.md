@@ -42,6 +42,13 @@ line. On the badge (Desert Dream, debug build) a line took a median of
 24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
 Each line is still flushed and synced, so a crash keeps it.
 
+Version 0.5.0 adds a hard disk: an `.hdf` image as DH0:, chosen at the
+start or in the menu, and new blank disks of 40, 100 or 500 MB made by
+the menu. The Amiga writes to the image at once, as to a real hard disk:
+keep a copy of it. Save states are not possible while a hard disk is in.
+See [Hard disks](#hard-disks). It also fixes the 2 MB chip choice of
+0.4.0, which the app did not remember for the next start.
+
 Version 0.4.0 adds 2 MB of chip RAM to the memory choices, as an A500
 Plus with its A501+ trapdoor card has: 2 MB chip alone, or with 4 MB of
 fast RAM. Kickstart 1.3 and 3.1 both find all of it (PC checks: 1989 KB
@@ -113,18 +120,21 @@ folder `/amiga`:
 | `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. The app shows it first. |
 | `kick13.rom`, other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. |
 | `*.adf` | Disk images. At most 64 files of each kind. |
+| `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
 
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
 
-The disks are always read only. The app opens no disk image for writing. A
-program that saves to disk tells you that the disk is write protected.
+The floppy disks are always read only. The app opens no floppy image for
+writing. A program that saves to a floppy tells you that the disk is write
+protected. Hard disk images are different: the Amiga writes to them.
 
 The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks, memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `harddisk-<size>mb.hdf` | A new blank hard disk, made by the menu. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
 | `log.txt`, `log.old.txt` | The debug build's log, of this run and the run before. It holds the crash report of the run before, if there was a crash. |
 
@@ -138,7 +148,9 @@ To choose again, the app asks in turn:
 1. Which Kickstart (only with more than one).
 2. Which disk in DF0 ("(none)" is the last line).
 3. Which disk in DF1 ("(none)" is the first line).
-4. How much memory: 512 KB chip + 512 KB slow (an A500 with the trapdoor
+4. Which hard disk ("(none)" is the first line). Only when there is an
+   `.hdf` file in `/amiga`.
+5. How much memory: 512 KB chip + 512 KB slow (an A500 with the trapdoor
    card), 1 MB chip, 1 MB chip + 512 KB slow, 512 KB chip + 512 KB slow +
    2 MB fast, 1 MB chip + 512 KB slow + 4 MB fast, 2 MB chip (an A500
    Plus with its A501+ trapdoor card), or 2 MB chip + 4 MB fast.
@@ -152,6 +164,45 @@ at $200000 and add it to the free memory: Workbench 3.1 shows about 2.4 MB
 or 4.5 MB of "other mem". Some old demos and games do not run with fast
 RAM, also on a real Amiga: use the first choice for them. The app takes the
 4 MB for the fast RAM from the PSRAM only when you choose fast RAM.
+
+## Hard disks
+
+> **Warning: the Amiga writes to the hard disk image at once.** There is
+> no copy and no undo. What a program saves, deletes or formats changes
+> the `.hdf` file on the SD card at that moment. If the app crashes or the
+> card is taken out while the Amiga writes, the image can be damaged, as a
+> real hard disk can. **Keep a copy of each `.hdf` file you care about**,
+> for example on your PC.
+>
+> **Save states are not possible while a hard disk is in.** A state holds
+> the Amiga's memory, but not the hard disk. A state loaded later would
+> not match what is on the disk, and the Amiga could damage its files. The
+> menu's States line says "not with a hard disk in". Choose "(none)" as
+> the hard disk to use save states again.
+
+The hard disk is DH0:. Kickstart finds it while it starts, so a change of
+hard disk restarts the Amiga (the menu asks first). Kickstart 3.1 uses the
+IDE port of Gayle, as an A600; Kickstart 1.3 uses a small autoconfig board
+with its own driver in ROM. Both read the disk's RDB (Rigid Disk Block).
+An image without an RDB (one partition only) also works.
+
+To start with a new disk: in the menu, choose Hard disk, then "New blank
+hard disk of 40 MB" (or 100 or 500 MB). The app makes
+`/amiga/harddisk-<size>mb.hdf` with one partition (DH0:, bootable, the old
+filesystem, which every Kickstart has). Making a 500 MB disk can take a
+while. Then start Workbench from a floppy and format DH0: (Workbench 3.1:
+select the disk's icon, then Icons > Format Disk). Kickstart 2.0 and later
+can format it as FFS. Copy Workbench to it with the Install disk, or with
+the Shell.
+
+The menu line "HD writes" switches the writes off and on (Left and Right).
+Off: the app opens the image read only, and the Amiga cannot change it.
+A program that tries to write gets "write error on disk block" (Retry or
+Cancel). Workbench starts from such a disk, but cannot save anything. Use
+this to try something out without risk to the image. On (the default):
+the Amiga writes to it. The app remembers the choice.
+
+The app closes the image when you go back to the launcher.
 
 ## Keys
 
@@ -213,8 +264,10 @@ After the menu closes, the next press opens the menu again.
 |---|---|
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
+| Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
+| HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
-| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. |
+| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. Not possible while a hard disk is in. |
 | Kickstart | Choose another Kickstart. The Amiga restarts. |
 | Memory | Choose other memory. The Amiga restarts. |
 | View | How the picture fills the screen (Left and Right). |
@@ -224,7 +277,7 @@ After the menu closes, the next press opens the menu again.
 | Figures | The speed figures on the screen, on or off (Left and Right). |
 | Leave to the launcher | Back to the launcher. |
 
-A restart (Kickstart or memory) loses what the Amiga was doing. The menu
+A restart (Kickstart, memory or hard disk) loses what the Amiga was doing. The menu
 asks first: Enter restarts, Esc goes back. The disks stay in the drives.
 
 In the menu: Up and Down choose, Left and Right change a value, Enter (or a

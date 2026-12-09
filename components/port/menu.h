@@ -10,6 +10,9 @@
 //   Back to the Amiga
 //   DF0: <disk>        Enter: a list of the disks, and "Eject"
 //   DF1: <disk>
+//   Hard disk: <hdf>   Enter: a list of the .hdf files, "(none)" and new
+//                      blank disks; then a question: the Amiga restarts
+//   Hard disk writes   Left and Right: on, or off (the disk is write protected)
 //   Reset the Amiga
 //   States             Enter: save the Amiga in a slot, or load it from one
 //   Kickstart: <rom>   Enter: a list, then a question: the Amiga restarts
@@ -27,14 +30,19 @@
 
 #define MENU_W             720  // the picture the menu draws (the panel shows it 1:1)
 #define MENU_H             480
-#define MENU_ROWS          13   // list rows on a page
+#define MENU_ROWS          15   // list rows on a page
 #define MENU_POWER_TWICE_US 1500000
 #define MENU_SLOTS         3    // save state slots (for each disk in DF0:)
+#define MENU_NEW_HDS       3    // the sizes of a new hard disk (menu_new_hd_mb)
+
+extern const int menu_new_hd_mb[MENU_NEW_HDS];  // 40, 100 and 500 MB
 
 typedef enum {
     MENU_ITEM_BACK,
     MENU_ITEM_DF0,
     MENU_ITEM_DF1,
+    MENU_ITEM_HD,
+    MENU_ITEM_HD_WRITE,
     MENU_ITEM_RESET,
     MENU_ITEM_STATE,
     MENU_ITEM_KICK,
@@ -53,6 +61,7 @@ typedef enum {
     MENU_PAGE_DISKS,    // for drive m->drive: "Eject", then the disks
     MENU_PAGE_KICKS,
     MENU_PAGE_MEMORY,
+    MENU_PAGE_HDS,      // "(none)", the hard disks, then a new one of each size
     MENU_PAGE_CONFIRM,  // "the Amiga restarts": Enter or Esc
     MENU_PAGE_STATES,   // "Save state" in slot 1-3, then "Load state" from slot 1-3
 } menu_page_t;
@@ -74,6 +83,8 @@ typedef enum {
     MENU_DO_INSERT,   // disk `index` into drive `drive`
     MENU_DO_EJECT,    // drive `drive` empty
     MENU_DO_RESTART,  // the Amiga again with Kickstart `kick` and memory `memory`
+    MENU_DO_HD,       // the Amiga again with hard disk `index` (-1: none), or a new one of `new_mb`
+    MENU_DO_HD_WRITE, // m->hd_write changed
     MENU_DO_VIEW,     // m->view changed
     MENU_DO_COLOURS,  // m->crt changed
     MENU_DO_DRAW,     // m->draw changed
@@ -87,12 +98,15 @@ typedef struct {
     menu_do_t what;
     int       drive, index;  // MENU_DO_INSERT, MENU_DO_EJECT; MENU_DO_SAVE, MENU_DO_LOAD: the slot
     int       kick, memory;  // MENU_DO_RESTART
+    int       new_mb;        // MENU_DO_HD: a new blank disk of this size (0: index)
 } menu_action_t;
 
 typedef struct {
     // The choices (the caller's lists; names as shown)
     const char* const* disks;
     int                disk_count;
+    const char* const* hds;
+    int                hd_count;
     const char* const* kicks;
     int                kick_count;
     const char* const* memories;
@@ -104,6 +118,8 @@ typedef struct {
     // figures itself; the caller sets df[], kick and memory when the
     // Amiga has done what was asked.
     int  df[2];   // index into disks, -1: empty
+    int  hd;      // index into hds, -1: none
+    bool hd_write;  // the Amiga may write to the hard disk
     int  kick;    // index into kicks
     int  memory;  // index into memories
     int  view;    // index into views
@@ -120,8 +136,8 @@ typedef struct {
     int         sel;          // the selected row of the page
     int         top;          // the first row shown (long lists)
     int         drive;        // MENU_PAGE_DISKS: 0 or 1
-    menu_page_t confirm_for;  // MENU_PAGE_CONFIRM: MENU_PAGE_KICKS or MENU_PAGE_MEMORY
-    int         choice;       // MENU_PAGE_CONFIRM: the Kickstart or memory chosen
+    menu_page_t confirm_for;  // MENU_PAGE_CONFIRM: MENU_PAGE_KICKS, MENU_PAGE_MEMORY or MENU_PAGE_HDS
+    int         choice;       // MENU_PAGE_CONFIRM: the row chosen on that page
     char        note[64];     // a line for the user ("DF0: cannot use x.adf"), or ""
 } menu_t;
 

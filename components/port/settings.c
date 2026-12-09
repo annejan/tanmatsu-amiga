@@ -16,8 +16,9 @@ void settings_defaults(settings_t* s) {
     s->chip_kb = 512;
     s->slow_kb = 512;
     strcpy(s->view, "pal");
-    s->crt    = true;
-    s->draw   = DRAW_AUTO;
+    s->crt      = true;
+    s->hd_write = true;
+    s->draw     = DRAW_AUTO;
     s->volume = 100;
 }
 
@@ -51,10 +52,17 @@ static bool one(settings_t* s, const char* key, const char* v) {
     if (strcmp(key, "df1") == 0) {
         return name(v, s->df1, sizeof(s->df1));
     }
+    if (strcmp(key, "hd") == 0) {
+        return name(v, s->hd, sizeof(s->hd));
+    }
+    if (strcmp(key, "hdwrite") == 0 && (strcmp(v, "on") == 0 || strcmp(v, "off") == 0)) {
+        s->hd_write = strcmp(v, "on") == 0;
+        return true;
+    }
     if (strcmp(key, "view") == 0) {
         return v[0] != '\0' && name(v, s->view, sizeof(s->view));
     }
-    if (strcmp(key, "chip") == 0 && number(v, 512, 1024, &n) && (n == 512 || n == 1024)) {
+    if (strcmp(key, "chip") == 0 && number(v, 512, 2048, &n) && (n == 512 || n == 1024 || n == 2048)) {
         s->chip_kb = n;
         return true;
     }
@@ -124,9 +132,10 @@ int settings_format(const settings_t* s, char* buf, size_t len) {
     }
     return snprintf(buf, len,
                     "# Amiga 500: the last choices (the app writes this file)\n"
-                    "kick=%s\ndf0=%s\ndf1=%s\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\ndrawrate=%s\nvolume=%d\n",
-                    s->kick, s->df0, s->df1, s->chip_kb, s->slow_kb, s->fast_kb, s->view,
-                    s->crt ? "monitor" : "direct", draw, s->volume);
+                    "kick=%s\ndf0=%s\ndf1=%s\nhd=%s\nhdwrite=%s\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\n"
+                    "drawrate=%s\nvolume=%d\n",
+                    s->kick, s->df0, s->df1, s->hd, s->hd_write ? "on" : "off", s->chip_kb, s->slow_kb, s->fast_kb,
+                    s->view, s->crt ? "monitor" : "direct", draw, s->volume);
 }
 
 bool settings_load(settings_t* s, const char* path) {

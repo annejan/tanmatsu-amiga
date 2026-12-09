@@ -14,6 +14,8 @@
 #include "pax_gfx.h"
 #include "pax_text.h"
 
+const int menu_new_hd_mb[MENU_NEW_HDS] = {40, 100, 500};
+
 // ---- What the keys do ----
 
 static int page_rows(const menu_t* m) {
@@ -22,6 +24,7 @@ static int page_rows(const menu_t* m) {
         case MENU_PAGE_DISKS: return 1 + m->disk_count;  // "Eject", then the disks
         case MENU_PAGE_KICKS: return m->kick_count;
         case MENU_PAGE_MEMORY: return m->memory_count;
+        case MENU_PAGE_HDS: return 1 + m->hd_count + MENU_NEW_HDS;  // "(none)", the disks, the new ones
         case MENU_PAGE_STATES: return 2 * MENU_SLOTS;  // save in slot 1-3, load from slot 1-3
         default: return 0;
     }
@@ -72,7 +75,7 @@ void menu_note(menu_t* m, const char* format, ...) {
 }
 
 static menu_action_t act(menu_do_t what) {
-    menu_action_t a = {.what = what, .drive = 0, .index = -1, .kick = -1, .memory = -1};
+    menu_action_t a = {.what = what, .drive = 0, .index = -1, .kick = -1, .memory = -1, .new_mb = 0};
     return a;
 }
 
@@ -110,6 +113,9 @@ static menu_action_t change(menu_t* m, int dir) {
         case MENU_ITEM_FIGURES:
             m->figures = !m->figures;
             return act(MENU_DO_FIGURES);
+        case MENU_ITEM_HD_WRITE:
+            m->hd_write = !m->hd_write;
+            return act(MENU_DO_HD_WRITE);
         default:
             break;
     }
@@ -132,8 +138,17 @@ static menu_action_t key_main(menu_t* m, menu_key_t key) {
             m->drive = m->sel == MENU_ITEM_DF0 ? 0 : 1;
             to_page(m, MENU_PAGE_DISKS, m->df[m->drive] + 1);
             return act(MENU_DO_NOTHING);
+        case MENU_ITEM_HD:
+            to_page(m, MENU_PAGE_HDS, m->hd + 1);
+            return act(MENU_DO_NOTHING);
         case MENU_ITEM_RESET: return act(MENU_DO_RESET);
         case MENU_ITEM_STATE:
+            if (m->hd >= 0) {
+                // esp32ami refuses them: the hard disk is written in place, a
+                // state loaded later would not match what is on it
+                menu_note(m, "No save states with a hard disk in.");
+                return act(MENU_DO_NOTHING);
+            }
             to_page(m, MENU_PAGE_STATES, 0);
             return act(MENU_DO_NOTHING);
         case MENU_ITEM_KICK:
@@ -176,10 +191,12 @@ menu_action_t menu_key(menu_t* m, menu_key_t key) {
         }
 
         case MENU_PAGE_KICKS:
-        case MENU_PAGE_MEMORY: {
+        case MENU_PAGE_MEMORY:
+        case MENU_PAGE_HDS: {
             const bool kicks   = m->page == MENU_PAGE_KICKS;
-            const int  current = kicks ? m->kick : m->memory;
-            const int  item    = kicks ? MENU_ITEM_KICK : MENU_ITEM_MEMORY;
+            const bool hds     = m->page == MENU_PAGE_HDS;
+            const int  current = kicks ? m->kick : hds ? m->hd + 1 : m->memory;
+            const int  item    = kicks ? MENU_ITEM_KICK : hds ? MENU_ITEM_HD : MENU_ITEM_MEMORY;
             if (key == MENU_KEY_ESC || key == MENU_KEY_LEFT) {
                 to_page(m, MENU_PAGE_MAIN, item);
                 return act(MENU_DO_NOTHING);
@@ -220,6 +237,16 @@ menu_action_t menu_key(menu_t* m, menu_key_t key) {
                 to_page(m, m->confirm_for, m->choice);
                 return act(MENU_DO_NOTHING);
             }
+            if (key == MENU_KEY_ENTER && m->confirm_for == MENU_PAGE_HDS) {
+                menu_action_t a = act(MENU_DO_HD);
+                if (m->choice > m->hd_count) {
+                    a.new_mb = menu_new_hd_mb[m->choice - 1 - m->hd_count];
+                } else {
+                    a.index = m->choice - 1;
+                }
+                to_page(m, MENU_PAGE_MAIN, MENU_ITEM_HD);
+                return a;
+            }
             if (key == MENU_KEY_ENTER) {
                 menu_action_t a = act(MENU_DO_RESTART);
                 a.kick          = m->confirm_for == MENU_PAGE_KICKS ? m->choice : m->kick;
@@ -248,7 +275,7 @@ bool menu_power(int64_t now_us, int64_t* last_us, bool menu_open) {
 
 #define FONT_SIZE 18  // the font's own 9 pixels, doubled
 #define CHAR_W    14
-#define ROW_H     26
+#define ROW_H     23
 #define LEFT      24
 #define VALUE_X   (LEFT + 11 * CHAR_W)
 #define TITLE_H   36
@@ -280,8 +307,8 @@ static const char* every(int draw) {
 
 static void main_row(const menu_t* m, int item, const char** label, char* value, size_t len) {
     static const char* const labels[MENU_ITEM_COUNT] = {
-        "Back to the Amiga", "DF0:", "DF1:", "Reset the Amiga", "States", "Kickstart", "Memory",
-        "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
+        "Back to the Amiga", "DF0:", "DF1:", "Hard disk", "HD writes", "Reset the Amiga", "States", "Kickstart",
+        "Memory", "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
     };
     *label   = labels[item];
     value[0] = '\0';
@@ -290,7 +317,17 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
         case MENU_ITEM_DF1:
             snprintf(value, len, "%s", name_of(m->disks, m->disk_count, m->df[item - MENU_ITEM_DF0], "(empty)"));
             break;
-        case MENU_ITEM_STATE: snprintf(value, len, "save or load (%d slots)", MENU_SLOTS); break;
+        case MENU_ITEM_HD: snprintf(value, len, "%s", name_of(m->hds, m->hd_count, m->hd, "(none)")); break;
+        case MENU_ITEM_HD_WRITE:
+            snprintf(value, len, "< %s >", m->hd_write ? "on: saves go to the .hdf" : "off: write protected");
+            break;
+        case MENU_ITEM_STATE:
+            if (m->hd >= 0) {
+                snprintf(value, len, "not with a hard disk in");
+            } else {
+                snprintf(value, len, "save or load (%d slots)", MENU_SLOTS);
+            }
+            break;
         case MENU_ITEM_KICK: snprintf(value, len, "%s", name_of(m->kicks, m->kick_count, m->kick, "-")); break;
         case MENU_ITEM_MEMORY:
             snprintf(value, len, "%s", name_of(m->memories, m->memory_count, m->memory, "-"));
@@ -311,13 +348,16 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
 }
 
 // What the selected item of the main page does
-static const char* help(int item) {
+static const char* help(const menu_t* m, int item) {
     switch ((menu_item_t)item) {
         case MENU_ITEM_BACK: return "The Amiga goes on where it stopped.";
         case MENU_ITEM_DF0: return "Enter: another disk, or eject. logo+N: next.";
         case MENU_ITEM_DF1: return "Enter: another disk, or eject. Read only.";
+        case MENU_ITEM_HD: return "Written at once: keep a copy of the .hdf!";
+        case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";
-        case MENU_ITEM_STATE: return "The whole Amiga to the SD card, and back.";
+        case MENU_ITEM_STATE:
+            return m->hd >= 0 ? "The .hdf changes as it runs: no states." : "The whole Amiga to the SD card, and back.";
         case MENU_ITEM_KICK: return "Enter: another one. The Amiga restarts.";
         case MENU_ITEM_MEMORY: return "Enter: other memory. The Amiga restarts.";
         case MENU_ITEM_VIEW: return "How the picture fills the screen (logo+V).";
@@ -342,6 +382,7 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         case MENU_PAGE_DISKS: snprintf(title, sizeof(title), "Amiga 500 Plus - disk in DF%d:", m->drive); break;
         case MENU_PAGE_KICKS: snprintf(title, sizeof(title), "Amiga 500 Plus - Kickstart"); break;
         case MENU_PAGE_MEMORY: snprintf(title, sizeof(title), "Amiga 500 Plus - memory"); break;
+        case MENU_PAGE_HDS: snprintf(title, sizeof(title), "Amiga 500 Plus - hard disk"); break;
         case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga 500 Plus - restart?"); break;
         case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga 500 Plus - save states"); break;
         default: snprintf(title, sizeof(title), "Amiga 500 Plus - the Amiga waits"); break;
@@ -376,7 +417,18 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         }
         const char* name = "";
         bool        now  = false;
-        if (m->page == MENU_PAGE_DISKS) {
+        char        made[48];
+        if (m->page == MENU_PAGE_HDS) {
+            if (i == 0) {
+                name = "(none)";
+            } else if (i <= m->hd_count) {
+                name = m->hds[i - 1];
+            } else {
+                snprintf(made, sizeof(made), "New blank hard disk of %d MB", menu_new_hd_mb[i - 1 - m->hd_count]);
+                name = made;
+            }
+            now = i == m->hd + 1;
+        } else if (m->page == MENU_PAGE_DISKS) {
             name = i == 0 ? "Eject (no disk)" : m->disks[i - 1];
             now  = i == m->df[m->drive] + 1;
         } else if (m->page == MENU_PAGE_KICKS) {
@@ -395,7 +447,28 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         text(&b, WHITE, MENU_W - LEFT - (int)strlen(more) * CHAR_W, NOTE_Y, more, 12);
     }
 
-    if (m->page == MENU_PAGE_CONFIRM) {
+    if (m->page == MENU_PAGE_CONFIRM && m->confirm_for == MENU_PAGE_HDS) {
+        const bool new_hd = m->choice > m->hd_count;
+        char       name[64];
+        if (new_hd) {
+            snprintf(name, sizeof(name), "a new blank disk of %d MB", menu_new_hd_mb[m->choice - 1 - m->hd_count]);
+        } else {
+            snprintf(name, sizeof(name), "%s", m->choice == 0 ? "no hard disk" : m->hds[m->choice - 1]);
+        }
+        text(&b, WHITE, LEFT, LIST_Y, "Start the Amiga with", list_cols + 2);
+        text(&b, ORANGE, LEFT + 2 * CHAR_W, LIST_Y + ROW_H, name, list_cols);
+        text(&b, WHITE, LEFT, LIST_Y + 3 * ROW_H, "The Amiga restarts: what it was doing", list_cols + 2);
+        text(&b, WHITE, LEFT, LIST_Y + 4 * ROW_H, "is lost. The disks stay in the drives.", list_cols + 2);
+        if (m->choice > 0) {
+            text(&b, ORANGE, LEFT, LIST_Y + 6 * ROW_H, "The Amiga writes to a hard disk image at", list_cols + 2);
+            text(&b, ORANGE, LEFT, LIST_Y + 7 * ROW_H, "once, as to a real disk: keep a copy of", list_cols + 2);
+            text(&b, ORANGE, LEFT, LIST_Y + 8 * ROW_H, "it. No save states while it is in.", list_cols + 2);
+        }
+        if (new_hd) {
+            text(&b, WHITE, LEFT, LIST_Y + 10 * ROW_H, "In Workbench, format the new disk (DH0:)", list_cols + 2);
+            text(&b, WHITE, LEFT, LIST_Y + 11 * ROW_H, "before you use it.", list_cols + 2);
+        }
+    } else if (m->page == MENU_PAGE_CONFIRM) {
         const bool  kicks = m->confirm_for == MENU_PAGE_KICKS;
         const char* name  = kicks ? name_of(m->kicks, m->kick_count, m->choice, "-")
                                   : name_of(m->memories, m->memory_count, m->choice, "-");
@@ -407,8 +480,12 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
     }
 
     // The note, or what the selected item does
+    const char* hd_line = m->sel == 0              ? "No hard disk."
+                          : m->sel <= m->hd_count ? "Written at once: keep a copy of it."
+                                                  : "A blank disk: format it in Workbench.";
     const char* line = m->note[0]                     ? m->note
-                       : m->page == MENU_PAGE_MAIN   ? help(m->sel)
+                       : m->page == MENU_PAGE_MAIN   ? help(m, m->sel)
+                       : m->page == MENU_PAGE_HDS    ? hd_line
                        : m->page == MENU_PAGE_STATES ? (m->sel < MENU_SLOTS ? "Saves the Amiga as it is now (over it)."
                                                                             : "The Amiga as saved, its disks back in.")
                                                      : "";
