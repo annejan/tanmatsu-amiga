@@ -26,7 +26,8 @@ static const char* const disks[] = {"Workbench1.3.adf", "Extras1.3.adf", "state-
                                     "a-disk-image-with-a-name-much-longer-than-the-screen-is-wide.adf"};
 static const char* const kicks[]    = {"kick.rom", "kick13.rom"};
 static const char* const memories[] = {"512 KB chip + 512 KB slow (A500)", "1 MB chip (ECS Agnus)",
-                                       "1 MB chip + 512 KB slow (ECS Agnus)"};
+                                       "1 MB chip + 512 KB slow (ECS Agnus)", "512 KB chip + 512 KB slow + 2 MB fast",
+                                       "1 MB chip + 512 KB slow + 4 MB fast"};
 static const char* const views[]    = {"pal", "overscan", "wide", "lace", "plain"};
 
 static void setup(menu_t* m) {
@@ -36,7 +37,7 @@ static void setup(menu_t* m) {
     m->kicks        = kicks;
     m->kick_count   = 2;
     m->memories     = memories;
-    m->memory_count = 3;
+    m->memory_count = 5;
     m->views        = views;
     m->view_count   = 5;
     m->df[0]        = 0;
@@ -44,6 +45,7 @@ static void setup(menu_t* m) {
     m->kick         = 0;
     m->memory       = 0;
     m->view         = 0;
+    m->crt          = true;
     m->draw         = 1;
     m->draw_now     = 1;
     m->volume       = 100;
@@ -95,6 +97,23 @@ int main(int argc, char** argv) {
     a = keys(&m, "ddde");
     CHECK(a.what == MENU_DO_RESET, "Enter on Reset resets");
 
+    // Save states: save in slots 1-3, then load from them; an empty slot loads nothing
+    setup(&m);
+    snprintf(m.slot[1], sizeof(m.slot[1]), "saved");
+    a = keys(&m, "dddde");
+    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_STATES && m.sel == 0, "States opens on Save state 1");
+    a = keys(&m, "de");
+    CHECK(a.what == MENU_DO_SAVE && a.index == 1, "Save state 2 saves in slot 2");
+    CHECK(m.page == MENU_PAGE_STATES, "the page stays open (the port closes the menu)");
+    a = keys(&m, "dde");
+    CHECK(a.what == MENU_DO_NOTHING && m.note[0] != '\0', "Load state 1: empty, a note");
+    a = keys(&m, "de");
+    CHECK(a.what == MENU_DO_LOAD && a.index == 1, "Load state 2 loads slot 2");
+    a = keys(&m, "dde");
+    CHECK(a.what == MENU_DO_SAVE && a.index == 0, "down wraps to Save state 1");
+    a = keys(&m, "x");
+    CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_STATE, "Esc: back on States");
+
     // DF0: the list starts on the disk in the drive; Enter inserts
     setup(&m);
     a = keys(&m, "de");
@@ -122,7 +141,7 @@ int main(int argc, char** argv) {
 
     // Kickstart: a list, then the question; Esc asks nothing
     setup(&m);
-    a = keys(&m, "dddde");
+    a = keys(&m, "ddddde");
     CHECK(m.page == MENU_PAGE_KICKS && m.sel == 0, "Kickstart list on the one in use");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN, "the same Kickstart: no restart");
@@ -136,17 +155,26 @@ int main(int argc, char** argv) {
     CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_KICK, "back on Kickstart");
     // Memory
     setup(&m);
-    a = keys(&m, "ddddde");
+    a = keys(&m, "dddddde");
     CHECK(m.page == MENU_PAGE_MEMORY, "memory list");
     a = keys(&m, "ddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 2, "memory restart keeps the Kickstart");
+    setup(&m);
+    a = keys(&m, "ddddddedddee");
+    CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 3, "memory restart: fast RAM");
 
     // The settings: left and right, Enter as right
     setup(&m);
-    a = keys(&m, "uuuuur");
+    a = keys(&m, "uuuuuur");
     CHECK(m.sel == MENU_ITEM_VIEW && a.what == MENU_DO_VIEW && m.view == 1, "right: next view");
     a = keys(&m, "ll");
     CHECK(a.what == MENU_DO_VIEW && m.view == 4, "left wraps the views");
+    a = keys(&m, "dr");
+    CHECK(m.sel == MENU_ITEM_COLOURS && a.what == MENU_DO_COLOURS && !m.crt, "colours: monitor -> direct");
+    a = keys(&m, "l");
+    CHECK(a.what == MENU_DO_COLOURS && m.crt, "left: colours direct -> monitor");
+    a = keys(&m, "e");
+    CHECK(a.what == MENU_DO_COLOURS && !m.crt, "Enter: colours monitor -> direct");
     a = keys(&m, "dr");
     CHECK(a.what == MENU_DO_DRAW && m.draw == 2, "draw 1 -> 2");
     a = keys(&m, "e");
@@ -204,15 +232,22 @@ int main(int argc, char** argv) {
         struct {
             const char* name;
             const char* seq;
-        } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "dddde"},
-                     {"confirm", "ddddede"}, {"memory", "ddddde"}, {"volume", "uuul"}, {"note", ""},
-                     {"draw-auto", "uuuu"}};
+        } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "ddddde"},
+                     {"confirm", "dddddede"}, {"memory", "dddddde"}, {"states", "dddded"}, {"volume", "uuul"}, {"note", ""},
+                     {"draw-auto", "uuuu"}, {"memory-fast", "dddddd"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
             if (strcmp(pages[i].name, "df0-long") == 0) {
                 m.disks      = many;
                 m.disk_count = 40;
                 m.df[0]      = 30;
+            }
+            if (strcmp(pages[i].name, "states") == 0) {
+                snprintf(m.slot[0], sizeof(m.slot[0]), "saved 12-08 21:14");
+                snprintf(m.slot[2], sizeof(m.slot[2]), "saved 12-07 09:30");
+            }
+            if (strcmp(pages[i].name, "memory-fast") == 0) {
+                m.memory = 3;  // the main page with the longest memory name as its value
             }
             if (strcmp(pages[i].name, "draw-auto") == 0) {
                 m.draw     = DRAW_AUTO;

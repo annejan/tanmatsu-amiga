@@ -8,6 +8,7 @@
 #                                   menutest, settingstest and drawtest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
+#   hosttest/statetest.sh ...       see statetest.sh
 #
 # Five builds of esp32ami's core, from source trees mktrees.sh makes in
 # build/src-<name> (from the submodules in external/, at the commits this
@@ -77,7 +78,7 @@ $(eval $(call core,up,$(B)/src-up,0,))
 $(eval $(call core,tune,$(B)/src-tune,1,$(APPDEFS)))
 $(eval $(call core,fix,$(B)/src-fix,0,))
 $(eval $(call core,pre40,$(B)/src-pre40,1,$(APPDEFS)))
-$(eval $(call core,app,$(PROJ)/core,1,$(APPDEFS)))
+$(eval $(call core,app,$(PROJ)/core,1,$(APPDEFS) -DHT_STATES))
 
 $(B)/keystest: $(HERE)keystest.c $(PORT)/keys.c $(PORT)/keys.h
 	mkdir -p $(B)

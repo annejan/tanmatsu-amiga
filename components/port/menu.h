@@ -11,6 +11,7 @@
 //   DF0: <disk>        Enter: a list of the disks, and "Eject"
 //   DF1: <disk>
 //   Reset the Amiga
+//   States             Enter: save the Amiga in a slot, or load it from one
 //   Kickstart: <rom>   Enter: a list, then a question: the Amiga restarts
 //   Memory: <memory>   the same
 //   View, Draw, Volume, Figures (on screen): Left and Right (or Enter) change them
@@ -26,17 +27,20 @@
 
 #define MENU_W             720  // the picture the menu draws (the panel shows it 1:1)
 #define MENU_H             480
-#define MENU_ROWS          12   // list rows on a page
+#define MENU_ROWS          13   // list rows on a page
 #define MENU_POWER_TWICE_US 1500000
+#define MENU_SLOTS         3    // save state slots (for each disk in DF0:)
 
 typedef enum {
     MENU_ITEM_BACK,
     MENU_ITEM_DF0,
     MENU_ITEM_DF1,
     MENU_ITEM_RESET,
+    MENU_ITEM_STATE,
     MENU_ITEM_KICK,
     MENU_ITEM_MEMORY,
     MENU_ITEM_VIEW,
+    MENU_ITEM_COLOURS,
     MENU_ITEM_DRAW,
     MENU_ITEM_VOLUME,
     MENU_ITEM_FIGURES,
@@ -50,6 +54,7 @@ typedef enum {
     MENU_PAGE_KICKS,
     MENU_PAGE_MEMORY,
     MENU_PAGE_CONFIRM,  // "the Amiga restarts": Enter or Esc
+    MENU_PAGE_STATES,   // "Save state" in slot 1-3, then "Load state" from slot 1-3
 } menu_page_t;
 
 typedef enum {
@@ -70,14 +75,17 @@ typedef enum {
     MENU_DO_EJECT,    // drive `drive` empty
     MENU_DO_RESTART,  // the Amiga again with Kickstart `kick` and memory `memory`
     MENU_DO_VIEW,     // m->view changed
+    MENU_DO_COLOURS,  // m->crt changed
     MENU_DO_DRAW,     // m->draw changed
     MENU_DO_VOLUME,   // m->volume changed
     MENU_DO_FIGURES,  // m->figures changed
+    MENU_DO_SAVE,     // save the Amiga in slot `index`
+    MENU_DO_LOAD,     // load the Amiga from slot `index`
 } menu_do_t;
 
 typedef struct {
     menu_do_t what;
-    int       drive, index;  // MENU_DO_INSERT, MENU_DO_EJECT
+    int       drive, index;  // MENU_DO_INSERT, MENU_DO_EJECT; MENU_DO_SAVE, MENU_DO_LOAD: the slot
     int       kick, memory;  // MENU_DO_RESTART
 } menu_action_t;
 
@@ -102,7 +110,10 @@ typedef struct {
     int  draw;    // DRAW_AUTO (0, drawrate.h), 1, 2 or 4
     int  draw_now;  // what auto uses now: 1, 2 or 4 (with a fixed rate: 1, where auto starts)
     int  volume;  // 0 to 100
+    bool crt;     // the colours: as a PAL monitor shows them (true) or direct
     bool figures;
+    // The save state slots of the disk in DF0: what each holds ("": empty)
+    char slot[MENU_SLOTS][32];
 
     // The menu's own
     menu_page_t page;

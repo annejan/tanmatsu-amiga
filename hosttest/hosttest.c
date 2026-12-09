@@ -15,18 +15,28 @@
 // lores, its 360-wide lines against every other pixel of the 720-wide ones.
 //
 // usage: ht-<build> <kickstart.rom> <frames>
-// HT_DF0, HT_DF1 (disk images), HT_CHIP, HT_SLOW (KB: 512 and 512),
+// HT_DF0, HT_DF1 (disk images), HT_CHIP, HT_SLOW, HT_FAST (KB: 512, 512 and 0;
+// fast RAM is the autoconfig board at $200000),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
 // AMI_TIME (the clock's start, for runs that must match),
-// HT_RESTART=<frame>:<kickstart.rom>:<chip KB>:<slow KB> (before that frame,
+// HT_RESTART=<frame>:<kickstart.rom>:<chip KB>:<slow KB>[:<fast KB>] (before that frame,
 // the machine set up again as the menu's restart does it: amiga_init() with
 // the other Kickstart and memory, the disks left in their drives).
+// The app's build (HT_STATES, patch 41) also has save states:
+// HT_SAVE=<frame>[,<frame>...] HT_STATE=<prefix> (saved after those frames
+// to <prefix>-<frame>.ast), HT_LOAD=<file> (loaded before the first frame:
+// the frames go on from the saved one), HT_LOADAT=<frame>:<file> (loaded
+// into the running machine before that frame, the same way).
+// And the switch of patch 42: HT_CRT=<frame> (the colours as a PAL monitor
+// shows them from that frame on; 0 or 1: from the start).
+// At the end it prints Kickstart's free memory by kind (its memory lists).
 
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "amiga.h"
 #include "overlay.h"
@@ -126,6 +136,46 @@ static bool set(const char* name) {
     return v != NULL && v[0] != '\0';
 }
 
+#ifdef HT_STATES
+static double ms_since(const struct timespec* t0) {
+    struct timespec t1;
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    return (double)(t1.tv_sec - t0->tv_sec) * 1e3 + (double)(t1.tv_nsec - t0->tv_nsec) / 1e6;
+}
+
+// A state from a file into the machine: the frame it was saved after
+static int load_state(const char* path, uint8_t* buf, size_t cap) {
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) {
+        fprintf(stderr, "can't read %s\n", path);
+        exit(1);
+    }
+    size_t n = fread(buf, 1, cap, f);
+    fclose(f);
+    amiga_state_machine_t m;
+    if (!amiga_state_machine(buf, n, &m)) {
+        fprintf(stderr, "%s: not a state\n", path);
+        exit(1);
+    }
+    char            why[256];
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    if (!amiga_state_load(buf, n, why, sizeof(why))) {
+        fprintf(stderr, "%s: %s\n", path, why);
+        exit(1);
+    }
+    amiga_status_t st;
+    amiga_get_status(&st);
+    printf("loaded %s: %zu bytes, frame %lu, %.3f ms (Kickstart %u.%u, %lu KB chip, %lu KB slow)\n", path, n,
+           (unsigned long)st.frames, ms_since(&t0), m.kick_major, m.kick_minor, (unsigned long)m.chip_size / 1024,
+           (unsigned long)m.slow_size / 1024);
+    for (int d = 0; d < 2; d++) {
+        printf("DF%d: %s\n", d, amiga_floppy_path(d) ? amiga_floppy_path(d) : "-");
+    }
+    return (int)st.frames;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: %s <kickstart.rom> <frames>\n", argv[0]);
@@ -145,6 +195,8 @@ int main(int argc, char** argv) {
     cfg.ecs            = cfg.chip_size > 512 * 1024;  // 1 MB of chip RAM needs the ECS Agnus (as the app)
     cfg.chip           = calloc(1, cfg.chip_size);
     cfg.slow           = cfg.slow_size ? calloc(1, cfg.slow_size) : NULL;
+    cfg.fast_size      = (uint32_t)(getenv("HT_FAST") ? atoi(getenv("HT_FAST")) : 0) * 1024;
+    cfg.fast           = cfg.fast_size ? calloc(1, cfg.fast_size) : NULL;
     cfg.kickstart      = load(argv[1], &cfg.kickstart_size);
     cfg.rom            = malloc(cfg.kickstart_size);
     int major = 0, minor = 0;
@@ -156,8 +208,9 @@ int main(int argc, char** argv) {
         fprintf(stderr, "amiga_init failed\n");
         return 1;
     }
-    printf("Kickstart %d.%d, %lu KB chip, %lu KB slow, ECS %d\n", major, minor,
-           (unsigned long)cfg.chip_size / 1024, (unsigned long)cfg.slow_size / 1024, cfg.ecs);
+    printf("Kickstart %d.%d, %lu KB chip, %lu KB slow, %lu KB fast, ECS %d\n", major, minor,
+           (unsigned long)cfg.chip_size / 1024, (unsigned long)cfg.slow_size / 1024,
+           (unsigned long)cfg.fast_size / 1024, cfg.ecs);
     for (int d = 0; d < 2; d++) {
         const char* path = getenv(d ? "HT_DF1" : "HT_DF0");
         if (path == NULL) {
@@ -182,6 +235,24 @@ int main(int argc, char** argv) {
         printf("DF%d: %d of 6 write modes refused\n", d, refused);
     }
     amiga_audio_enable(true);
+
+    int  first = 1;
+    int  loadat = 0;  // (HT_LOADAT)
+    (void)loadat;
+#ifdef HT_STATES
+    const char* save_at   = getenv("HT_SAVE");
+    const char* state_pre = getenv("HT_STATE") ? getenv("HT_STATE") : "state";
+    const size_t scap     = 16u << 20;
+    uint8_t*     sbuf     = malloc(scap);
+    char         loadat_file[400] = "";
+    if (getenv("HT_LOAD")) {
+        first = load_state(getenv("HT_LOAD"), sbuf, scap) + 1;
+    }
+    if (getenv("HT_LOADAT") && sscanf(getenv("HT_LOADAT"), "%d:%399s", &loadat, loadat_file) != 2) {
+        fprintf(stderr, "HT_LOADAT=<frame>:<file>\n");
+        return 1;
+    }
+#endif
 
     static uint16_t pic[1440 * AMIGA_SCREEN_HEIGHT];
     static uint16_t src[VIEW_SRC_MAX_W * VIEW_SRC_MAX_H];
@@ -217,13 +288,28 @@ int main(int argc, char** argv) {
     // The restart (port.c, start_machine()): the most memory allocated once
     int         restart_at = 0;
     char        restart_rom[400] = "";
-    unsigned    restart_chip = 0, restart_slow = 0;
-    if (getenv("HT_RESTART") &&
-        sscanf(getenv("HT_RESTART"), "%d:%399[^:]:%u:%u", &restart_at, restart_rom, &restart_chip, &restart_slow) != 4) {
-        fprintf(stderr, "HT_RESTART=<frame>:<rom>:<chip KB>:<slow KB>\n");
+    unsigned    restart_chip = 0, restart_slow = 0, restart_fast = 0;
+    if (getenv("HT_RESTART") && sscanf(getenv("HT_RESTART"), "%d:%399[^:]:%u:%u:%u", &restart_at, restart_rom,
+                                       &restart_chip, &restart_slow, &restart_fast) < 4) {
+        fprintf(stderr, "HT_RESTART=<frame>:<rom>:<chip KB>:<slow KB>[:<fast KB>]\n");
         return 1;
     }
-    for (int f = 1; f <= frames; f++) {
+#ifdef HT_STATES
+    const int crt_at = getenv("HT_CRT") ? atoi(getenv("HT_CRT")) : -1;
+    if (crt_at >= 0 && crt_at <= first) {
+        amiga_set_crt_colours(true);
+    }
+#endif
+    for (int f = first; f <= frames; f++) {
+#ifdef HT_STATES
+        if (crt_at > first && f == crt_at) {
+            amiga_set_crt_colours(true);
+        }
+        if (loadat && f == loadat) {
+            f = load_state(loadat_file, sbuf, scap) + 1;
+            loadat = 0;
+        }
+#endif
         if (f == restart_at) {
             uint32_t size = 0;
             free((void*)cfg.kickstart);
@@ -232,16 +318,20 @@ int main(int argc, char** argv) {
             cfg.rom            = realloc(cfg.rom, size);
             free(cfg.chip);
             free(cfg.slow);
+            free(cfg.fast);
             cfg.chip_size = restart_chip * 1024;
             cfg.slow_size = restart_slow * 1024;
+            cfg.fast_size = restart_fast * 1024;
             cfg.ecs       = cfg.chip_size > 512 * 1024;
             cfg.chip      = calloc(1, cfg.chip_size);
             cfg.slow      = cfg.slow_size ? calloc(1, cfg.slow_size) : NULL;
+            cfg.fast      = cfg.fast_size ? calloc(1, cfg.fast_size) : NULL;
             if (!amiga_init(&cfg)) {
                 fprintf(stderr, "restart: amiga_init failed\n");
                 return 1;
             }
-            printf("restart at frame %d: %s, %u KB chip, %u KB slow\n", f, restart_rom, restart_chip, restart_slow);
+            printf("restart at frame %d: %s, %u KB chip, %u KB slow, %u KB fast\n", f, restart_rom, restart_chip,
+                   restart_slow, restart_fast);
         }
         if (want(lmb, (unsigned)f)) {
             lmb_left = 5;
@@ -288,6 +378,22 @@ int main(int argc, char** argv) {
             fprintf(hashes, "%d %016llx %016llx %06lx\n", f, (unsigned long long)ph, (unsigned long long)sh,
                     (unsigned long)now.pc);
         }
+#ifdef HT_STATES
+        if (want(save_at, (unsigned)f)) {
+            struct timespec t0;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            size_t n = amiga_state_save(sbuf, scap);
+            double ms = ms_since(&t0);
+            char   path[512];
+            snprintf(path, sizeof(path), "%s-%d.ast", state_pre, f);
+            FILE* sf = n ? fopen(path, "wb") : NULL;
+            if (sf == NULL || fwrite(sbuf, 1, n, sf) != n || fclose(sf) != 0) {
+                fprintf(stderr, "frame %d: can't save the state to %s\n", f, path);
+                return 1;
+            }
+            printf("saved frame %d: %s, %zu bytes, %.3f ms\n", f, path, n, ms);
+        }
+#endif
         if (want(shots, (unsigned)f)) {
             char path[512];
             snprintf(path, sizeof(path), "%s-%05d.ppm", out, f);
@@ -313,6 +419,23 @@ int main(int argc, char** argv) {
     }
     amiga_status_t st;
     amiga_get_status(&st);
+    // What Kickstart made of the memory: its lists, by kind
+    amiga_mem_free_t mfree[3];
+    if (amiga_mem_free(&mfree[0], &mfree[1], &mfree[2])) {
+        amiga_chips_t chips;
+        amiga_get_chips(&chips);
+        printf("memory free:");
+        for (int k = 0; k < 3; k++) {
+            printf(" %s %s", k == 0 ? "chip" : k == 1 ? "slow" : "fast",
+                   mfree[k].found ? "" : "(not in the lists)");
+            if (mfree[k].found) {
+                printf("%lu KB", (unsigned long)mfree[k].free / 1024);
+            }
+        }
+        printf(", fast RAM board at $%06lx\n", (unsigned long)chips.fast_base);
+    } else {
+        printf("memory free: Kickstart's lists not there\n");
+    }
     amiga_floppy_status_t fl;
     amiga_floppy_status(&fl);
     // The app never flushes; a forced flush must still leave the images alone

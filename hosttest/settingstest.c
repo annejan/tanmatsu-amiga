@@ -24,21 +24,27 @@ static int failed, checks;
 int main(int argc, char** argv) {
     settings_t s, t;
     settings_defaults(&s);
-    CHECK(s.kick[0] == '\0' && s.df0[0] == '\0' && s.chip_kb == 512 && s.slow_kb == 512, "defaults: memory");
+    CHECK(s.kick[0] == '\0' && s.df0[0] == '\0' && s.chip_kb == 512 && s.slow_kb == 512 && s.fast_kb == 0,
+          "defaults: memory, no fast RAM");
     CHECK(strcmp(s.view, "pal") == 0 && s.draw == DRAW_AUTO && s.volume == 100, "defaults: view, draw auto, volume");
+    CHECK(s.crt, "defaults: monitor colours");
 
     strcpy(s.kick, "kick13.rom");
     strcpy(s.df0, "Workbench 1.3 (disk 1).adf");
     s.chip_kb = 1024;
     s.slow_kb = 0;
+    s.fast_kb = 4096;
     strcpy(s.view, "wide");
+    s.crt    = false;
     s.draw   = 4;
     s.volume = 35;
     char text[1024];
     int  n = settings_format(&s, text, sizeof(text));
     CHECK(n > 0 && (size_t)n < sizeof(text), "formats");
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 8, "all eight read back");
+    CHECK(settings_parse(&t, text) == 10, "all ten read back");
+    CHECK(strstr(text, "\nfast=4096\n") != NULL, "fast=4096 in the file");
+    CHECK(strstr(text, "\ncolours=direct\n") != NULL, "colours=direct in the file");
     CHECK(memcmp(&s, &t, sizeof(s)) == 0, "the same after a round");
     // auto: written as "auto", read back
     s.draw = DRAW_AUTO;
@@ -47,11 +53,11 @@ int main(int argc, char** argv) {
     CHECK(strstr(text, "\ndraw=") == NULL, "no old draw= in the file");
     settings_defaults(&t);
     t.draw = 2;
-    CHECK(settings_parse(&t, text) == 8 && t.draw == DRAW_AUTO, "drawrate=auto read back");
+    CHECK(settings_parse(&t, text) == 10 && t.draw == DRAW_AUTO, "drawrate=auto read back");
     s.draw = 1;
     n      = settings_format(&s, text, sizeof(text));
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 8 && t.draw == 1, "drawrate=1 read back: every frame");
+    CHECK(settings_parse(&t, text) == 10 && t.draw == 1, "drawrate=1 read back: every frame");
     s.draw = 4;
     // A file of 0.2.0 (draw=1, 2 or 4). That app wrote draw=1 at every
     // start, also when nobody chose it: draw=1 gives auto
@@ -64,8 +70,20 @@ int main(int argc, char** argv) {
     settings_defaults(&t);
     CHECK(settings_parse(&t, "# Amiga 500: the last choices (the app writes this file)\nkick=kick.rom\ndf0=\ndf1=\n"
                              "chip=512\nslow=512\nview=pal\ndraw=1\nvolume=100\n") == 8 &&
-              t.draw == DRAW_AUTO,
-          "a whole file of 0.2.0 with draw=1: auto");
+              t.draw == DRAW_AUTO && t.fast_kb == 0 && t.crt,
+          "a whole file of 0.2.0 with draw=1: auto, no fast RAM, monitor colours");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "colours=direct\n") == 1 && !t.crt, "colours=direct");
+    t.crt = false;
+    CHECK(settings_parse(&t, "colours=monitor\n") == 1 && t.crt, "colours=monitor");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "colours=\ncolours=Monitor\ncolours=1\ncolours=crt\n") == 0 && t.crt,
+          "colours= empty, Monitor, 1, crt: not used");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "fast=2048\n") == 1 && t.fast_kb == 2048, "fast=2048");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "fast=3000\nfast=-1\nfast=16384\nfast=\nfast=2M\n") == 0 && t.fast_kb == 0,
+          "fast=3000, -1, 16384, empty, 2M: not used");
     settings_defaults(&t);
     CHECK(settings_parse(&t, "kick=kick.rom\nvolume=50\n") == 2 && t.draw == DRAW_AUTO,
           "a file without draw: auto");

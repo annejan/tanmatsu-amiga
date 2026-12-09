@@ -3,12 +3,14 @@
 //
 // The last choices, kept in a small text file on the SD card
 // (/sd/amiga/amiga500.cfg): the Kickstart, the disks in DF0 and DF1, the
-// memory, the view, the draw rate and the volume. One "key=value" a line;
+// memory (chip, slow, fast), the view, the colours, the draw rate and the volume. One "key=value" a line;
 // files by name, without the folder. Unknown keys and bad values are left
 // out, so an old or damaged file gives the defaults for what is missing.
 // The draw rate is "drawrate=auto" (the default) or 1, 2, 4. A file of
 // 0.2.0 has "draw=1", "draw=2" or "draw=4": 2 and 4 are read as they are,
-// 1 as auto (that app wrote draw=1 also when nobody chose it).
+// 1 as auto (that app wrote draw=1 also when nobody chose it). A file
+// without "fast=" (0.2.0 and before) has no fast RAM. The colours are
+// "colours=monitor" (a PAL monitor's gamma, the default) or "colours=direct".
 // Plain C: the host test (hosttest/settingstest.c) checks it.
 
 #pragma once
@@ -24,7 +26,9 @@ typedef struct {
     char df1[SETTINGS_NAME_LEN];
     int  chip_kb;                  // 512 or 1024
     int  slow_kb;                  // 0 or 512
+    int  fast_kb;                  // 0, 1024, 2048, 4096 or 8192 (port.c offers 0, 2048, 4096)
     char view[16];                 // a view's name (views.h): "pal"
+    bool crt;                      // the colours as a PAL monitor shows them (true, the default)
     int  draw;                     // DRAW_AUTO (0, drawrate.h), 1, 2 or 4
     int  volume;                   // 0 to 100
 } settings_t;

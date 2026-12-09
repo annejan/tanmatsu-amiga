@@ -1,0 +1,103 @@
+# Sprite registers written before the sprite's DMA slot: the DMA's data
+# words come after the write. esp32ami fetches a line's sprite words at
+# the line's start (sprite_dma()), and a later SPRxCTL write from the
+# copper or the 68000 then disarmed the sprite for the whole line, also
+# when the write was at a colour clock before the sprite's DMA slot ($15 +
+# 4n), where on the Amiga the DMA's DATA write follows and arms it again
+# (vAmiga: Agnus fetches at the slot, Denise arms on DATA). Phenomena's
+# megademo, part "Another demo from...", has the copper write SPR6POS,
+# SPR7POS, SPR6CTL, SPR7CTL at colour clocks 4-16 of lines 127-253, the
+# two sprites' DMA running: the grey letter scrollers at the left and
+# right sides never showed. Now, while the sprite DMA is on, a CTL write
+# before the slot on a line with fetched data words keeps the sprite armed
+# (its new position and attach bit count), and a DATA or DATB write there
+# is replaced by the DMA's word. With the DMA turned off before the slot
+# (Interference's pillars: DMACON, then SPRxDATA = 0 at clocks 12-60),
+# writes at or after the slot, a CTL write that makes the line its VSTOP,
+# and lines without sprite data DMA, all is as before.
+# sprite_t gets a field (data_line), so AMIGA_STATE_VERSION goes to 2.
+# Apply from core/ with patch -p1 after 42-display-crt-gamma.diff.
+# Offered under the MIT terms of the files it changes.
+diff -u a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c
++++ b/esp32ami/components/amiga/display.c
+@@ -135,6 +135,7 @@
+     uint16_t data[SPR_WORDS], datb[SPR_WORDS];
+     bool armed;                     /* its data words show on this line */
+     uint8_t dma;                    /* 0 idle, 1 waiting for VSTART, 2 showing */
++    int16_t data_line;              /* the line the DMA last fetched data words on (this frame) */
+ } sprite_t;
+ 
+ static struct {
+@@ -452,6 +453,7 @@
+         sprite_t *sp = &s.spr[i];
+         if (ami.line == 0) {
+             sp->dma = 0;
++            sp->data_line = -1;
+         }
+         if (!dma || ami.line < first) {
+             continue;
+@@ -486,6 +488,7 @@
+                 }
+                 sp->pt += 4 * n;
+                 sp->armed = true;
++                sp->data_line = (int16_t)ami.line;
+             }
+         }
+     }
+@@ -711,6 +714,25 @@
+     s.scroll = true;
+ }
+ 
++/* A write to sprite n's registers before its DMA slot (colour clock $15 +
++ * 4n) on a line the DMA fetches its data words on, the sprite DMA still
++ * on: the DMA's DATA, DATB come after it, and they arm the sprite again
++ * (sprite_dma() fetched them at the line's start already). Phenomena's
++ * megademo ("Another demo from...") has the copper write SPR6POS/CTL and
++ * SPR7POS/CTL at colour clocks 4-16 of each line, the side scrollers' DMA
++ * running: each CTL write disarmed them, so they never showed. With the
++ * DMA turned off before the slot there is no fetch to come, and the write
++ * counts as before (Interference clears SPRxDATA after turning it off).
++ * Nor when a CTL write made this line the sprite's VSTOP: the DMA then
++ * fetches new control words at the slot, not data, and the sprite stays
++ * off (not modelled further: no tested software does it).
++ */
++static bool spr_before_dma(const sprite_t *sp, int n, int at)
++{
++    return sp->data_line == ami.line && (at - ami.line_start) / 2 < 0x15 + 4 * n &&
++           (ami.dmacon & (DMA_EN | DMA_SPR)) == (DMA_EN | DMA_SPR) && spr_vstop(sp) != ami.line;
++}
++
+ void display_write(uint32_t reg, uint16_t v, int at)
+ {
+     if (reg >= 0x180 && reg <= 0x1BE) {
+@@ -727,10 +749,14 @@
+         return;
+     }
+     if (reg >= 0x140 && reg <= 0x17E) {
+-        sprite_t *sp = &s.spr[(reg - 0x140) >> 3];
++        int n = (reg - 0x140) >> 3;
++        sprite_t *sp = &s.spr[n];
++        if ((reg & 4) && spr_before_dma(sp, n, at)) {
++            return;                 /* DATA, DATB: the DMA's words replace it */
++        }
+         switch (reg & 6) {
+         case 0: sp->pos = v; break;
+-        case 2: sp->ctl = v; sp->armed = false; break;
++        case 2: sp->ctl = v; sp->armed = spr_before_dma(sp, n, at); break;
+         case 4: sp->data[0] = v; sp->armed = true; break;
+         default: sp->datb[0] = v; break;
+         }
+Only in b/esp32ami/components/amiga: display.c.orig
+diff -u a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h
++++ b/esp32ami/components/amiga/include/amiga.h
+@@ -322,7 +322,7 @@
+  * disks (their files by name and hash, unless written to in memory): a
+  * load puts the saved disks back into their drives. Not with a hard disk.
+  */
+-#define AMIGA_STATE_VERSION     1
++#define AMIGA_STATE_VERSION     2
+ 
+ /* The machine a state needs: amiga_init() with these first */
+ typedef struct {
