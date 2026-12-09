@@ -16,7 +16,7 @@
 //   Reset the Amiga
 //   States             Enter: save the Amiga in a slot, or load it from one
 //   Kickstart: <rom>   Enter: a list, then a question: the Amiga restarts
-//   Memory: <memory>   the same
+//   Machine: <memory>  the same (the A500 or the A1200, and its memory)
 //   View, Draw, Volume, Figures (on screen): Left and Right (or Enter) change them
 //   Leave to the launcher
 //
@@ -122,6 +122,7 @@ typedef struct {
     bool hd_write;  // the Amiga may write to the hard disk
     int  kick;    // index into kicks
     int  memory;  // index into memories
+    bool a1200;   // the machine of `memory` is an A1200 (no save states)
     int  view;    // index into views
     int  draw;    // DRAW_AUTO (0, drawrate.h), 1, 2 or 4
     int  draw_now;  // what auto uses now: 1, 2 or 4 (with a fixed rate: 1, where auto starts)

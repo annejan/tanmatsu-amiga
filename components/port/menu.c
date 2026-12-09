@@ -143,6 +143,11 @@ static menu_action_t key_main(menu_t* m, menu_key_t key) {
             return act(MENU_DO_NOTHING);
         case MENU_ITEM_RESET: return act(MENU_DO_RESET);
         case MENU_ITEM_STATE:
+            if (m->a1200) {
+                // esp32ami saves no A1200 (its Gayle, the 68EC020's translator)
+                menu_note(m, "No save states on the A1200.");
+                return act(MENU_DO_NOTHING);
+            }
             if (m->hd >= 0) {
                 // esp32ami refuses them: the hard disk is written in place, a
                 // state loaded later would not match what is on it
@@ -308,7 +313,7 @@ static const char* every(int draw) {
 static void main_row(const menu_t* m, int item, const char** label, char* value, size_t len) {
     static const char* const labels[MENU_ITEM_COUNT] = {
         "Back to the Amiga", "DF0:", "DF1:", "Hard disk", "HD writes", "Reset the Amiga", "States", "Kickstart",
-        "Memory", "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
+        "Machine", "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
     };
     *label   = labels[item];
     value[0] = '\0';
@@ -322,7 +327,9 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
             snprintf(value, len, "< %s >", m->hd_write ? "on: saves go to the .hdf" : "off: write protected");
             break;
         case MENU_ITEM_STATE:
-            if (m->hd >= 0) {
+            if (m->a1200) {
+                snprintf(value, len, "not on the A1200");
+            } else if (m->hd >= 0) {
                 snprintf(value, len, "not with a hard disk in");
             } else {
                 snprintf(value, len, "save or load (%d slots)", MENU_SLOTS);
@@ -357,9 +364,11 @@ static const char* help(const menu_t* m, int item) {
         case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";
         case MENU_ITEM_STATE:
-            return m->hd >= 0 ? "The .hdf changes as it runs: no states." : "The whole Amiga to the SD card, and back.";
+            return m->a1200    ? "Only the A500 has save states."
+                   : m->hd >= 0 ? "The .hdf changes as it runs: no states."
+                                : "The whole Amiga to the SD card, and back.";
         case MENU_ITEM_KICK: return "Enter: another one. The Amiga restarts.";
-        case MENU_ITEM_MEMORY: return "Enter: other memory. The Amiga restarts.";
+        case MENU_ITEM_MEMORY: return "Enter: A500 or A1200, memory. Restarts.";
         case MENU_ITEM_VIEW: return "How the picture fills the screen (logo+V).";
         case MENU_ITEM_COLOURS: return "Monitor: darker middle steps, as a PAL CRT.";
         case MENU_ITEM_DRAW: return "Auto: fewer pictures when slow (logo+D).";
@@ -379,13 +388,13 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
     pax_simple_rect(&b, WHITE, 0, 0, MENU_W, TITLE_H);
     char title[80];
     switch (m->page) {
-        case MENU_PAGE_DISKS: snprintf(title, sizeof(title), "Amiga 500 Plus - disk in DF%d:", m->drive); break;
-        case MENU_PAGE_KICKS: snprintf(title, sizeof(title), "Amiga 500 Plus - Kickstart"); break;
-        case MENU_PAGE_MEMORY: snprintf(title, sizeof(title), "Amiga 500 Plus - memory"); break;
-        case MENU_PAGE_HDS: snprintf(title, sizeof(title), "Amiga 500 Plus - hard disk"); break;
-        case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga 500 Plus - restart?"); break;
-        case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga 500 Plus - save states"); break;
-        default: snprintf(title, sizeof(title), "Amiga 500 Plus - the Amiga waits"); break;
+        case MENU_PAGE_DISKS: snprintf(title, sizeof(title), "Amiga - disk in DF%d:", m->drive); break;
+        case MENU_PAGE_KICKS: snprintf(title, sizeof(title), "Amiga - Kickstart"); break;
+        case MENU_PAGE_MEMORY: snprintf(title, sizeof(title), "Amiga - machine and memory"); break;
+        case MENU_PAGE_HDS: snprintf(title, sizeof(title), "Amiga - hard disk"); break;
+        case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga - restart?"); break;
+        case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga - save states"); break;
+        default: snprintf(title, sizeof(title), "Amiga - the Amiga waits"); break;
     }
     text(&b, BLUE, LEFT, 9, title, 48);
 
@@ -472,7 +481,7 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         const bool  kicks = m->confirm_for == MENU_PAGE_KICKS;
         const char* name  = kicks ? name_of(m->kicks, m->kick_count, m->choice, "-")
                                   : name_of(m->memories, m->memory_count, m->choice, "-");
-        text(&b, WHITE, LEFT, LIST_Y, kicks ? "Start the Amiga with this Kickstart:" : "Start the Amiga with this memory:",
+        text(&b, WHITE, LEFT, LIST_Y, kicks ? "Start the Amiga with this Kickstart:" : "Start the Amiga as:",
              list_cols + 2);
         text(&b, ORANGE, LEFT + 2 * CHAR_W, LIST_Y + ROW_H, name, list_cols);
         text(&b, WHITE, LEFT, LIST_Y + 3 * ROW_H, "The Amiga restarts: what it was doing", list_cols + 2);

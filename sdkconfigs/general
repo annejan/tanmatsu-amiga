@@ -17,19 +17,21 @@ CONFIG_BOOTLOADER_REGION_PROTECTION_ENABLE=n
 # The LP RAM is not cacheable: an SD card buffer that malloc puts there
 # fails its DMA (sdmmc error 0x106). Found on the badge with OpenLara.
 # CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set
-# tanmatsu-esp32ami: esp32emu's Musashi with the 68000 fixed at compile time
-# (as the PC checks build it): no 68EC020 paths, no translator, no FPU and no
-# SoftFloat, Musashi and esp32ami's memory code in one unit (cpu_unit.c of
-# the tune series). Bus errors and the prefetch are not emulated, the 68000's
+# tanmatsu-esp32ami: esp32emu's Musashi with the CPU chosen at run time:
+# the A500's 68000 or the A1200's 68EC020 (as upstream builds it). The
+# 68EC020's runs of instructions in mem.c's own loop and its translator
+# (jit.c: RISC-V code in PSRAM, so PSRAM's memory protection is off, as
+# upstream). Musashi and esp32ami's memory code in one unit (cpu_unit.c
+# of the tune series). Bus errors and the prefetch are not emulated, the
 # program reads are told apart (esp32ami's own choices). No debugger.
-CONFIG_M68K_68000=y
-# CONFIG_M68K_RUNTIME is not set
+# CONFIG_M68K_68000 is not set
+CONFIG_M68K_RUNTIME=y
 CONFIG_M68K_NO_BUS_ERRORS=y
 CONFIG_M68K_PROGRAM_READS=y
 # CONFIG_M68K_PREFETCH is not set
-# CONFIG_M68K_HOST_LOOP is not set
-CONFIG_M68K_NO_FPU=y
+CONFIG_M68K_HOST_LOOP=y
 CONFIG_M68K_ONE_UNIT=y
+# CONFIG_SPIRAM_PRE_CONFIGURE_MEMORY_PROTECTION is not set
 # CONFIG_EMUDBG is not set
 # A 1 ms tick: the emulation task waits for the codec one tick at a time
 # (as upstream, whose sdkconfig.defaults has the same)

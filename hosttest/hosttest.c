@@ -15,6 +15,7 @@
 // lores, its 360-wide lines against every other pixel of the 720-wide ones.
 //
 // usage: ht-<build> <kickstart.rom> <frames>
+// HT_MODEL=1200 (the A1200: 68EC020, AGA; builds without AMI_68000_ONLY),
 // HT_DF0, HT_DF1 (disk images), HT_CHIP, HT_SLOW, HT_FAST (KB: 512, 512 and 0;
 // fast RAM is the autoconfig board at $200000),
 // HT_NEWHD=<path>:<MB> (a blank hard disk image made first), HT_HD0, HT_HD1
@@ -193,7 +194,7 @@ int main(int argc, char** argv) {
     FILE*       hashes  = getenv("HT_HASH") ? fopen(getenv("HT_HASH"), "w") : NULL;
 
     amiga_config_t cfg = {0};
-    cfg.model          = AMIGA_A500;
+    cfg.model          = getenv("HT_MODEL") && atoi(getenv("HT_MODEL")) == 1200 ? AMIGA_A1200 : AMIGA_A500;
     cfg.chip_size      = (uint32_t)(getenv("HT_CHIP") ? atoi(getenv("HT_CHIP")) : 512) * 1024;
     cfg.slow_size      = (uint32_t)(getenv("HT_SLOW") ? atoi(getenv("HT_SLOW")) : 512) * 1024;
     cfg.ecs            = cfg.chip_size > 512 * 1024;  // 1 MB of chip RAM needs the ECS Agnus (as the app)
