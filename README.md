@@ -10,13 +10,18 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies six patches to copies of them
+unchanged git submodules. The build applies nine patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
 to 14 pictures a second. Version 0.2.0 uses esp32ami. It keeps the
 emulation at 50 frames a second, and the panel shows up to 44 pictures a
-second. esp32ami also has the second drive and 512 KB of slow RAM.
+second. esp32ami also has the second drive, 512 KB of slow RAM and fast
+RAM (an autoconfig board, as an A500 with a memory expansion on its side).
+
+Version 0.3.0 adds save states, fast RAM in the memory choices (2 MB or
+4 MB), the colours of a PAL monitor (menu line Colours) and the side
+sprites of Phenomena's megademo.
 
 ## Status
 
@@ -60,8 +65,16 @@ Not tested on a badge yet:
   Konsool.
 - The release build. The figures above are from the debug build.
 - A USB keyboard and a USB gamepad. A USB mouse worked with 0.1.0.
+- The speed figures with fast RAM. Fast RAM itself works on the badge
+  (0.3.0 debug build, 4 MB).
 
-Not there: hard disks, saved states, `.adz` and `.dms` images, writing to
+Tested on the badge with the 0.3.0 debug build: the demos with the colours
+`monitor` and `direct`, 4 MB of fast RAM, Phenomena's side sprites, and
+save states. With 1 MB chip + 512 KB slow + 4 MB fast (a state of about
+5.7 MB) a save took 1.5 seconds and a load 0.9 seconds. The menu's notice
+gives the time.
+
+Not there: hard disks, `.adz` and `.dms` images, writing to
 disks. Kickstarts for the A1200, A4000 and CD32 need a 68020; the app tells
 you so and does not start them.
 
@@ -86,7 +99,7 @@ The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks, memory, view, draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks, memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
 | `log.txt`, `log.old.txt` | The debug build's log, of this run and the run before. It holds the crash report of the run before, if there was a crash. |
 
@@ -101,11 +114,18 @@ To choose again, the app asks in turn:
 2. Which disk in DF0 ("(none)" is the last line).
 3. Which disk in DF1 ("(none)" is the first line).
 4. How much memory: 512 KB chip + 512 KB slow (an A500 with the trapdoor
-   card), 1 MB chip, or 1 MB chip + 512 KB slow.
+   card), 1 MB chip, 1 MB chip + 512 KB slow, 512 KB chip + 512 KB slow +
+   2 MB fast, or 1 MB chip + 512 KB slow + 4 MB fast.
 
 Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
 goes back to the launcher.
+
+The fast RAM is a Zorro II autoconfig board. Kickstart 1.3 and 3.1 put it
+at $200000 and add it to the free memory: Workbench 3.1 shows about 2.4 MB
+or 4.5 MB of "other mem". Some old demos and games do not run with fast
+RAM, also on a real Amiga: use the first choice for them. The app takes the
+4 MB for the fast RAM from the PSRAM only when you choose fast RAM.
 
 ## Keys
 
@@ -168,9 +188,11 @@ After the menu closes, the next press opens the menu again.
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
+| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. |
 | Kickstart | Choose another Kickstart. The Amiga restarts. |
 | Memory | Choose other memory. The Amiga restarts. |
 | View | How the picture fills the screen (Left and Right). |
+| Colours | `monitor`: the colours as a PAL monitor shows them, with darker middle steps (the default). `direct`: each 4-bit gun as it is, brighter (as 0.2.0). Left and Right. |
 | Draw | The draw rate: auto, every frame, every 2nd, every 4th (Left and Right). |
 | Volume | The volume of the speaker, in steps of 5 % (Left and Right). |
 | Figures | The speed figures on the screen, on or off (Left and Right). |
@@ -362,9 +384,14 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `30-hang-fix-1-copjmp-read-strobe.diff` | A read of COPJMP1 or COPJMP2 restarts the copper. | 9 Fingers stopped without it. |
 | `31-hang-fix-2-blit-free-slots.diff` | During a blit the 68000 gets the bus slots that the blitter leaves free. | Interference and Desert Dream stopped without it. One line differs from the fix as first written (`hosttest/ref/`), because patch 20 changed that line. |
 | `40-display-bplcon1-mid-line.diff` | A write to BPLCON1 (the scroll delays) while a line is shown changes the words that Denise loads after the write. esp32ami took BPLCON1 once a line, so such a write reached only the next line. A line with such a write is now drawn word by word, as vAmiga draws it (OCS and ECS, lores and hires). Other lines are drawn as before. | The turning box in Kefrens' Desert Dream (about frames 15186 to 16763 on the PC) was a stack of blocks: the copper writes BPLCON1 many times on each line. In the PC checks only the box frames of Desert Dream change; the sound and the 68000 do not change. |
+| `41-save-states.diff` | Save states: the whole machine between two frames into a buffer and back (`amiga_state_save()`, `amiga_state_load()`). Each unit has one function for its state, the same for saving and loading. The file has a version, a hash, and the machine it needs. A load puts the saved disks back first. | The menu's States page. Without a save or a load, nothing changes: the PC checks give the same hashes on every frame. After a load the hashes are the same as in a run without the save and the load. |
+| `42-display-crt-gamma.diff` | `amiga_set_crt_colours()`: the gun tables with a PAL monitor's gamma (each gun v as v^(2.8/2.2)), or as they were. Off at the start, so without the call every picture is the same as before. | esp32ami's 12-bit colours are right (the same as vAmiga's register colours in Kefrens' Megademo VIII and Desert Dream), but a PAL monitor shows the middle steps darker: gun 8 is 136 of 255 straight, 115 with the gamma. The menu's Colours line. No cost per pixel. |
+| `43-display-sprite-write-before-dma-slot.diff` | A write to SPRxCTL before the sprite's DMA slot on a line with sprite data keeps the sprite on, and a SPRxDATA or SPRxDATB write there gives way to the DMA's word. esp32ami fetches the line's sprite words at the line's start, so such a write turned the sprite off for the whole line. On the Amiga (and in vAmiga) the DMA's data comes after the write and turns it on again. Not when the write makes the line the sprite's VSTOP, or with the sprite DMA off. `AMIGA_STATE_VERSION` goes to 2. | The side scrollers of Phenomena's megademo (part "Another demo from...") did not show: the copper writes SPR6/7POS and CTL at colour clocks 4 to 16 of each line. In the PC checks only Phenomena's pictures change; the sound and the 68000 do not change anywhere. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
-are the two hang fixes. Patch 40 changes only the picture.
+are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
+adds save states and changes no output. Patch 42 changes the pictures only
+when the app turns the colours `monitor` on.
 
 ## PC checks
 
@@ -380,6 +407,7 @@ make hosttest                # builds the checks; runs keystest, statstest, sett
 hosttest/run.sh ew1m <kickstart 3.1> <disk.adf> - 1024 0 3000 3000
 P40=1518 hosttest/run.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 512 17000 16247
 hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
+hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 512 17000 4000,9000,13000,15300,16700
 ```
 
 - `run.sh` compares each frame's picture, sound and 68000 program counter.
@@ -387,11 +415,20 @@ hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
   the app's patches before patch 40 must equal the build with the hang
   fixes as first written. The app's build must have the same sound and
   program counter as the build before patch 40. Its pictures can differ
-  only in a program that writes BPLCON1 while a line is shown. The number
-  of such frames must be `P40` (0 if not given). Desert Dream: `P40=1518`
+  only in a program that writes BPLCON1 while a line is shown (patch 40),
+  or sprite registers before the sprite's DMA slot (patch 43: Phenomena's
+  megademo). The number of such frames must be `P40` (0 if not given). Desert Dream: `P40=1518`
   of 17000 frames, all in the box part. The disk
   images must not change, and the app must refuse all six ways to open
   them for writing.
+- With `HT_FAST=2048` (or `4096`) before `run.sh`, every build gets that
+  much fast RAM. At the end of a run each build's log gives Kickstart's
+  free memory by kind, for example `memory free: chip 432 KB slow 511 KB
+  fast 1896 KB, fast RAM board at $200000` (Workbench 3.1 with 2 MB fast).
+- With `HT_CRT=<frame>` the app's build turns the colours `monitor` on
+  from that frame (0: from the start). Switched at frame 1500 of Megademo
+  VIII, every picture from 1500 on is the same as with `monitor` from the
+  start, and the sound and the program counter do not change.
 - `keystest`, `statstest`, `settingstest` and `menutest` check the key map,
   the figures line, the settings file and the menu. `menutest` also draws
   each page of the menu to `hosttest/build/out/menu-*.png`.
@@ -410,6 +447,13 @@ hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
   drive turns at a slightly different speed each turn, and esp32ami's
   drive keeps turning through a restart, as a real drive does. Then the
   disk must still load and the 68000 must not stop.
+
+- `statetest.sh` checks the save states. Saving after the given frames
+  must not change the run. Each state is then loaded into a fresh machine
+  and into one that ran without a disk first. From the saved frame on,
+  each frame's picture, sound and program counter must be the same as in
+  the run without saving. Desert Dream (frames above), Everyway and State
+  of the Art pass.
 
 The checks read the Kickstart ROMs and disk images from where they are.
 None of them is in the repository.

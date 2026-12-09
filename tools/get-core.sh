@@ -8,6 +8,9 @@
 #   20-*        the tune series with identical output
 #   30-*, 31-*  the two hang fixes (COPJMP read strobe, the blitter's free slots)
 #   40-*        the display: BPLCON1 written while a line is shown
+#   41-*        save states (amiga_state_save(), amiga_state_load())
+#   42-*        the colours of a PAL monitor (amiga_set_crt_colours())
+#   43-*        sprite registers written before the sprite's DMA slot
 #
 #   core/esp32ami/components/amiga      from external/esp32ami
 #   core/esp32emu/components/musashi    from external/esp32emu

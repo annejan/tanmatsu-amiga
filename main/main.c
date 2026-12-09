@@ -375,7 +375,7 @@ void app_main(void) {
     int        rom          = find_name(s_roms, rom_count, last.kick);
     int        df0          = find_name(&s_disks[1], disk_count, last.df0);
     int        df1          = find_name(&s_disks[1], disk_count, last.df1);
-    int        mem          = port_memory_find(last.chip_kb, last.slow_kb);
+    int        mem          = port_memory_find(last.chip_kb, last.slow_kb, last.fast_kb);
     if (mem < 0) {
         mem = 0;
     }
@@ -484,6 +484,7 @@ void app_main(void) {
         .df1        = df1,
         .memory     = mem,
         .view       = find_view(last.view),
+        .crt        = last.crt,
         .draw       = last.draw,
         .volume     = last.volume,
         .build      = BUILD_NAME,

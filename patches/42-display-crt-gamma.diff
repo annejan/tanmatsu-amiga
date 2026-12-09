@@ -1,0 +1,111 @@
+# The colours as a PAL monitor shows them, as a switch. esp32ami draws
+# each 4-bit gun n as n * 17 of 255 (truncated to RGB565's 5 and 6 bits),
+# straight onto the panel. The registers' values are right: Kefrens'
+# Megademo VIII (menu, Snake Bite) and Desert Dream give the same 12-bit
+# colours as vAmiga with its palette "RGB direct", pixel for pixel, at
+# matched frames. But a PAL monitor turns Denise's voltages into light
+# with a gamma of about 2.8 and a panel that takes sRGB with about 2.2, so
+# on a monitor (and in vAmiga's default picture, which models it) the
+# middle steps are darker: gun 8 is 106 of 255 in vAmiga, 136 here, so the
+# badge's picture looked a step or more too bright.
+# amiga_set_crt_colours(true) makes the gun tables v^(2.8/2.2) (rounded):
+# black and full white stay, gun 8 becomes 115, the 16 steps stay 16
+# different values in 5 bits. false (the start) gives the old tables, so
+# without the call every picture is bit-identical to before. The tables
+# are made with powf (single precision: the P4's FPU); they equal the
+# double precision ones in all 256 entries. No cost per pixel: the same
+# table lookups; the switch also makes the presenter set its colours
+# again (d.mode, d.row).
+# Apply from core/ with patch -p1 after 41-save-states.diff.
+# Offered under the MIT terms of the files it changes.
+diff -u a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c
++++ b/esp32ami/components/amiga/display.c
+@@ -53,6 +53,7 @@
+  * and ECS ones are their 12 bits with each nibble doubled (the same
+  * RGB565 as before).
+  */
++#include <math.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -188,6 +189,32 @@
+ } s;
+ 
+ static uint8_t s_r5[256], s_g6[256];    /* 8-bit guns to RGB565's 5 and 6 bits */
++
++/* The guns as a PAL monitor shows them on a panel that takes sRGB: Denise's
++ * DAC gives a voltage in proportion to each 4-bit gun, a PAL CRT turns it
++ * into light with a gamma of 2.8, the panel with about 2.2; so a gun of
++ * value v (0..1) is drawn as v^(2.8/2.2). Black and full white stay, the
++ * middle steps come out darker (gun 8: 115 of 255 instead of 136), as on a
++ * real monitor and in vAmiga's default picture. Off: the guns as they are
++ * (each nibble twice, truncated to 5 and 6 bits, as before). Off at the
++ * start; amiga_set_crt_colours() switches.
++ */
++static bool s_crt;
++
++static void gun_tables(void)
++{
++    for (int c = 0; c < 256; c++) {
++        if (s_crt) {
++            float light = powf((float)c / 255.0f, 2.8f / 2.2f);
++            s_r5[c] = (uint8_t)(light * 31.0f + 0.5f);
++            s_g6[c] = (uint8_t)(light * 63.0f + 0.5f);
++        } else {
++            s_r5[c] = (uint8_t)(c * 31 / 255);
++            s_g6[c] = (uint8_t)(c * 63 / 255);
++        }
++    }
++}
++
+ /* Each expanded byte is 0 or 1. Plane shifts 0..7 cannot carry between
+  * these 32-bit halves, so RV32 needs no variable 64-bit shift. */
+ typedef struct { uint32_t lo, hi; } expanded_t;
+@@ -231,10 +258,7 @@
+ 
+ void display_init(void *picture)
+ {
+-    for (int c = 0; c < 256; c++) {
+-        s_r5[c] = (uint8_t)(c * 31 / 255);
+-        s_g6[c] = (uint8_t)(c * 63 / 255);
+-    }
++    gun_tables();
+     for (int b = 0; b < 256; b++) {
+         uint64_t v = 0;
+         for (int k = 0; k < 8; k++) {
+@@ -2230,6 +2254,19 @@
+     return true;
+ }
+ 
++/* The guns with a PAL monitor's gamma or as they are (see gun_tables()).
++ * Not while the presenter draws: its colours and its last line are made
++ * again from the next line it draws. A line key (amiga_screen_line_key())
++ * does not change with it: draw the whole picture again after.
++ */
++void amiga_set_crt_colours(bool on)
++{
++    s_crt = on;
++    gun_tables();
++    d.mode = 0;                     /* (set_color() again for every colour) */
++    d.row = NULL;
++}
++
+ /* (only when amiga_screen_lores() said yes for this frame) */
+ void amiga_render_line_rgb565_lores(int y, uint16_t *dst)
+ {
+diff -u a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h
++++ b/esp32ami/components/amiga/include/amiga.h
+@@ -109,6 +109,11 @@
+  */
+ bool amiga_screen_lores(void);
+ void amiga_render_line_rgb565_lores(int y, uint16_t *dst);
++/* The colours as a PAL monitor shows them (true: its gamma, darker middle
++ * steps) or as the registers give them (false, the start). Not while
++ * the presenter draws; draw the whole picture again after.
++ */
++void amiga_set_crt_colours(bool on);
+ 
+ void amiga_get_status(amiga_status_t *status);
+ /* The display's registers as text (logs) */

@@ -18,20 +18,23 @@
 #define PORT_SETTINGS PORT_DIR "/amiga500.cfg"  // the last choices (settings.h)
 #define PORT_LOG      PORT_DIR "/log.txt"       // the debug build's log
 #define PORT_LOG_OLD  PORT_DIR "/log.old.txt"   // the run before's
+#define PORT_STATES   PORT_DIR "/states"        // save states: <disk in DF0>-<slot>.ast
 #define PORT_MAX_FILES 64                       // Kickstarts, disk images
 
-// The memory choices: chip RAM, and the trapdoor's slow RAM
+// The memory choices: chip RAM, the trapdoor's slow RAM, and fast RAM (a
+// Zorro II autoconfig board that Kickstart puts at $200000)
 typedef struct {
     const char* name;
     uint32_t    chip_kb;  // 512 or 1024 (1 MB needs the ECS Agnus)
     uint32_t    slow_kb;  // 0 or 512
+    uint32_t    fast_kb;  // 0, 2048 or 4096
 } port_memory_t;
 
-#define PORT_MEMORY_COUNT 3
+#define PORT_MEMORY_COUNT 5
 extern const port_memory_t port_memory[PORT_MEMORY_COUNT];
 
 // The choice with these sizes, or -1
-int port_memory_find(int chip_kb, int slow_kb);
+int port_memory_find(int chip_kb, int slow_kb, int fast_kb);
 
 typedef struct {
     const char* const* kicks;  // paths of the Kickstart ROMs on the card
@@ -42,6 +45,7 @@ typedef struct {
     int                df0, df1;  // index into disks, -1: empty
     int                memory;    // index into port_memory
     int                view;      // view_t (views.h)
+    bool               crt;       // the colours as a PAL monitor shows them (amiga_set_crt_colours())
     int                draw;      // 0: auto (drawrate.h), or a picture every frame (1), every 2nd, every 4th
     int                volume;    // 0 to 100
     const char*        build;     // "debug" or "release", for the log

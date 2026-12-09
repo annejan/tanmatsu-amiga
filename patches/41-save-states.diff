@@ -1,0 +1,1112 @@
+# Save states: the whole machine between two frames into a buffer and back
+# (amiga.h: amiga_state_size(), amiga_state_save(), amiga_state_machine(),
+# amiga_state_load()). Each unit gets one function for its state, the same
+# for saving and loading (ST() on each field: amiga_internal.h): amiga.c
+# (the frame's time, Paula's interrupts, Agnus's DMA control; the vertical
+# blank's delay and the keyboard reset's count, now at file scope),
+# autoconf.c, the memory, cpu_unit.c (Musashi's registers and its own
+# state, then mem.c's bus and prefetch: the banks made again), cia.c,
+# custom.c (the polls' tables, now at file scope), copper.c, blitter.c,
+# display.c (the registers, the line, the frames; the records the next
+# pictures can show, row by row, only what a row uses), audio.c (not the
+# ring), floppy.c (the disks by file and hash, the image only if written
+# to in memory; the drives, the track under each head, Paula's disk DMA),
+# input.c, rtc.c, wait.c. state.c puts them in sections with a header: a
+# version, a hash, the machine it needs (model, chipset, memory, the
+# Kickstart's hash). A load puts the saved disks back first; a state of
+# another version or machine changes nothing. No hard disks. Nothing
+# changes while no state is saved or loaded: Everyway, Workbench 3.1, State
+# of the Art, Desert Dream (17000 frames), Kickstart 1.3 and 3.1 give the
+# same picture, sound and PC hashes on every frame as before, and the same
+# instructions per frame (callgrind). Saved at frame N, loaded into a fresh
+# machine (or one running another disk), M more frames: the same hashes as
+# a run without it.
+# Apply from core/ with patch -p1 after 40-display-bplcon1-mid-line.diff.
+# Offered under the MIT terms of the files it changes.
+diff --git a/esp32ami/components/amiga/CMakeLists.txt b/esp32ami/components/amiga/CMakeLists.txt
+index 2224a9c..68358ad 100644
+--- a/esp32ami/components/amiga/CMakeLists.txt
++++ b/esp32ami/components/amiga/CMakeLists.txt
+@@ -27,7 +27,8 @@ endif()
+ # component (CONFIG_M68K_ONE_UNIT)
+ if(CONFIG_M68K_ONE_UNIT AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/cpu_unit.c")
+     list(REMOVE_ITEM ami_srcs "mem.c")
+-    list(APPEND ami_srcs "cpu_unit.c")
++    # (port) save states: the CPU's part is in cpu_unit.c (cpu_state())
++    list(APPEND ami_srcs "cpu_unit.c" "state.c")
+ endif()
+ idf_component_register(SRCS ${ami_srcs}
+                        INCLUDE_DIRS "include"
+diff --git a/esp32ami/components/amiga/amiga.c b/esp32ami/components/amiga/amiga.c
+index 50b39b5..1d3f8af 100644
+--- a/esp32ami/components/amiga/amiga.c
++++ b/esp32ami/components/amiga/amiga.c
+@@ -396,6 +396,8 @@ static inline int min_int(int a, int b)
+ #define VERTB_DELAY     40
+ static int s_vertb_at = NEVER;
+ 
++static int reset_in;                /* (amiga_run_frame(): frames to the keyboard's reset) */
++
+ static int next_event(void)
+ {
+     int t = min_int(display_fetch_at(), copper_next());
+@@ -514,7 +516,6 @@ void amiga_run_frame(void)
+     input_frame();
+     space_frame();
+     /* the keyboard's reset: a few frames after its warning, for the OS */
+-    static int reset_in;
+     if (input_reset_wanted()) {
+         reset_in = 10;
+     }
+@@ -526,6 +527,38 @@ void amiga_run_frame(void)
+ #endif
+ }
+ 
++/* (state.c) Between two frames: no slice, no line under way; the
++ * machine's kind and memory are the MACH section's */
++void amiga_state(ami_state_t *st)
++{
++    ST(st, ami.fast_base);
++    ST(st, ami.ovl);
++    ST(st, ami.cycle);
++    ST(st, ami.cpu_rem);
++    ST(st, ami.line);
++    ST(st, ami.lines);
++    ST(st, ami.line_start);
++    ST(st, ami.lof);
++    ST(st, ami.long_lines);
++    ST(st, ami.lol0);
++    ST(st, ami.e_phase);
++    ST(st, ami.frames);
++    ST(st, ami.halted);
++    ST(st, ami.insns);
++    ST(st, ami.intena);
++    ST(st, ami.intreq);
++    ST(st, ami.ipl);
++    ST(st, ami.dmacon);
++    ST(st, ami.adkcon);
++    ST(st, ami.potgo);
++    ST(st, ami.bus);
++    ST(st, ami.stall);
++    ST(st, ami.beamcon0);
++    ST(st, s_wait_check);
++    ST(st, s_vertb_at);
++    ST(st, reset_in);
++}
++
+ int amiga_screen_hz(void)
+ {
+     return ami_ntsc_beam() ? 60 : 50;
+diff --git a/esp32ami/components/amiga/amiga_internal.h b/esp32ami/components/amiga/amiga_internal.h
+index 0bd0c9c..0af4107 100644
+--- a/esp32ami/components/amiga/amiga_internal.h
++++ b/esp32ami/components/amiga/amiga_internal.h
+@@ -452,3 +452,36 @@ static inline int ami_e_wait(int t)
+     int div = ((t + ami.e_phase) % 10 + 10) % 10;
+     return (div ? 14 - div : 4) + 6 - 4;
+ }
++
++/* state.c: save states. Each unit's state goes through one function, the
++ * same way for saving and loading: ST() each field (a load writes it, a
++ * save reads it). Host order, the build's own sizes (the format's version,
++ * AMIGA_STATE_VERSION, changes with a unit's fields). */
++typedef struct {
++    uint8_t *buf;                   /* the state (a save: NULL only counts) */
++    size_t at, cap;
++    bool load;
++    bool bad;                       /* past the end, or a section not as expected */
++    size_t mark, section_end;       /* (the section's length field, its end) */
++} ami_state_t;
++void st_bytes(ami_state_t *st, void *p, size_t n);
++#define ST(st, v)       st_bytes((st), &(v), sizeof(v))
++void st_begin(ami_state_t *st, const char *tag);
++void st_end(ami_state_t *st);
++bool st_find(const uint8_t *buf, size_t len, const char *tag, ami_state_t *st);
++uint32_t st_hash(const void *p, size_t n, uint32_t h);
++void amiga_state(ami_state_t *st);      /* amiga.c */
++void autoconf_state(ami_state_t *st);
++void cpu_state(ami_state_t *st);        /* cpu_unit.c: Musashi's, then mem_state() */
++void mem_state(ami_state_t *st);
++void cia_state(ami_state_t *st);
++void custom_state(ami_state_t *st);
++void copper_state(ami_state_t *st);
++void blitter_state(ami_state_t *st);
++void display_state(ami_state_t *st);
++void audio_state(ami_state_t *st);
++void floppy_state(ami_state_t *st);
++bool floppy_state_disks(const uint8_t *buf, size_t len, char *why, size_t why_len);
++void input_state(ami_state_t *st);
++void rtc_state(ami_state_t *st);
++void wait_state(ami_state_t *st);
+diff --git a/esp32ami/components/amiga/audio.c b/esp32ami/components/amiga/audio.c
+index 25c4f1b..b422ed4 100644
+--- a/esp32ami/components/amiga/audio.c
++++ b/esp32ami/components/amiga/audio.c
+@@ -412,3 +412,20 @@ int amiga_audio_render(int16_t *dst, int frames)
+     s_read += (uint32_t)n;
+     return n;
+ }
++
++/* (state.c) The channels, the mixing and the filters; the ring stays (what
++ * is in it plays out), and whether the sound is on is the host's */
++void audio_state(ami_state_t *st)
++{
++    ST(st, au.ch);
++    ST(st, au.period);
++    ST(st, au.sample_left);
++    ST(st, au.acc_l);
++    ST(st, au.acc_r);
++    ST(st, au.lp1_l);
++    ST(st, au.lp1_r);
++    ST(st, au.lp2_l);
++    ST(st, au.lp2_r);
++    ST(st, au.lp3_l);
++    ST(st, au.lp3_r);
++}
+diff --git a/esp32ami/components/amiga/autoconf.c b/esp32ami/components/amiga/autoconf.c
+index a095edb..8e17940 100644
+--- a/esp32ami/components/amiga/autoconf.c
++++ b/esp32ami/components/amiga/autoconf.c
+@@ -133,3 +133,11 @@ void autoconf_write16(uint32_t a, uint16_t v)
+ {
+     autoconf_write8(a & ~1u, v >> 8);
+ }
++
++/* (state.c) */
++void autoconf_state(ami_state_t *st)
++{
++    ST(st, s_boards);
++    ST(st, s_count);
++    ST(st, s_current);
++}
+diff --git a/esp32ami/components/amiga/blitter.c b/esp32ami/components/amiga/blitter.c
+index d940724..1a1660c 100644
+--- a/esp32ami/components/amiga/blitter.c
++++ b/esp32ami/components/amiga/blitter.c
+@@ -646,3 +646,9 @@ void blitter_reset(void)
+     }
+     blit = (blitter_t){ .afwm = 0xFFFF, .alwm = 0xFFFF, .end = NEVER };
+ }
++
++/* (state.c) */
++void blitter_state(ami_state_t *st)
++{
++    ST(st, blit);
++}
+diff --git a/esp32ami/components/amiga/cia.c b/esp32ami/components/amiga/cia.c
+index ec71393..2feba1b 100644
+--- a/esp32ami/components/amiga/cia.c
++++ b/esp32ami/components/amiga/cia.c
+@@ -412,3 +412,9 @@ void cia_reset(void)
+         c->next = NEVER;
+     }
+ }
++
++/* (state.c) Both CIAs (no pointers in them) */
++void cia_state(ami_state_t *st)
++{
++    ST(st, cia);
++}
+diff --git a/esp32ami/components/amiga/copper.c b/esp32ami/components/amiga/copper.c
+index 09e2549..30b38ce 100644
+--- a/esp32ami/components/amiga/copper.c
++++ b/esp32ami/components/amiga/copper.c
+@@ -234,3 +234,9 @@ void copper_run(int now, int limit)
+         cop.state = cop.at == NEVER ? COP_STOPPED : COP_WAIT;
+     }
+ }
++
++/* (state.c) */
++void copper_state(ami_state_t *st)
++{
++    ST(st, cop);
++}
+diff --git a/esp32ami/components/amiga/cpu_unit.c b/esp32ami/components/amiga/cpu_unit.c
+index 059a30f..531a836 100644
+--- a/esp32ami/components/amiga/cpu_unit.c
++++ b/esp32ami/components/amiga/cpu_unit.c
+@@ -34,3 +34,73 @@
+ 
+ #include "m68kcpu.c"
+ #include "m68kops.c"
++
++/* (state.c) The 68000's registers and Musashi's own state, then mem.c's
++ * (the bus, the prefetch). Between two frames: no slice under way. The
++ * CPU's kind and its tables are amiga_init()'s; the callbacks too. */
++void cpu_state(ami_state_t *st)
++{
++    m68ki_cpu_core *c = &m68ki_cpu;
++    ST(st, c->ir);
++    ST(st, c->ppc);
++    ST(st, c->pc);
++    ST(st, c->dar);
++    ST(st, c->sp);
++    ST(st, c->vbr);
++    ST(st, c->sfc);
++    ST(st, c->dfc);
++    ST(st, c->cacr);
++    ST(st, c->caar);
++    ST(st, c->t1_flag);
++    ST(st, c->t0_flag);
++    ST(st, c->s_flag);
++    ST(st, c->m_flag);
++    ST(st, c->x_flag);
++    ST(st, c->n_flag);
++    ST(st, c->not_z_flag);
++    ST(st, c->v_flag);
++    ST(st, c->c_flag);
++    ST(st, c->int_mask);
++    ST(st, c->int_level);
++    ST(st, c->stopped);
++    ST(st, c->pref_addr);
++    ST(st, c->pref_data);
++    /* (fields a build may not have: always in the state, 0 there) */
++    uint32_t pref2 = 0, valid = 0, fault = 0, tail = 0;
++#if M68K_EMULATE_PREFETCH
++    pref2 = c->pref_data2;
++    valid = c->pref_valid;
++#endif
++#ifdef M68K_FAULT_ADDRESS
++    fault = m68ki_fault_address;
++#endif
++#ifdef M68K_BUS_SLOTS
++    tail = m68ki_slot_tail;
++#endif
++    ST(st, pref2);
++    ST(st, valid);
++    ST(st, fault);
++    ST(st, tail);
++    if (st->load) {
++#if M68K_EMULATE_PREFETCH
++        c->pref_data2 = pref2;
++        c->pref_valid = valid;
++#endif
++#ifdef M68K_FAULT_ADDRESS
++        m68ki_fault_address = fault;
++#endif
++#ifdef M68K_BUS_SLOTS
++        m68ki_slot_tail = tail;
++#endif
++    }
++    ST(st, c->instr_mode);
++    ST(st, c->run_mode);
++    ST(st, c->reset_cycles);
++    ST(st, c->virq_state);
++    ST(st, c->nmi_pending);
++    ST(st, m68ki_initial_cycles);
++    ST(st, m68ki_remaining_cycles);
++    ST(st, m68ki_tracing);
++    ST(st, m68ki_address_space);
++    mem_state(st);
++}
+diff --git a/esp32ami/components/amiga/custom.c b/esp32ami/components/amiga/custom.c
+index d0b81b6..016118e 100644
+--- a/esp32ami/components/amiga/custom.c
++++ b/esp32ami/components/amiga/custom.c
+@@ -45,10 +45,19 @@ static uint16_t read_reg(uint32_t reg);
+  * from many places.) wait.c passes the slices after the first one whole.
+  */
+ #define POLL_PCS        32
++/* The PCs looked at + 1, by their low bits, and what was found there:
++ * poll_wait()'s and poll_vhpos_v()'s (file scope for custom_state()) */
++static struct {
++    uint32_t wait_pc[POLL_PCS];
++    bool wait_loop[POLL_PCS];
++    uint32_t vhpos_pc[POLL_PCS];
++    int8_t vhpos_ok[POLL_PCS];          /* 1 skip-when-looping, 0 never, -1 undecided */
++} s_poll;
++
+ static void poll_wait(void)
+ {
+-    static uint32_t s_pc[POLL_PCS];             /* the PCs looked at + 1, by their low bits */
+-    static bool s_loop[POLL_PCS];
++    uint32_t *s_pc = s_poll.wait_pc;
++    bool *s_loop = s_poll.wait_loop;
+     if (!ami.cpu_running) {
+         return;
+     }
+@@ -104,8 +113,8 @@ static void sub8_flags(uint8_t dst, uint8_t src, int *n, int *z, int *v, int *c)
+  */
+ static void poll_vhpos_v(uint8_t vbyte)
+ {
+-    static uint32_t s_pc[POLL_PCS];
+-    static int8_t s_ok[POLL_PCS];       /* 1 skip-when-looping, 0 never, -1 undecided */
++    uint32_t *s_pc = s_poll.vhpos_pc;
++    int8_t *s_ok = s_poll.vhpos_ok;
+     if (!ami.cpu_running) {
+         return;
+     }
+@@ -412,3 +421,9 @@ void custom_reset(void)
+     ami.beamcon0 = ami.ntsc ? 0 : BEAMCON0_PAL;
+     ami_update_irq();
+ }
++
++/* (state.c) The registers kept here are ami's (amiga.c); the polls' tables */
++void custom_state(ami_state_t *st)
++{
++    ST(st, s_poll);
++}
+diff --git a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+index 0a30658..37bd99e 100644
+--- a/esp32ami/components/amiga/display.c
++++ b/esp32ami/components/amiga/display.c
+@@ -2293,3 +2293,158 @@ void display_dbg_line(int y, uint16_t *dst)
+         }
+     }
+ }
++
++/* ---- Save states (state.c) ----
++ *
++ * The registers, the line's state and the frames' bookkeeping, then the
++ * records the next pictures can still show: each field's latest and
++ * pinned frames whole, of the others the rows a short frame (or NTSC's
++ * fewer lines) may leave as they are. The rest are marked empty (written
++ * again before they are shown). Between two frames: no row of this frame
++ * yet (s.pal_row NULL).
++ */
++#define STATE_TAIL_ROWS (AMIGA_SCREEN_LINES_NTSC - 1)  /* the first row a frame may not reach */
++
++static void row_state(ami_state_t *st, row_t *rows, int i)
++{
++    row_t *r = &rows[i];
++    uint32_t key = r->key;
++    ST(st, key);
++    if (key == 0) {
++        /* never written since the reset: all zero */
++        if (st->load) {
++            memset(r, 0, sizeof(*r));
++        }
++        return;
++    }
++    if (st->load) {
++        memset(r, 0, sizeof(*r));
++        r->key = key;
++    }
++    ST(st, r->con0);
++    ST(st, r->con1);
++    ST(st, r->con2);
++    ST(st, r->con3);
++    ST(st, r->con4);
++    ST(st, r->fmode);
++    ST(st, r->first);
++    ST(st, r->x0);
++    ST(st, r->x1);
++    ST(st, r->planes);
++    ST(st, r->ncolors);
++    ST(st, r->words);
++    ST(st, r->changes);
++    ST(st, r->scroll);
++    ST(st, r->sprites);
++    ST(st, r->brdsprt);
++    ST(st, r->spr_words);
++    ST(st, r->spr_num);
++    ST(st, r->spr_x);
++    ST(st, r->spr_a);
++    ST(st, r->spr_b);
++    /* the palette: a row of the same frame (its index; -1 none) */
++    int16_t pal = -1;
++    if (!st->load && r->pal) {
++        ptrdiff_t off = (const uint8_t *)r->pal - (const uint8_t *)rows[0].color;
++        if (off >= 0 && off % (ptrdiff_t)sizeof(row_t) == 0 && off / (ptrdiff_t)sizeof(row_t) < PIC_LINES) {
++            pal = (int16_t)(off / (ptrdiff_t)sizeof(row_t));
++        } else {
++            st->bad = true;
++        }
++    }
++    ST(st, pal);
++    ST(st, r->color_hash);
++    ST(st, r->color_set);
++    if (r->color_set) {
++        st_bytes(st, r->color, (size_t)s.ncolors * sizeof(uint32_t));
++    }
++    if (r->changes > MAX_CHANGES || r->planes > MAX_PLANES || (size_t)r->planes * r->words > MAX_WORDS) {
++        st->bad = true;
++        return;
++    }
++    st_bytes(st, r->change, r->changes * sizeof(change_t));
++    st_bytes(st, r->data, (size_t)r->planes * r->words * sizeof(uint16_t));
++    if (st->load) {
++        r->pal = pal >= 0 && pal < PIC_LINES ? rows[pal].color : NULL;
++    }
++}
++
++void display_state(ami_state_t *st)
++{
++    ST(st, s.bplcon0);
++    ST(st, s.bplcon1);
++    ST(st, s.bplcon2);
++    ST(st, s.bplcon3);
++    ST(st, s.bplcon4);
++    ST(st, s.fmode);
++    ST(st, s.spr);
++    ST(st, s.diwstrt);
++    ST(st, s.diwstop);
++    ST(st, s.ddfstrt);
++    ST(st, s.ddfstop);
++    ST(st, s.diwhigh);
++    ST(st, s.diwhigh_set);
++    ST(st, s.mod);
++    ST(st, s.pt);
++    ST(st, s.vwin);
++    ST(st, s.fetch_at);
++    ST(st, s.fetched);
++    ST(st, s.con0);
++    ST(st, s.con1);
++    ST(st, s.con2);
++    ST(st, s.con3);
++    ST(st, s.con4);
++    ST(st, s.fmode_line);
++    ST(st, s.first);
++    ST(st, s.planes);
++    ST(st, s.words);
++    ST(st, s.data_key);
++    ST(st, s.data);
++    ST(st, s.changes);
++    ST(st, s.change);
++    ST(st, s.scroll);
++    ST(st, s.late);
++    ST(st, s.late_value);
++    ST(st, s.ncolors);
++    ST(st, s.color);
++    ST(st, s.pal_hash);
++    ST(st, s.pal_row_hash);
++    ST(st, s.sure_rows);
++    ST(st, s.clxcon);
++    ST(st, s.clxcon2);
++    ST(st, s.clxdat);
++    ST(st, s.clx_frames);
++    ST(st, s.signature);
++    ST(st, s.lace);
++    ST(st, s.shres);
++    ST(st, s.hash);
++    uint32_t state[2] = { __atomic_load_n(&s.state[0], __ATOMIC_ACQUIRE),
++                          __atomic_load_n(&s.state[1], __ATOMIC_ACQUIRE) };
++    ST(st, state);
++    ST(st, s.writing);
++    ST(st, s.field);
++    ST(st, s.lace_seen);
++    ST(st, s.shres_seen);
++    ST(st, s.field1);
++    ST(st, s.first_line);
++    if (st->load) {
++        __atomic_store_n(&s.state[0], state[0], __ATOMIC_RELEASE);
++        __atomic_store_n(&s.state[1], state[1], __ATOMIC_RELEASE);
++        s.pal_row = NULL;
++        d.row = NULL;               /* (the presenter's line: drawn again) */
++    }
++    for (int f = 0; f < 2; f++) {
++        for (int b = 0; b < 3; b++) {
++            row_t *rows = buffer(f, b);
++            bool whole = (uint32_t)b == LATEST(state[f]) || (uint32_t)b == PINNED(state[f]);
++            for (int i = 0; i < PIC_LINES; i++) {
++                if (whole || i >= STATE_TAIL_ROWS) {
++                    row_state(st, rows, i);
++                } else if (st->load) {
++                    rows[i].key = 0;            /* (written again before it's shown) */
++                    rows[i].color_set = false;
++                }
++            }
++        }
++    }
++}
+diff --git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
+index 101e98b..8e461d6 100644
+--- a/esp32ami/components/amiga/floppy.c
++++ b/esp32ami/components/amiga/floppy.c
+@@ -1098,3 +1098,173 @@ void amiga_floppy_status(amiga_floppy_status_t *st)
+         }
+     }
+ }
++
++/* ---- Save states (state.c) ----
++ *
++ * The FLOP section: first each drive's disk (its file, size and hash; the
++ * image itself only when written to in memory), which a load puts in
++ * before anything else (floppy_state_disks()); then the drives (motor,
++ * head, the disk's turn), the track under each head and Paula's side.
++ */
++
++/* A drive's disk: what floppy_state_disks() reads first */
++typedef struct {
++    bool has;
++    char path[256], shown[256];
++    uint32_t size, hash;
++    bool image;                     /* the image follows (written to in memory) */
++} disk_id_t;
++
++static void disk_id(ami_state_t *st, disk_id_t *id)
++{
++    ST(st, id->has);
++    ST(st, id->path);
++    ST(st, id->shown);
++    ST(st, id->size);
++    ST(st, id->hash);
++    ST(st, id->image);
++}
++
++void floppy_state(ami_state_t *st)
++{
++    for (int i = 0; i < AMIGA_FLOPPIES; i++) {
++        drive_t *d = &s_drive[i];
++        disk_id_t id = { 0 };
++        if (!st->load && d->data) {
++            id.has = true;
++            memcpy(id.path, d->path, sizeof(id.path));
++            memcpy(id.shown, d->shown, sizeof(id.shown));
++            id.size = d->size;
++            id.image = d->any_dirty || d->ext_moved;
++            id.hash = id.image ? 0 : st_hash(d->data, d->size, 0x811C9DC5u);
++        }
++        disk_id(st, &id);
++        if (id.image) {
++            /* (the load's disk pass gave the drive a buffer this size) */
++            if (st->load && (!d->data || strcmp(d->path, id.path) != 0)) {
++                st->bad = true;
++                return;
++            }
++            st_bytes(st, d->data, id.size);
++        }
++        if (!id.has) {
++            continue;
++        }
++        if (st->load) {
++            memcpy(d->shown, id.shown, sizeof(d->shown));
++            d->size = id.size;
++        }
++        ST(st, d->sectors);
++        ST(st, d->ext);
++        ST(st, d->ext_tracks);
++        ST(st, d->ext_off);
++        ST(st, d->ext_moved);
++        ST(st, d->rp9_disk);
++        ST(st, d->rp9_disks);
++        ST(st, d->fast);
++        ST(st, d->protect);
++        ST(st, d->dirty);
++        ST(st, d->any_dirty);
++        ST(st, d->mfm_track);
++        ST(st, d->track_words);
++        if (d->mfm_track >= 0) {
++            if (d->track_words < 0 || d->track_words > MFM_MAX) {
++                st->bad = true;
++                return;
++            }
++            st_bytes(st, d->mfm, (size_t)d->track_words * sizeof(uint16_t));
++        }
++    }
++    for (int i = 0; i < DRIVES; i++) {
++        drive_t *d = &s_drive[i];
++        ST(st, d->present);
++        ST(st, d->motor);
++        ST(st, d->selected);
++        ST(st, d->cylinder);
++        ST(st, d->changed);
++        ST(st, d->spinup);
++        ST(st, d->id_bit);
++        ST(st, d->pos);
++        ST(st, d->frac);
++        ST(st, d->word_time);
++        ST(st, d->turn);
++        ST(st, d->reads);
++        ST(st, d->writes);
++    }
++    ST(st, s_side);
++    ST(st, s_at);
++    ST(st, s_seed);
++    ST(st, dk);
++}
++
++/* The saved disks into their drives before the state is loaded: the same
++ * file again only if the one in the drive isn't it (its hash) */
++bool floppy_state_disks(const uint8_t *buf, size_t len, char *why, size_t why_len)
++{
++    ami_state_t st;
++    if (!st_find(buf, len, "FLOP", &st)) {
++        snprintf(why, why_len, "no disks in the state");
++        return false;
++    }
++    disk_id_t id[AMIGA_FLOPPIES];
++    for (int i = 0; i < AMIGA_FLOPPIES; i++) {
++        drive_t *d = &s_drive[i];
++        disk_id(&st, &id[i]);
++        if (st.bad) {
++            snprintf(why, why_len, "a damaged state");
++            return false;
++        }
++        if (id[i].image) {
++            st.at += id[i].size;
++        }
++        if (!id[i].has) {
++            continue;
++        }
++        /* (the rest of this drive's fields, as floppy_state() has them:
++         * read into a copy; its track's words follow) */
++        drive_t t = *d;
++        ST(&st, t.sectors);
++        ST(&st, t.ext);
++        ST(&st, t.ext_tracks);
++        ST(&st, t.ext_off);
++        ST(&st, t.ext_moved);
++        ST(&st, t.rp9_disk);
++        ST(&st, t.rp9_disks);
++        ST(&st, t.fast);
++        ST(&st, t.protect);
++        ST(&st, t.dirty);
++        ST(&st, t.any_dirty);
++        ST(&st, t.mfm_track);
++        ST(&st, t.track_words);
++        if (t.mfm_track >= 0) {
++            st.at += (size_t)t.track_words * sizeof(uint16_t);
++        }
++    }
++    for (int i = 0; i < AMIGA_FLOPPIES; i++) {
++        drive_t *d = &s_drive[i];
++        if (!id[i].has) {
++            if (d->data) {
++                amiga_floppy_eject(i);
++            }
++            continue;
++        }
++        bool same = d->data && strcmp(d->path, id[i].path) == 0 && d->size == id[i].size &&
++                    (id[i].image || st_hash(d->data, d->size, 0x811C9DC5u) == id[i].hash);
++        if (!same) {
++            amiga_floppy_eject(i);
++            if (!load_file(i, id[i].path)) {
++                snprintf(why, why_len, "DF%d: cannot read %.200s", i, id[i].path);
++                return false;
++            }
++            if (id[i].size > d->size && id[i].image && !d->ext) {
++                snprintf(why, why_len, "DF%d: %.200s is not as saved", i, id[i].path);
++                return false;
++            }
++            if (!id[i].image && (d->size != id[i].size || st_hash(d->data, d->size, 0x811C9DC5u) != id[i].hash)) {
++                snprintf(why, why_len, "DF%d: %.200s changed since", i, id[i].path);
++                return false;
++            }
++        }
++    }
++    return true;
++}
+diff --git a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+index 6b634b9..14e2bde 100644
+--- a/esp32ami/components/amiga/include/amiga.h
++++ b/esp32ami/components/amiga/include/amiga.h
+@@ -311,6 +311,33 @@ int amiga_floppy_head(void);
+  * usual one), as another drive would have */
+ void amiga_floppy_seed(uint32_t seed);
+ 
++/* ---- Save states: the whole machine, between two frames (state.c) ----
++ * Called only while amiga_run_frame() isn't running (the task that runs
++ * it, between two calls). The ROM isn't in a state (its hash is), nor the
++ * disks (their files by name and hash, unless written to in memory): a
++ * load puts the saved disks back into their drives. Not with a hard disk.
++ */
++#define AMIGA_STATE_VERSION     1
++
++/* The machine a state needs: amiga_init() with these first */
++typedef struct {
++    uint8_t model;                  /* amiga_model_t */
++    bool ecs, ntsc, ext;
++    uint32_t chip_size, slow_size, fast_size;
++    uint16_t kick_major, kick_minor;
++    uint32_t kick_size, kick_hash;  /* (the hash of the working copy) */
++} amiga_state_machine_t;
++
++/* Bytes enough for a state now (0: none can be saved) */
++size_t amiga_state_size(void);
++/* The state into buf: its length, 0 if it didn't fit (or none can be saved) */
++size_t amiga_state_save(uint8_t *buf, size_t cap);
++/* The machine a state needs; false if it's no state of this version */
++bool amiga_state_machine(const uint8_t *buf, size_t len, amiga_state_machine_t *m);
++/* The machine as saved; false (why: a reason) if the state is of another
++ * version or machine (nothing changed then) or a saved disk can't be had */
++bool amiga_state_load(const uint8_t *buf, size_t len, char *why, size_t why_len);
++
+ /* The Kickstart's version (e.g. 34.5) from its header; false if the image
+  * isn't one (size, checksum)
+  */
+diff --git a/esp32ami/components/amiga/input.c b/esp32ami/components/amiga/input.c
+index c9d7175..f361b7c 100644
+--- a/esp32ami/components/amiga/input.c
++++ b/esp32ami/components/amiga/input.c
+@@ -279,3 +279,11 @@ uint16_t input_pot_low(void)
+     }
+     return v;
+ }
++
++/* (state.c) The keyboard's queue and handshake, the mouse's counters,
++ * the joystick, the text being typed */
++void input_state(ami_state_t *st)
++{
++    ST(st, s_in);
++    ST(st, s_type);
++}
+diff --git a/esp32ami/components/amiga/mem.c b/esp32ami/components/amiga/mem.c
+index 86f3a41..81bd0cd 100644
+--- a/esp32ami/components/amiga/mem.c
++++ b/esp32ami/components/amiga/mem.c
+@@ -949,6 +949,36 @@ MEM_FETCH unsigned int prefetch16(uint32_t a, bool opcode)
+     return w;
+ }
+ 
++/* (state.c, through cpu_state()) The 68000's bus and its prefetch; the
++ * banks made again from ami (its overlay, the fast RAM's place: loaded
++ * before) */
++void mem_state(ami_state_t *st)
++{
++    if (st->load) {
++        mem_update_map();
++    }
++    ST(st, s_m.after);
++    ST(st, s_m.n);
++    ST(st, s_m.last_at);
++    ST(st, s_m.last_wait);
++    ST(st, s_m.no_wait);
++    ST(st, s_m.slow);
++    ST(st, s_m.blit_frac);
++    ST(st, s_taken);
++    ST(st, s_any_taken);
++    ST(st, s_pref.addr);
++    ST(st, s_pref.data);
++    ST(st, s_ic.cacr);
++    ST(st, s_ic.tag);
++    if (st->load && !(s_pref.addr & 1)) {
++        /* the quick path's word after it, as pref_quick() set it */
++        uint32_t a = s_pref.addr, b = (a >> 16) & 0xFF;
++        s_pref.end = a | 0xFFFE;
++        s_pref.next = (const uint16_t *)(s_m.rmap[b] + a + 2);
++        s_pref.kind = s_m.kind[b];
++    }
++}
++
+ /* The 68EC020's word at s_ic.next */
+ static inline uint32_t fetch_next(uint32_t a)
+ {
+diff --git a/esp32ami/components/amiga/rtc.c b/esp32ami/components/amiga/rtc.c
+index ecc7987..c7d32e4 100644
+--- a/esp32ami/components/amiga/rtc.c
++++ b/esp32ami/components/amiga/rtc.c
+@@ -189,3 +189,15 @@ void rtc_write(int reg, uint8_t v)
+         break;
+     }
+ }
++
++/* (state.c) The clock's registers (its offset and start stay the host's:
++ * the time goes on) */
++void rtc_state(ami_state_t *st)
++{
++    ST(st, s_rtc.cd);
++    ST(st, s_rtc.ce);
++    ST(st, s_rtc.cf);
++    ST(st, s_rtc.digit);
++    ST(st, s_rtc.held);
++    ST(st, s_rtc.written);
++}
+diff --git a/esp32ami/components/amiga/state.c b/esp32ami/components/amiga/state.c
+new file mode 100644
+index 0000000..10a4b74
+--- /dev/null
++++ b/esp32ami/components/amiga/state.c
+@@ -0,0 +1,280 @@
++/*
++ * Save states: the whole machine between two frames, into a buffer and
++ * back (amiga.h). Each unit has one function for its state, the same for
++ * saving and loading (ami_state_t, amiga_internal.h); this file puts their
++ * sections together:
++ *
++ *   header   "AMISTATE", the format's version, the length, a hash of the
++ *            rest, the machine it needs (model, chipset, memory, Kickstart)
++ *   sections a tag of 4 characters, the length, the unit's fields in host
++ *            order: AMIG, ACON, MEMS, CPU, CIA, CUST, COPR, BLIT, DISP,
++ *            AUDI, FLOP, INPT, RTC, WAIT
++ *
++ * Saved with the machine stopped between two frames (amiga_run_frame()
++ * returned): no instruction, line or event is under way then. The ROM is
++ * not saved (the Kickstart's hash must match), nor the disks: their files
++ * by name and hash, unless a track was written to the image in memory.
++ * A hard disk can't be saved (its image changes in place).
++ */
++#include <stdio.h>
++#include <string.h>
++#include "amiga_internal.h"
++
++#define STATE_MAGIC     "AMISTATE"
++#define STATE_HEADER    (8 + 4 + 4 + 4)
++
++void st_bytes(ami_state_t *st, void *p, size_t n)
++{
++    if (st->bad || st->at + n > st->cap) {
++        st->bad = true;
++        return;
++    }
++    if (st->load) {
++        memcpy(p, st->buf + st->at, n);
++    } else if (st->buf) {
++        memcpy(st->buf + st->at, p, n);
++    }
++    st->at += n;
++}
++
++void st_begin(ami_state_t *st, const char *tag)
++{
++    char t[4];
++    memcpy(t, tag, 4);
++    st_bytes(st, t, 4);
++    if (st->load && memcmp(t, tag, 4) != 0) {
++        st->bad = true;
++    }
++    uint32_t len = 0;
++    st->mark = st->at;
++    ST(st, len);
++    st->section_end = st->at + len;
++}
++
++void st_end(ami_state_t *st)
++{
++    if (st->bad) {
++        return;
++    }
++    if (st->load) {
++        if (st->at != st->section_end) {
++            st->bad = true;
++        }
++    } else if (st->buf) {
++        uint32_t len = (uint32_t)(st->at - st->mark - 4);
++        memcpy(st->buf + st->mark, &len, 4);
++    }
++}
++
++/* A section of a state (its fields next), after the header */
++bool st_find(const uint8_t *buf, size_t len, const char *tag, ami_state_t *st)
++{
++    size_t at = STATE_HEADER;
++    while (at + 8 <= len) {
++        uint32_t n;
++        memcpy(&n, buf + at + 4, 4);
++        if (n > len - at - 8) {
++            return false;
++        }
++        if (memcmp(buf + at, tag, 4) == 0) {
++            *st = (ami_state_t){ .buf = (uint8_t *)buf, .cap = at + 8 + n, .at = at + 8, .load = true,
++                                 .mark = at + 4, .section_end = at + 8 + n };
++            return true;
++        }
++        at += 8 + n;
++    }
++    return false;
++}
++
++uint32_t st_hash(const void *p, size_t n, uint32_t h)
++{
++    const uint8_t *b = p;
++    for (size_t i = 0; i < n; i++) {
++        h = (h ^ b[i]) * 0x01000193u;
++    }
++    return h;
++}
++
++/* The machine a state needs: what amiga_init() was given */
++static void machine(ami_state_t *st, amiga_state_machine_t *m)
++{
++    st_begin(st, "MACH");
++    ST(st, m->model);
++    ST(st, m->ecs);
++    ST(st, m->ntsc);
++    ST(st, m->chip_size);
++    ST(st, m->slow_size);
++    ST(st, m->fast_size);
++    ST(st, m->ext);
++    ST(st, m->kick_major);
++    ST(st, m->kick_minor);
++    ST(st, m->kick_size);
++    ST(st, m->kick_hash);
++    st_end(st);
++}
++
++static void this_machine(amiga_state_machine_t *m)
++{
++    memset(m, 0, sizeof(*m));
++    m->model = (uint8_t)ami.model;
++    m->ecs = ami.ecs;
++    m->ntsc = ami.ntsc;
++    m->chip_size = ami.chip_size;
++    m->slow_size = ami.slow_size;
++    m->fast_size = ami.fast_size;
++    m->ext = ami.ext != NULL;
++    m->kick_major = (uint16_t)ami.kick_major;
++    m->kick_minor = (uint16_t)ami.kick_minor;
++    m->kick_size = ami.rom_size;
++    /* (the working copy: words in host order, the same on the board and
++     * the PC) */
++    m->kick_hash = st_hash(ami.rom, ami.rom_size, 0x811C9DC5u);
++}
++
++/* Chip, slow and fast RAM */
++static void memory_state(ami_state_t *st)
++{
++    st_bytes(st, ami.chip, ami.chip_size);
++    if (ami.slow_size) {
++        st_bytes(st, ami.slow, ami.slow_size);
++    }
++    if (ami.fast_size) {
++        st_bytes(st, ami.fast, ami.fast_size);
++    }
++}
++
++/* Every unit, in the order a load needs: the memory map's inputs (ami,
++ * the boards, the memory) before the CPU's section rebuilds the map */
++static void units(ami_state_t *st)
++{
++    st_begin(st, "AMIG"); amiga_state(st); st_end(st);
++    st_begin(st, "ACON"); autoconf_state(st); st_end(st);
++    st_begin(st, "MEMS"); memory_state(st); st_end(st);
++    st_begin(st, "CPU "); cpu_state(st); st_end(st);
++    st_begin(st, "CIA "); cia_state(st); st_end(st);
++    st_begin(st, "CUST"); custom_state(st); st_end(st);
++    st_begin(st, "COPR"); copper_state(st); st_end(st);
++    st_begin(st, "BLIT"); blitter_state(st); st_end(st);
++    st_begin(st, "DISP"); display_state(st); st_end(st);
++    st_begin(st, "AUDI"); audio_state(st); st_end(st);
++    st_begin(st, "FLOP"); floppy_state(st); st_end(st);
++    st_begin(st, "INPT"); input_state(st); st_end(st);
++    st_begin(st, "RTC "); rtc_state(st); st_end(st);
++    st_begin(st, "WAIT"); wait_state(st); st_end(st);
++}
++
++static bool savable(void)
++{
++    for (int i = 0; i < AMIGA_HARD_DISKS; i++) {
++        if (hd_image(i)) {
++            return false;
++        }
++    }
++    return !ami.cpu_running && !hdboard_wanted() && !gayle_present();
++}
++
++/* The whole state into buf (NULL: only counted) */
++static size_t save(uint8_t *buf, size_t cap)
++{
++    ami_state_t st = { .buf = buf, .cap = cap };
++    char magic[8];
++    memcpy(magic, STATE_MAGIC, 8);
++    uint32_t version = AMIGA_STATE_VERSION, len = 0, hash = 0;
++    st_bytes(&st, magic, 8);
++    ST(&st, version);
++    ST(&st, len);
++    ST(&st, hash);
++    amiga_state_machine_t m;
++    this_machine(&m);
++    machine(&st, &m);
++    units(&st);
++    if (st.bad) {
++        return 0;
++    }
++    if (buf) {
++        len = (uint32_t)st.at;
++        hash = st_hash(buf + STATE_HEADER, st.at - STATE_HEADER, 0x811C9DC5u);
++        memcpy(buf + 12, &len, 4);
++        memcpy(buf + 16, &hash, 4);
++    }
++    return st.at;
++}
++
++size_t amiga_state_size(void)
++{
++    if (!savable()) {
++        return 0;
++    }
++    /* (the counting pass with the largest variable parts: the display's
++     * records and the disks' tracks as they are now; then room to spare
++     * for a busier frame) */
++    return save(NULL, (size_t)-1) + 512 * 1024;
++}
++
++size_t amiga_state_save(uint8_t *buf, size_t cap)
++{
++    if (!savable()) {
++        AMI_LOGW("state: not with a hard disk");
++        return 0;
++    }
++    return save(buf, cap);
++}
++
++/* The header and the machine: false if it's no state of this format */
++static bool header(const uint8_t *buf, size_t len, amiga_state_machine_t *m, size_t *at)
++{
++    if (len < STATE_HEADER || memcmp(buf, STATE_MAGIC, 8) != 0) {
++        return false;
++    }
++    uint32_t version, total, hash;
++    memcpy(&version, buf + 8, 4);
++    memcpy(&total, buf + 12, 4);
++    memcpy(&hash, buf + 16, 4);
++    if (version != AMIGA_STATE_VERSION || total != len ||
++        hash != st_hash(buf + STATE_HEADER, len - STATE_HEADER, 0x811C9DC5u)) {
++        return false;
++    }
++    ami_state_t st = { .buf = (uint8_t *)buf, .cap = len, .at = STATE_HEADER, .load = true };
++    memset(m, 0, sizeof(*m));
++    machine(&st, m);
++    *at = st.at;
++    return !st.bad;
++}
++
++bool amiga_state_machine(const uint8_t *buf, size_t len, amiga_state_machine_t *m)
++{
++    size_t at;
++    return header(buf, len, m, &at);
++}
++
++bool amiga_state_load(const uint8_t *buf, size_t len, char *why, size_t why_len)
++{
++    amiga_state_machine_t want, have;
++    size_t at;
++    if (!header(buf, len, &want, &at)) {
++        snprintf(why, why_len, "not a save state of this version");
++        return false;
++    }
++    this_machine(&have);
++    if (memcmp(&want, &have, sizeof(want)) != 0) {
++        snprintf(why, why_len, "made with other memory or another Kickstart");
++        return false;
++    }
++    if (!savable()) {
++        snprintf(why, why_len, "not with a hard disk");
++        return false;
++    }
++    /* the disks first: a disk that can't be had leaves the machine as it is */
++    if (!floppy_state_disks(buf, len, why, why_len)) {
++        return false;
++    }
++    ami_state_t st = { .buf = (uint8_t *)buf, .cap = len, .at = at, .load = true };
++    units(&st);
++    if (st.bad || st.at != len) {
++        /* (a state of this version that doesn't parse: a bug) */
++        snprintf(why, why_len, "a damaged state: the Amiga was reset");
++        amiga_reset();
++        return false;
++    }
++    return true;
++}
+diff --git a/esp32ami/components/amiga/wait.c b/esp32ami/components/amiga/wait.c
+index f9a674f..8535d07 100644
+--- a/esp32ami/components/amiga/wait.c
++++ b/esp32ami/components/amiga/wait.c
+@@ -998,3 +998,17 @@ bool wait_poll_loops(uint32_t pc)
+     return l && l->t == pc && loops(l, pc, m68k_get_reg(NULL, M68K_REG_SR), &limit, &fixed, &moved) &&
+            limit == NEVER;
+ }
++
++/* (state.c) The loops found (the last one by its index) */
++void wait_state(ami_state_t *st)
++{
++    int last = s_w.last ? (int)(s_w.last - s_w.loop) : -1;
++    ST(st, s_w.loop);
++    ST(st, s_w.next);
++    ST(st, last);
++    ST(st, s_w.not_pc);
++    ST(st, s_w.last_pc);
++    if (st->load) {
++        s_w.last = last >= 0 && last < LOOPS ? &s_w.loop[last] : NULL;
++    }
++}

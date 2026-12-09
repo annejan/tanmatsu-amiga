@@ -22,6 +22,7 @@ static int page_rows(const menu_t* m) {
         case MENU_PAGE_DISKS: return 1 + m->disk_count;  // "Eject", then the disks
         case MENU_PAGE_KICKS: return m->kick_count;
         case MENU_PAGE_MEMORY: return m->memory_count;
+        case MENU_PAGE_STATES: return 2 * MENU_SLOTS;  // save in slot 1-3, load from slot 1-3
         default: return 0;
     }
 }
@@ -84,6 +85,9 @@ static menu_action_t change(menu_t* m, int dir) {
             }
             m->view = (m->view + dir + m->view_count) % m->view_count;
             return act(MENU_DO_VIEW);
+        case MENU_ITEM_COLOURS:
+            m->crt = !m->crt;
+            return act(MENU_DO_COLOURS);
         case MENU_ITEM_DRAW: {
             // auto, 1, 2, 4 and round
             static const int order[4] = {DRAW_AUTO, 1, 2, 4};
@@ -129,6 +133,9 @@ static menu_action_t key_main(menu_t* m, menu_key_t key) {
             to_page(m, MENU_PAGE_DISKS, m->df[m->drive] + 1);
             return act(MENU_DO_NOTHING);
         case MENU_ITEM_RESET: return act(MENU_DO_RESET);
+        case MENU_ITEM_STATE:
+            to_page(m, MENU_PAGE_STATES, 0);
+            return act(MENU_DO_NOTHING);
         case MENU_ITEM_KICK:
             to_page(m, MENU_PAGE_KICKS, m->kick);
             return act(MENU_DO_NOTHING);
@@ -190,6 +197,24 @@ menu_action_t menu_key(menu_t* m, menu_key_t key) {
             return act(MENU_DO_NOTHING);
         }
 
+        case MENU_PAGE_STATES: {
+            if (key == MENU_KEY_ESC || key == MENU_KEY_LEFT) {
+                to_page(m, MENU_PAGE_MAIN, MENU_ITEM_STATE);
+                return act(MENU_DO_NOTHING);
+            }
+            if (key != MENU_KEY_ENTER) {
+                return act(MENU_DO_NOTHING);
+            }
+            const bool    load = m->sel >= MENU_SLOTS;
+            menu_action_t a    = act(load ? MENU_DO_LOAD : MENU_DO_SAVE);
+            a.index            = m->sel % MENU_SLOTS;
+            if (load && m->slot[a.index][0] == '\0') {
+                menu_note(m, "Slot %d is empty.", a.index + 1);
+                return act(MENU_DO_NOTHING);
+            }
+            return a;
+        }
+
         case MENU_PAGE_CONFIRM:
             if (key == MENU_KEY_ESC || key == MENU_KEY_LEFT) {
                 to_page(m, m->confirm_for, m->choice);
@@ -223,7 +248,7 @@ bool menu_power(int64_t now_us, int64_t* last_us, bool menu_open) {
 
 #define FONT_SIZE 18  // the font's own 9 pixels, doubled
 #define CHAR_W    14
-#define ROW_H     28
+#define ROW_H     26
 #define LEFT      24
 #define VALUE_X   (LEFT + 11 * CHAR_W)
 #define TITLE_H   36
@@ -255,8 +280,8 @@ static const char* every(int draw) {
 
 static void main_row(const menu_t* m, int item, const char** label, char* value, size_t len) {
     static const char* const labels[MENU_ITEM_COUNT] = {
-        "Back to the Amiga", "DF0:", "DF1:", "Reset the Amiga", "Kickstart", "Memory",
-        "View", "Draw", "Volume", "Figures", "Leave to the launcher",
+        "Back to the Amiga", "DF0:", "DF1:", "Reset the Amiga", "States", "Kickstart", "Memory",
+        "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
     };
     *label   = labels[item];
     value[0] = '\0';
@@ -265,11 +290,13 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
         case MENU_ITEM_DF1:
             snprintf(value, len, "%s", name_of(m->disks, m->disk_count, m->df[item - MENU_ITEM_DF0], "(empty)"));
             break;
+        case MENU_ITEM_STATE: snprintf(value, len, "save or load (%d slots)", MENU_SLOTS); break;
         case MENU_ITEM_KICK: snprintf(value, len, "%s", name_of(m->kicks, m->kick_count, m->kick, "-")); break;
         case MENU_ITEM_MEMORY:
             snprintf(value, len, "%s", name_of(m->memories, m->memory_count, m->memory, "-"));
             break;
         case MENU_ITEM_VIEW: snprintf(value, len, "< %s >", name_of(m->views, m->view_count, m->view, "-")); break;
+        case MENU_ITEM_COLOURS: snprintf(value, len, "< %s >", m->crt ? "monitor" : "direct"); break;
         case MENU_ITEM_DRAW:
             if (m->draw == DRAW_AUTO) {
                 snprintf(value, len, "< auto, now %s >", every(m->draw_now));
@@ -290,9 +317,11 @@ static const char* help(int item) {
         case MENU_ITEM_DF0: return "Enter: another disk, or eject. logo+N: next.";
         case MENU_ITEM_DF1: return "Enter: another disk, or eject. Read only.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";
+        case MENU_ITEM_STATE: return "The whole Amiga to the SD card, and back.";
         case MENU_ITEM_KICK: return "Enter: another one. The Amiga restarts.";
         case MENU_ITEM_MEMORY: return "Enter: other memory. The Amiga restarts.";
         case MENU_ITEM_VIEW: return "How the picture fills the screen (logo+V).";
+        case MENU_ITEM_COLOURS: return "Monitor: darker middle steps, as a PAL CRT.";
         case MENU_ITEM_DRAW: return "Auto: fewer pictures when slow (logo+D).";
         case MENU_ITEM_VOLUME: return "The speaker. The volume keys work too.";
         case MENU_ITEM_FIGURES: return "Speed figures over the picture (logo+F).";
@@ -314,6 +343,7 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         case MENU_PAGE_KICKS: snprintf(title, sizeof(title), "Amiga 500 - Kickstart"); break;
         case MENU_PAGE_MEMORY: snprintf(title, sizeof(title), "Amiga 500 - memory"); break;
         case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga 500 - restart?"); break;
+        case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga 500 - save states"); break;
         default: snprintf(title, sizeof(title), "Amiga 500 - the Amiga waits"); break;
     }
     text(&b, BLUE, LEFT, 9, title, 48);
@@ -334,6 +364,14 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
             main_row(m, i, &label, value, sizeof(value));
             text(&b, fg, LEFT, y, label, value[0] ? 10 : list_cols + 2);
             text(&b, fg, VALUE_X, y, value, value_cols);
+            continue;
+        }
+        if (m->page == MENU_PAGE_STATES) {
+            const int slot = i % MENU_SLOTS;
+            char      label[32];
+            snprintf(label, sizeof(label), "%s state %d", i < MENU_SLOTS ? "Save" : "Load", slot + 1);
+            text(&b, fg, LEFT, y, label, 12);
+            text(&b, fg, VALUE_X + 2 * CHAR_W, y, m->slot[slot][0] ? m->slot[slot] : "(empty)", value_cols - 2);
             continue;
         }
         const char* name = "";
@@ -369,7 +407,11 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
     }
 
     // The note, or what the selected item does
-    const char* line = m->note[0] ? m->note : m->page == MENU_PAGE_MAIN ? help(m->sel) : "";
+    const char* line = m->note[0]                     ? m->note
+                       : m->page == MENU_PAGE_MAIN   ? help(m->sel)
+                       : m->page == MENU_PAGE_STATES ? (m->sel < MENU_SLOTS ? "Saves the Amiga as it is now (over it)."
+                                                                            : "The Amiga as saved, its disks back in.")
+                                                     : "";
     text(&b, m->note[0] ? ORANGE : WHITE, LEFT, NOTE_Y, line, rows > MENU_ROWS ? 36 : 48);
 
     // The keys of this page
@@ -382,6 +424,10 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         case MENU_PAGE_CONFIRM:
             foot[0] = "Enter: restart   Esc, Left: back";
             foot[1] = "Power: leave";
+            break;
+        case MENU_PAGE_STATES:
+            foot[0] = "Up, Down: choose   Save: for the disk in DF0:";
+            foot[1] = "Enter: OK   Esc, Left: back   Power: leave";
             break;
         default:
             foot[0] = "Up, Down: choose   *: in use now";

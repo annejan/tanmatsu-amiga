@@ -8,8 +8,9 @@
 //                                   of the codec), by the timer when there
 //                                   is no sound or the codec stops taking it;
 //                                   between two frames: what the keys and
-//                                   the menu ask (a disk, a reset, a restart)
-//                                   and the pause while the menu is open
+//                                   the menu ask (a disk, a reset, a restart,
+//                                   a save state saved or loaded) and the
+//                                   pause while the menu is open
 //   ami-pres  core 0, priority 5    draws the view, the PPA puts it on the
 //                                   panel; skips pictures that did not change;
 //                                   draws every frame, every 2nd or every 4th
@@ -29,6 +30,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "amiga.h"
 #include "bsp/device.h"
@@ -65,6 +70,7 @@ _Static_assert(MENU_W <= VIEW_PANEL_W && MENU_H <= VIEW_PANEL_H, "menu size");
 #define ROM_MAX         (512 * 1024)
 #define CHIP_MAX_KB     1024
 #define SLOW_MAX_KB     512
+#define FAST_MAX_KB     4096
 #define SOUND_AHEAD     (AMIGA_AUDIO_HZ / 25)  // frames of sound to keep waiting: two video frames
 #define SOUND_STALL_US  1000000                // the codec took nothing this long: pace by the timer
 #define LINE_US         5000000                // the measured line
@@ -75,14 +81,33 @@ _Static_assert(MENU_W <= VIEW_PANEL_W && MENU_H <= VIEW_PANEL_H, "menu size");
 #define ANSWER_WAIT_MS  10000                  // a disk or a restart done by the emulation task
 
 const port_memory_t port_memory[PORT_MEMORY_COUNT] = {
-    {"512 KB chip + 512 KB slow (A500)", 512, 512},
-    {"1 MB chip (ECS Agnus)", 1024, 0},
-    {"1 MB chip + 512 KB slow (ECS Agnus)", 1024, 512},
+    {"512 KB chip + 512 KB slow (A500)", 512, 512, 0},
+    {"1 MB chip (ECS Agnus)", 1024, 0, 0},
+    {"1 MB chip + 512 KB slow (ECS Agnus)", 1024, 512, 0},
+    {"512 KB chip + 512 KB slow + 2 MB fast", 512, 512, 2048},
+    {"1 MB chip + 512 KB slow + 4 MB fast", 1024, 512, 4096},
 };
 
-int port_memory_find(int chip_kb, int slow_kb) {
+// A choice in at most 27 characters, for the notice: "512K chip+512K slow+2M fast"
+static const char* memory_short(int memory) {
+    static char          text[40];
+    const port_memory_t* m = &port_memory[memory];
+    int                  n = m->chip_kb >= 1024
+                                 ? snprintf(text, sizeof(text), "%luM chip", (unsigned long)m->chip_kb / 1024)
+                                 : snprintf(text, sizeof(text), "%luK chip", (unsigned long)m->chip_kb);
+    if (m->slow_kb) {
+        n += snprintf(text + n, sizeof(text) - n, "+%luK slow", (unsigned long)m->slow_kb);
+    }
+    if (m->fast_kb) {
+        snprintf(text + n, sizeof(text) - n, "+%luM fast", (unsigned long)m->fast_kb / 1024);
+    }
+    return text;
+}
+
+int port_memory_find(int chip_kb, int slow_kb, int fast_kb) {
     for (int i = 0; i < PORT_MEMORY_COUNT; i++) {
-        if ((int)port_memory[i].chip_kb == chip_kb && (int)port_memory[i].slow_kb == slow_kb) {
+        if ((int)port_memory[i].chip_kb == chip_kb && (int)port_memory[i].slow_kb == slow_kb &&
+            (int)port_memory[i].fast_kb == fast_kb) {
             return i;
         }
     }
@@ -94,6 +119,7 @@ static uint8_t*       s_kick;  // the Kickstart in use, as dumped
 static uint8_t*       s_load;  // a Kickstart being checked
 static uint8_t*       s_rom;   // the machine's working copy
 static uint8_t*       s_slow;  // the trapdoor RAM's buffer (used when the memory choice has it)
+static uint8_t*       s_fast;  // the fast RAM board's buffer (allocated by the first choice with fast RAM)
 static uint32_t       s_rom_size;
 static int            s_ks_major, s_ks_minor;
 
@@ -105,6 +131,7 @@ static int                  s_memory;
 
 // What the presenter is asked to do
 static volatile view_t   s_view = VIEW_PAL;
+static bool              s_crt  = true;  // amiga_set_crt_colours()
 static volatile int      s_draw = DRAW_AUTO;  // the setting: DRAW_AUTO, 1, 2, 4
 static volatile int      s_draw_now = 1;      // the rate in use (auto: drawrate.c's)
 static volatile int      s_auto_now = 1;      // what auto uses now (with a fixed rate: 1, where auto starts)
@@ -128,12 +155,12 @@ static volatile bool s_hold, s_held;
 // reads the new one into the same buffer), and a restart replaces the
 // whole machine. The caller's task fills in the request and sets s_req;
 // the emulation task does it, sets s_answer and clears s_req.
-typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART } req_t;
+typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD } req_t;
 enum { ANSWER_NONE, ANSWER_OK, ANSWER_FAILED };
 static int  s_req = REQ_NONE;
 static int  s_answer;
 static int  s_req_drive, s_req_index, s_req_kick, s_req_memory;
-static char s_req_message[64];  // why a restart failed (for the menu's note line)
+static char s_req_message[64];  // why a restart, a save or a load failed (for the menu's note line)
 
 // The counters (stats.h): the tasks add to them under the lock
 static portMUX_TYPE     s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -239,15 +266,28 @@ static bool insert_disk(int drive, const char* path) {
 
 // ---- The machine ----
 
+static void* psram_alloc(size_t n);
+
 // Sets s_cfg up for memory choice `memory` and the Kickstart in s_kick,
 // and (again) starts the machine. The disks stay in their drives.
 static bool start_machine(int memory) {
     const port_memory_t* m = &port_memory[memory];
+    // Fast RAM only when a choice has it: then FAST_MAX_KB once, kept for
+    // later restarts. Without it the machine has no fast RAM board.
+    if (m->fast_kb && !s_fast) {
+        s_fast = psram_alloc(FAST_MAX_KB * 1024);
+        if (!s_fast) {
+            ESP_LOGE(TAG, "no memory for %lu KB of fast RAM", (unsigned long)FAST_MAX_KB);
+            return false;
+        }
+    }
     s_cfg.model            = AMIGA_A500;
     s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus
     s_cfg.chip_size        = m->chip_kb * 1024;
     s_cfg.slow_size        = m->slow_kb * 1024;
     s_cfg.slow             = m->slow_kb ? s_slow : NULL;
+    s_cfg.fast_size        = m->fast_kb * 1024;
+    s_cfg.fast             = m->fast_kb ? s_fast : NULL;
     s_cfg.kickstart        = s_kick;
     s_cfg.kickstart_size   = s_rom_size;
     s_cfg.rom              = s_rom;
@@ -256,6 +296,213 @@ static bool start_machine(int memory) {
     }
     s_memory = memory;
     ESP_LOGI(TAG, "Amiga: Kickstart %d.%d, %s", s_ks_major, s_ks_minor, m->name);
+    return true;
+}
+
+// ---- Save states ----
+//
+// A file in PORT_STATES for each slot of the disk in DF0: (its name
+// without the ending, "no-disk" for none): the port's header, then the
+// core's state (amiga_state_save(): the whole machine, the disks by name
+// and hash). Saved and loaded by the emulation task between two frames;
+// the disk images are only read. Loading starts the Amiga again first
+// when the state needs another Kickstart or memory.
+
+#define STATE_MAGIC   "A500STAT"
+#define STATE_VERSION 1
+
+typedef struct {
+    char     magic[8];
+    uint32_t version;
+    uint32_t core_len;    // the core's state after this header
+    uint32_t memory;      // port_memory[]
+    char     kick[256];   // the Kickstart's file
+    char     df[2][256];  // the disks' files ("": none; the core's state has them too)
+} port_state_t;
+
+static uint8_t* s_state;  // the file's bytes (PSRAM, kept)
+static size_t   s_state_cap;
+
+// Aligned to PSRAM's cache line (128 bytes: the P4's L2 line is 64 or
+// 128): the SD card's DMA then reads and writes
+// the file's whole sectors straight from and to it, many in one command.
+// Unaligned, the SD driver copies each 512-byte sector through its own
+// small buffer, one command a sector: seconds for a state.
+static bool state_buffer(size_t n) {
+    if (n <= s_state_cap) {
+        return true;
+    }
+    const size_t align = 128;
+    n                  = (n + align - 1) / align * align;
+    heap_caps_free(s_state);
+    s_state     = heap_caps_aligned_alloc(align, n, MALLOC_CAP_SPIRAM);
+    s_state_cap = s_state ? n : 0;
+    return s_state != NULL;
+}
+
+// The whole of buf to or from a file, with read() and write(): no stdio
+// buffer between, so FATFS gets the whole length at once
+static bool file_io(int fd, uint8_t* buf, size_t n, bool out) {
+    while (n > 0) {
+        const ssize_t r = out ? write(fd, buf, n) : read(fd, buf, n);
+        if (r <= 0) {
+            return false;
+        }
+        buf += r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+// The file of slot `slot` for the disk now in DF0:
+static void state_path(int slot, char* path, size_t len) {
+    char        name[64];
+    const char* disk = s_df[0] >= 0 ? disk_name(s_df[0]) : "no-disk";
+    snprintf(name, sizeof(name), "%s", disk);
+    char* dot = strrchr(name, '.');
+    if (dot != NULL && dot != name) {
+        *dot = '\0';
+    }
+    snprintf(path, len, PORT_STATES "/%s-%d.ast", name, slot + 1);
+}
+
+static int disk_index(const char* path) {
+    for (int i = 0; path != NULL && i < s_conf->disk_count; i++) {
+        if (strcmp(s_conf->disks[i], path) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool save_state(int slot, char* why, size_t len) {
+    const int64_t t0   = esp_timer_get_time();
+    const size_t  core = amiga_state_size();
+    if (core == 0) {
+        snprintf(why, len, "This Amiga cannot be saved.");
+        return false;
+    }
+    if (!state_buffer(sizeof(port_state_t) + core)) {
+        snprintf(why, len, "No memory for the state.");
+        return false;
+    }
+    port_state_t h;
+    memset(&h, 0, sizeof(h));
+    memcpy(h.magic, STATE_MAGIC, sizeof(h.magic));
+    h.version = STATE_VERSION;
+    h.memory  = (uint32_t)s_memory;
+    snprintf(h.kick, sizeof(h.kick), "%s", s_conf->kicks[s_kick_index]);
+    for (int d = 0; d < 2; d++) {
+        snprintf(h.df[d], sizeof(h.df[d]), "%s", amiga_floppy_path(d) ? amiga_floppy_path(d) : "");
+    }
+    h.core_len = (uint32_t)amiga_state_save(s_state + sizeof(h), s_state_cap - sizeof(h));
+    if (h.core_len == 0) {
+        snprintf(why, len, "The Amiga could not be saved.");
+        return false;
+    }
+    memcpy(s_state, &h, sizeof(h));
+    const int64_t t1 = esp_timer_get_time();
+    // A new file first, then in the old one's place: a failed write keeps the old state
+    char path[160], part[168];
+    state_path(slot, path, sizeof(path));
+    snprintf(part, sizeof(part), "%s.new", path);
+    mkdir(PORT_DIR, 0777);
+    mkdir(PORT_STATES, 0777);
+    const size_t n  = sizeof(h) + h.core_len;
+    const int    fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    bool         ok = fd >= 0 && file_io(fd, s_state, n, true);
+    if (fd >= 0 && close(fd) != 0) {
+        ok = false;
+    }
+    if (ok) {
+        remove(path);
+        ok = rename(part, path) == 0;
+    }
+    if (!ok) {
+        remove(part);
+        snprintf(why, len, "Cannot write the SD card.");
+        return false;
+    }
+    ESP_LOGI(TAG, "state saved: %s, %u bytes (state %lu ms, file %lu ms)", path, (unsigned)n,
+             (unsigned long)((t1 - t0) / 1000), (unsigned long)((esp_timer_get_time() - t1) / 1000));
+    return true;
+}
+
+static bool load_state(int slot, char* why, size_t len) {
+    const int64_t t0 = esp_timer_get_time();
+    char          path[160];
+    state_path(slot, path, sizeof(path));
+    struct stat st;
+    if (stat(path, &st) != 0 || st.st_size < (off_t)sizeof(port_state_t)) {
+        snprintf(why, len, "Slot %d is empty.", slot + 1);
+        return false;
+    }
+    const size_t n = (size_t)st.st_size;
+    if (!state_buffer(n)) {
+        snprintf(why, len, "No memory for the state.");
+        return false;
+    }
+    const int fd = open(path, O_RDONLY);
+    bool      ok = fd >= 0 && file_io(fd, s_state, n, false);
+    if (fd >= 0) {
+        close(fd);
+    }
+    port_state_t h;
+    memcpy(&h, s_state, sizeof(h));
+    if (!ok || memcmp(h.magic, STATE_MAGIC, sizeof(h.magic)) != 0 || h.version != STATE_VERSION ||
+        h.core_len != n - sizeof(h)) {
+        snprintf(why, len, "Slot %d: not a state of this version.", slot + 1);
+        return false;
+    }
+    const uint8_t*        core = s_state + sizeof(h);
+    amiga_state_machine_t m;
+    if (!amiga_state_machine(core, h.core_len, &m)) {
+        snprintf(why, len, "Slot %d: not a state of this version.", slot + 1);
+        return false;
+    }
+    // The machine it needs, and its disks, before anything changes
+    const int memory = port_memory_find((int)(m.chip_size / 1024), (int)(m.slow_size / 1024),
+                                         (int)(m.fast_size / 1024));
+    int       kick   = -1;
+    for (int i = 0; i < s_conf->kick_count; i++) {
+        if (strcmp(s_conf->kicks[i], h.kick) == 0) {
+            kick = i;
+        }
+    }
+    if (memory < 0 || kick < 0) {
+        snprintf(why, len, "Its Kickstart %u.%u is not on the card.", m.kick_major, m.kick_minor);
+        return false;
+    }
+    for (int d = 0; d < 2; d++) {
+        struct stat ds;
+        h.df[d][sizeof(h.df[d]) - 1] = '\0';
+        if (h.df[d][0] && stat(h.df[d], &ds) != 0) {
+            snprintf(why, len, "DF%d: %.24s is not on the card.", d, base_name(h.df[d]));
+            return false;
+        }
+    }
+    if (kick != s_kick_index || memory != s_memory) {
+        char msg[160];
+        if (kick != s_kick_index && !port_check_kickstart(s_conf->kicks[kick], msg, sizeof(msg))) {
+            snprintf(why, len, "%s", s_kick_why);
+            return false;
+        }
+        if (!start_machine(memory)) {
+            snprintf(why, len, "The Amiga could not be set up.");
+            return false;
+        }
+        s_kick_index = kick;
+    }
+    char core_why[96];
+    if (!amiga_state_load(core, h.core_len, core_why, sizeof(core_why))) {
+        snprintf(why, len, "%.56s", core_why);
+        return false;
+    }
+    for (int d = 0; d < 2; d++) {
+        s_df[d] = disk_index(amiga_floppy_path(d));
+    }
+    ESP_LOGI(TAG, "state loaded: %s, %u bytes, %lu ms", path, (unsigned)n,
+             (unsigned long)((esp_timer_get_time() - t0) / 1000));
     return true;
 }
 
@@ -298,6 +545,12 @@ static bool serve(void) {
             }
             break;
         }
+        case REQ_SAVE:
+            ok = save_state(s_req_index, s_req_message, sizeof(s_req_message));
+            break;
+        case REQ_LOAD:
+            ok = load_state(s_req_index, s_req_message, sizeof(s_req_message));
+            break;
         default:
             break;
     }
@@ -596,9 +849,11 @@ static bool s_header_written;
 
 static void make_header(void) {
     snprintf(s_header, sizeof(s_header),
-             "# amiga500 " APP_VERSION " %s kick=%s ks=%d.%d chip=%lu slow=%lu ecs=%d df0=%s df1=%s sound=%d hz=%d",
+             "# amiga500 " APP_VERSION " %s kick=%s ks=%d.%d chip=%lu slow=%lu fast=%lu ecs=%d df0=%s df1=%s sound=%d "
+             "hz=%d",
              s_conf->build, base_name(s_conf->kicks[s_kick_index]), s_ks_major, s_ks_minor,
-             (unsigned long)port_memory[s_memory].chip_kb, (unsigned long)port_memory[s_memory].slow_kb, s_cfg.ecs,
+             (unsigned long)port_memory[s_memory].chip_kb, (unsigned long)port_memory[s_memory].slow_kb,
+             (unsigned long)port_memory[s_memory].fast_kb, s_cfg.ecs,
              s_df[0] >= 0 ? disk_name(s_df[0]) : "-", s_df[1] >= 0 ? disk_name(s_df[1]) : "-", s_sound,
              amiga_screen_hz());
     s_header_written = false;
@@ -680,7 +935,9 @@ static void save_settings(void) {
     snprintf(s.df1, sizeof(s.df1), "%s", disk_name(s_df[1]));
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
     s.slow_kb = (int)port_memory[s_memory].slow_kb;
+    s.fast_kb = (int)port_memory[s_memory].fast_kb;
     snprintf(s.view, sizeof(s.view), "%s", view_info(s_view)->name);
+    s.crt    = s_crt;
     s.draw   = s_draw;
     s.volume = speaker_get_volume();
     if (!settings_save(&s, PORT_SETTINGS)) {
@@ -747,6 +1004,25 @@ static const char*  s_kick_names[PORT_MAX_FILES];
 static const char*  s_memory_names[PORT_MEMORY_COUNT];
 static const char*  s_view_names[VIEW_COUNT];
 static int64_t      s_power_at;  // the last press of the power button
+
+// What each save state slot of the disk in DF0: holds (the menu's States page)
+static void slot_notes(menu_t* m) {
+    for (int k = 0; k < MENU_SLOTS; k++) {
+        char        path[160];
+        struct stat st;
+        state_path(k, path, sizeof(path));
+        m->slot[k][0] = '\0';
+        if (stat(path, &st) == 0) {
+            struct tm tm;
+            localtime_r(&st.st_mtime, &tm);
+            if (tm.tm_year >= 120) {
+                strftime(m->slot[k], sizeof(m->slot[k]), "saved %m-%d %H:%M", &tm);
+            } else {
+                snprintf(m->slot[k], sizeof(m->slot[k]), "saved");
+            }
+        }
+    }
+}
 
 static void menu_show(void) {
     static const view_layout_t layout = {
@@ -844,10 +1120,12 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->kick    = s_kick_index;
     m->memory  = s_memory;
     m->view    = s_view;
+    m->crt     = s_crt;
     m->draw    = s_draw;
     m->draw_now = s_auto_now;  // shown when the menu chooses auto
     m->volume  = speaker_get_volume();
     m->figures = s_stats_on;
+    slot_notes(m);
     menu_open(m);
     menu_show();
     // What came while the Amiga stopped and the menu was drawn (or while
@@ -937,7 +1215,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
                     make_header();
-                    notice("Kickstart %d.%d, %.24s", s_ks_major, s_ks_minor, port_memory[s_memory].name);
+                    notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
                     open = false;
                 } else if (got == ANSWER_FAILED) {
                     menu_note(m, "%s", s_req_message);
@@ -946,8 +1224,46 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 }
                 break;
             }
+            case MENU_DO_SAVE:
+            case MENU_DO_LOAD: {
+                const bool save = a.what == MENU_DO_SAVE;
+                menu_note(m, save ? "Saving the Amiga..." : "Loading the Amiga...");
+                menu_show();
+                const int64_t t0  = esp_timer_get_time();
+                const int     got = ask(save ? REQ_SAVE : REQ_LOAD, 0, a.index, 0, 0) ? wait_answer() : ANSWER_NONE;
+                const int     ds  = (int)((esp_timer_get_time() - t0 + 50000) / 100000);  // tenths of a second
+                if (got == ANSWER_OK) {
+                    if (!save) {
+                        m->df[0]  = s_df[0];
+                        m->df[1]  = s_df[1];
+                        m->kick   = s_kick_index;
+                        m->memory = s_memory;
+                        make_header();
+                    }
+                    notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
+                    open = false;
+                } else if (got == ANSWER_FAILED) {
+                    menu_note(m, "%s", s_req_message);
+                    // (a load may have started the Amiga again before it failed)
+                    m->kick   = s_kick_index;
+                    m->memory = s_memory;
+                } else {
+                    menu_note(m, "The Amiga does not answer.");
+                }
+                slot_notes(m);
+                break;
+            }
             case MENU_DO_VIEW:
                 s_view = (view_t)m->view;
+                break;
+            case MENU_DO_COLOURS:
+                // The presenter is held (s_held) while the menu shows
+                if (s_held) {
+                    s_crt = m->crt;
+                    amiga_set_crt_colours(s_crt);
+                } else {
+                    m->crt = s_crt;
+                }
                 break;
             case MENU_DO_DRAW:
                 s_draw = m->draw;
@@ -1029,6 +1345,8 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     }
 
     s_view = c->view >= 0 && c->view < VIEW_COUNT ? (view_t)c->view : VIEW_PAL;
+    s_crt  = c->crt;
+    amiga_set_crt_colours(s_crt);  // (the presenter starts below)
     s_draw = c->draw == 1 || c->draw == 2 || c->draw == 4 ? c->draw : DRAW_AUTO;
     speaker_set_volume(c->volume);
     save_settings();  // what the user chose at the start
