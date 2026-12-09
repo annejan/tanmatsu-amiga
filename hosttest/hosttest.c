@@ -17,6 +17,9 @@
 // usage: ht-<build> <kickstart.rom> <frames>
 // HT_DF0, HT_DF1 (disk images), HT_CHIP, HT_SLOW, HT_FAST (KB: 512, 512 and 0;
 // fast RAM is the autoconfig board at $200000),
+// HT_NEWHD=<path>:<MB> (a blank hard disk image made first), HT_HD0, HT_HD1
+// (hard disk images, inserted after amiga_init(): written in place;
+// HT_HDRO=1: opened as the menu's "HD writes: off" does, write protected),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
 // AMI_TIME (the clock's start, for runs that must match),
 // HT_RESTART=<frame>:<kickstart.rom>:<chip KB>:<slow KB>[:<fast KB>] (before that frame,
@@ -40,6 +43,7 @@
 
 #include "amiga.h"
 #include "overlay.h"
+#include "rofiles.h"
 #include "stats.h"
 #include "views.h"
 
@@ -211,6 +215,23 @@ int main(int argc, char** argv) {
     printf("Kickstart %d.%d, %lu KB chip, %lu KB slow, %lu KB fast, ECS %d\n", major, minor,
            (unsigned long)cfg.chip_size / 1024, (unsigned long)cfg.slow_size / 1024,
            (unsigned long)cfg.fast_size / 1024, cfg.ecs);
+    if (getenv("HT_NEWHD")) {
+        char     hd_path[400];
+        unsigned mb = 0;
+        if (sscanf(getenv("HT_NEWHD"), "%399[^:]:%u", hd_path, &mb) != 2 ||
+            !amiga_hd_create(hd_path, mb * 1048576u / 516096u * 516096u)) {
+            fprintf(stderr, "HT_NEWHD: can't make %s\n", getenv("HT_NEWHD"));
+            return 1;
+        }
+    }
+    rofiles_hdf_writable(!set("HT_HDRO"));
+    for (int d = 0; d < AMIGA_HARD_DISKS; d++) {
+        const char* path = getenv(d ? "HT_HD1" : "HT_HD0");
+        if (path != NULL && !amiga_hd_insert(d, path)) {
+            fprintf(stderr, "HD%d: can't use %s\n", d, path);
+            return 1;
+        }
+    }
     for (int d = 0; d < 2; d++) {
         const char* path = getenv(d ? "HT_DF1" : "HT_DF0");
         if (path == NULL) {
@@ -435,6 +456,15 @@ int main(int argc, char** argv) {
         printf(", fast RAM board at $%06lx\n", (unsigned long)chips.fast_base);
     } else {
         printf("memory free: Kickstart's lists not there\n");
+    }
+    amiga_hd_status_t hs;
+    amiga_hd_get_status(&hs);
+    for (int d = 0; d < AMIGA_HARD_DISKS; d++) {
+        if (amiga_hd_path(d)) {
+            printf("HD%d: %lu sectors read, %lu written, %s\n", d, (unsigned long)hs.reads[d],
+                   (unsigned long)hs.writes[d], amiga_hd_write_protected(d) ? "write protected" : "writable");
+            amiga_hd_eject(d);
+        }
     }
     amiga_floppy_status_t fl;
     amiga_floppy_status(&fl);

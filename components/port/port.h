@@ -20,6 +20,7 @@
 #define PORT_LOG_OLD  PORT_DIR "/log.old.txt"   // the run before's
 #define PORT_STATES   PORT_DIR "/states"        // save states: <disk in DF0>-<slot>.ast
 #define PORT_MAX_FILES 64                       // Kickstarts, disk images
+#define PORT_NEW_HDS   8                        // hard disks the menu may make in one run
 
 // The memory choices: chip RAM, the trapdoor's slow RAM, and fast RAM (a
 // Zorro II autoconfig board that Kickstart puts at $200000)
@@ -43,6 +44,10 @@ typedef struct {
     const char* const* disks;  // paths of the disk images on the card
     int                disk_count;
     int                df0, df1;  // index into disks, -1: empty
+    const char* const* hds;       // paths of the hard disk images (.hdf) on the card
+    int                hd_count;
+    int                hd;        // index into hds, -1: none
+    bool               hd_write;  // the Amiga may write to it (rofiles_hdf_writable())
     int                memory;    // index into port_memory
     int                view;      // view_t (views.h)
     bool               crt;       // the colours as a PAL monitor shows them (amiga_set_crt_colours())

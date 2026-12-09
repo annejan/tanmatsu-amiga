@@ -29,6 +29,7 @@ static const char* const memories[] = {"512 KB chip + 512 KB slow (A500)", "1 MB
                                        "1 MB chip + 512 KB slow (ECS Agnus)", "512 KB chip + 512 KB slow + 2 MB fast",
                                        "1 MB chip + 512 KB slow + 4 MB fast"};
 static const char* const views[]    = {"pal", "overscan", "wide", "lace", "plain"};
+static const char* const hds[]      = {"Workbench 3.1.hdf", "harddisk-100mb.hdf"};
 
 static void setup(menu_t* m) {
     memset(m, 0, sizeof(*m));
@@ -38,6 +39,10 @@ static void setup(menu_t* m) {
     m->kick_count   = 2;
     m->memories     = memories;
     m->memory_count = 5;
+    m->hds          = hds;
+    m->hd_count     = 2;
+    m->hd           = -1;
+    m->hd_write     = true;
     m->views        = views;
     m->view_count   = 5;
     m->df[0]        = 0;
@@ -94,13 +99,46 @@ int main(int argc, char** argv) {
     CHECK(a.what == MENU_DO_NOTHING && m.sel == MENU_ITEM_LEAVE, "up from the top wraps to Leave");
     CHECK(keys(&m, "e").what == MENU_DO_LEAVE, "Enter on Leave leaves");
     setup(&m);
-    a = keys(&m, "ddde");
+    a = keys(&m, "ddddde");
     CHECK(a.what == MENU_DO_RESET, "Enter on Reset resets");
+
+    // The hard disk: a list ("(none)", the disks, three new ones), then the question
+    setup(&m);
+    a = keys(&m, "ddde");
+    CHECK(m.page == MENU_PAGE_HDS && m.sel == 0, "Hard disk list on (none), the one in use");
+    a = keys(&m, "e");
+    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_HD, "the same: no restart");
+    a = keys(&m, "ede");
+    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_CONFIRM && m.confirm_for == MENU_PAGE_HDS,
+          "another one: the question first");
+    a = keys(&m, "e");
+    CHECK(a.what == MENU_DO_HD && a.index == 0 && a.new_mb == 0, "Enter: hard disk 0");
+    CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_HD && m.hd == -1, "back on Hard disk; the port sets hd");
+    a = keys(&m, "edddee");
+    CHECK(a.what == MENU_DO_HD && a.index == -1 && a.new_mb == 40, "a new blank disk of 40 MB");
+    a = keys(&m, "euee");
+    CHECK(a.what == MENU_DO_HD && a.new_mb == 500, "up from (none): a new one of 500 MB");
+    setup(&m);
+    m.hd = 1;
+    a = keys(&m, "dddeuuex");
+    CHECK(m.page == MENU_PAGE_HDS && m.sel == 0, "Esc on the question: back to the list");
+    a = keys(&m, "ee");
+    CHECK(a.what == MENU_DO_HD && a.index == -1 && a.new_mb == 0, "(none): no hard disk");
+    setup(&m);
+    a = keys(&m, "ddddr");
+    CHECK(a.what == MENU_DO_HD_WRITE && !m.hd_write, "HD writes: right turns them off");
+    a = keys(&m, "e");
+    CHECK(a.what == MENU_DO_HD_WRITE && m.hd_write, "Enter turns them on again");
+    // No save states with a hard disk in
+    setup(&m);
+    m.hd = 0;
+    a = keys(&m, "dddddde");
+    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.note[0] != '\0', "States with a hard disk: a note");
 
     // Save states: save in slots 1-3, then load from them; an empty slot loads nothing
     setup(&m);
     snprintf(m.slot[1], sizeof(m.slot[1]), "saved");
-    a = keys(&m, "dddde");
+    a = keys(&m, "dddddde");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_STATES && m.sel == 0, "States opens on Save state 1");
     a = keys(&m, "de");
     CHECK(a.what == MENU_DO_SAVE && a.index == 1, "Save state 2 saves in slot 2");
@@ -141,7 +179,7 @@ int main(int argc, char** argv) {
 
     // Kickstart: a list, then the question; Esc asks nothing
     setup(&m);
-    a = keys(&m, "ddddde");
+    a = keys(&m, "ddddddde");
     CHECK(m.page == MENU_PAGE_KICKS && m.sel == 0, "Kickstart list on the one in use");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN, "the same Kickstart: no restart");
@@ -155,12 +193,12 @@ int main(int argc, char** argv) {
     CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_KICK, "back on Kickstart");
     // Memory
     setup(&m);
-    a = keys(&m, "dddddde");
+    a = keys(&m, "dddddddde");
     CHECK(m.page == MENU_PAGE_MEMORY, "memory list");
     a = keys(&m, "ddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 2, "memory restart keeps the Kickstart");
     setup(&m);
-    a = keys(&m, "ddddddedddee");
+    a = keys(&m, "ddddddddedddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 3, "memory restart: fast RAM");
 
     // The settings: left and right, Enter as right
@@ -232,9 +270,10 @@ int main(int argc, char** argv) {
         struct {
             const char* name;
             const char* seq;
-        } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "ddddde"},
-                     {"confirm", "dddddede"}, {"memory", "dddddde"}, {"states", "dddded"}, {"volume", "uuul"}, {"note", ""},
-                     {"draw-auto", "uuuu"}, {"memory-fast", "dddddd"}};
+        } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "ddddddde"},
+                     {"confirm", "dddddddede"}, {"memory", "dddddddde"}, {"states", "dddddded"}, {"volume", "uuul"}, {"note", ""},
+                     {"draw-auto", "uuuu"}, {"memory-fast", "dddddddd"},
+                     {"hd", "ddde"}, {"hd-new", "dddeddde"}, {"hd-in", "ddd"}, {"hd-states", "dddddde"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
             if (strcmp(pages[i].name, "df0-long") == 0) {
@@ -245,6 +284,10 @@ int main(int argc, char** argv) {
             if (strcmp(pages[i].name, "states") == 0) {
                 snprintf(m.slot[0], sizeof(m.slot[0]), "saved 12-08 21:14");
                 snprintf(m.slot[2], sizeof(m.slot[2]), "saved 12-07 09:30");
+            }
+            if (strcmp(pages[i].name, "hd-in") == 0 || strcmp(pages[i].name, "hd-states") == 0) {
+                m.hd       = 0;
+                m.hd_write = false;
             }
             if (strcmp(pages[i].name, "memory-fast") == 0) {
                 m.memory = 3;  // the main page with the longest memory name as its value

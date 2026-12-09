@@ -50,6 +50,8 @@ static char s_roms[MAX_FILES][NAME_MAX_LEN];
 static char s_rom_paths[MAX_FILES][NAME_MAX_LEN + 16];
 static char s_disks[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)" for the choosers
 static char s_disk_paths[MAX_FILES][NAME_MAX_LEN + 16];
+static char s_hds[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)"
+static char s_hd_paths[MAX_FILES][NAME_MAX_LEN + 16];
 static char s_memory[PORT_MEMORY_COUNT][NAME_MAX_LEN];
 static char s_start[2][NAME_MAX_LEN];
 static char s_message[600];
@@ -333,10 +335,14 @@ void app_main(void) {
 
     static const char* const rom_endings[]  = {".rom", NULL};
     static const char* const disk_endings[] = {".adf", NULL};
+    static const char* const hd_endings[]   = {".hdf", NULL};
     const int rom_count  = find_files(s_roms, rom_endings);
     const int disk_count = find_files(&s_disks[1], disk_endings);
+    const int hd_count   = find_files(&s_hds[1], hd_endings);
     strcpy(s_disks[0], "(none)");
-    ESP_LOGI(TAG, "%d Kickstart ROM(s), %d disk image(s) in " PORT_DIR, rom_count, disk_count);
+    strcpy(s_hds[0], "(none)");
+    ESP_LOGI(TAG, "%d Kickstart ROM(s), %d disk image(s), %d hard disk(s) in " PORT_DIR, rom_count, disk_count,
+             hd_count);
     if (rom_count == 0) {
         fatal_message("No Kickstart ROM found.\n\n"
                       "Copy a Kickstart ROM of an Amiga 500\n"
@@ -356,6 +362,7 @@ void app_main(void) {
     }
     static const char* rom_ptrs[MAX_FILES];
     static const char* disk_ptrs[MAX_FILES];
+    static const char* hd_ptrs[MAX_FILES];
     for (int i = 0; i < rom_count; i++) {
         snprintf(s_rom_paths[i], sizeof(s_rom_paths[i]), PORT_DIR "/%.80s", s_roms[i]);
         rom_ptrs[i] = s_rom_paths[i];
@@ -363,6 +370,10 @@ void app_main(void) {
     for (int i = 0; i < disk_count; i++) {
         snprintf(s_disk_paths[i], sizeof(s_disk_paths[i]), PORT_DIR "/%.80s", s_disks[i + 1]);
         disk_ptrs[i] = s_disk_paths[i];
+    }
+    for (int i = 0; i < hd_count; i++) {
+        snprintf(s_hd_paths[i], sizeof(s_hd_paths[i]), PORT_DIR "/%.80s", s_hds[i + 1]);
+        hd_ptrs[i] = s_hd_paths[i];
     }
     for (int i = 0; i < PORT_MEMORY_COUNT; i++) {
         snprintf(s_memory[i], sizeof(s_memory[i]), "%s", port_memory[i].name);
@@ -375,6 +386,7 @@ void app_main(void) {
     int        rom          = find_name(s_roms, rom_count, last.kick);
     int        df0          = find_name(&s_disks[1], disk_count, last.df0);
     int        df1          = find_name(&s_disks[1], disk_count, last.df1);
+    int        hd           = find_name(&s_hds[1], hd_count, last.hd);
     int        mem          = port_memory_find(last.chip_kb, last.slow_kb, last.fast_kb);
     if (mem < 0) {
         mem = 0;
@@ -385,9 +397,10 @@ void app_main(void) {
     // With last choices whose Kickstart is still there: start with them, or choose again
     bool ask_all = true;
     if (had_settings && rom >= 0) {
-        snprintf(s_message, sizeof(s_message), "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nMemory     %s",
+        snprintf(s_message, sizeof(s_message),
+                 "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s\nMemory     %s",
                  s_roms[rom], df0 >= 0 ? s_disks[df0 + 1] : "(none)", df1 >= 0 ? s_disks[df1 + 1] : "(none)",
-                 s_memory[mem]);
+                 hd >= 0 ? s_hds[hd + 1] : "(none)", hd >= 0 && !last.hd_write ? " (read only)" : "", s_memory[mem]);
         strcpy(s_start[0], "Start");
         strcpy(s_start[1], "Choose again");
         const int answer = choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
@@ -449,6 +462,20 @@ void app_main(void) {
             df1 = d1 - 1;
         }
 
+        // The hard disk: "(none)" first (the menu can make a new one)
+        hd = -1;
+        if (hd_count > 0) {
+            const int h = choose("Which hard disk?",
+                                 "The Amiga writes to it at once, as to a real hard disk:\n"
+                                 "keep a copy. No save states while it is in.",
+                                 s_hds, hd_count + 1, find_name(&s_hds[1], hd_count, last.hd) + 1, FOOT_NEXT);
+            if (h < 0) {
+                leave();
+                return;
+            }
+            hd = h - 1;
+        }
+
         mem = choose("How much memory?", NULL, s_memory, PORT_MEMORY_COUNT, mem, FOOT_START);
         if (mem < 0) {
             leave();
@@ -467,10 +494,11 @@ void app_main(void) {
                 "logo+right Shift: Caps Lock\n"
                 "logo+N  next disk in DF0   logo+R  reset   logo+V  view\n"
                 "logo+D  draw rate          logo+F  figures\n\n"
-                "logo: the logo key (or Fn). Disks are read only.",
+                "logo: the logo key (or Fn). Floppy disks are read only;\n"
+                "a hard disk (.hdf) is written: keep a copy of it.",
                 "Amiga 500 Plus " APP_VERSION);
-    ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, %s", s_rom_paths[rom], df0 >= 0 ? s_disk_paths[df0] : "-",
-             df1 >= 0 ? s_disk_paths[df1] : "-", port_memory[mem].name);
+    ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, DH0 %s, %s", s_rom_paths[rom], df0 >= 0 ? s_disk_paths[df0] : "-",
+             df1 >= 0 ? s_disk_paths[df1] : "-", hd >= 0 ? s_hd_paths[hd] : "-", port_memory[mem].name);
 #ifndef AMIGA_RELEASE
     sdlog_flush();
 #endif
@@ -482,6 +510,10 @@ void app_main(void) {
         .disk_count = disk_count,
         .df0        = df0,
         .df1        = df1,
+        .hds        = hd_ptrs,
+        .hd_count   = hd_count,
+        .hd         = hd,
+        .hd_write   = last.hd_write,
         .memory     = mem,
         .view       = find_view(last.view),
         .crt        = last.crt,

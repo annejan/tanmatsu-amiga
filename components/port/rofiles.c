@@ -1,18 +1,25 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The user's disk images and ROMs are never changed. The link wraps fopen(),
+// The user's floppy images and ROMs are never changed. The link wraps fopen(),
 // remove() and rename() (-Wl,--wrap=..., components/port/CMakeLists.txt) and
 // refuses anything that would write, delete or move a file with one of
 // these endings. esp32ami's floppy code then opens the image read-only and
 // marks the disk write protected, so it never flushes tracks to it
 // (floppy.c: fopen "r+b", then "rb"). Plain C: the host test links it too.
+//
+// Hard disk images (.hdf) are guarded only while the menu's "Hard disk
+// writes" is off (rofiles_hdf_writable()): esp32ami then opens the image
+// read-only and the Amiga sees a write-protected disk. With it on, the
+// Amiga writes to the image in place, as to a real hard disk.
 
 #include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+
+#include "rofiles.h"
 
 FILE* __real_fopen(const char* path, const char* mode);
 int   __real_remove(const char* path);
@@ -22,8 +29,14 @@ FILE* __wrap_fopen(const char* path, const char* mode);
 int   __wrap_remove(const char* path);
 int   __wrap_rename(const char* from, const char* to);
 
+static bool s_hdf_writable = true;
+
+void rofiles_hdf_writable(bool on) {
+    s_hdf_writable = on;
+}
+
 static bool guarded(const char* path) {
-    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".hdf", ".rp9", ".rom", ".zip", ".a500"};
+    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".rp9", ".rom", ".zip", ".a500"};
     if (path == NULL) {
         return false;
     }
@@ -34,7 +47,7 @@ static bool guarded(const char* path) {
             return true;
         }
     }
-    return false;
+    return !s_hdf_writable && n >= 4 && strcasecmp(path + n - 4, ".hdf") == 0;
 }
 
 static bool writes(const char* mode) {
