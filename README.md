@@ -42,6 +42,13 @@ line. On the badge (Desert Dream, debug build) a line took a median of
 24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
 Each line is still flushed and synced, so a crash keeps it.
 
+Version 0.4.0 adds 2 MB of chip RAM to the memory choices, as an A500
+Plus with its A501+ trapdoor card has: 2 MB chip alone, or with 4 MB of
+fast RAM. Kickstart 1.3 and 3.1 both find all of it (PC checks: 1989 KB
+and 1967 KB of chip RAM free). The app now takes 2 MB of PSRAM for the
+chip RAM, 1 MB more than before. A save state with 2 MB chip is about
+2.2 MB.
+
 ## Status
 
 Measured on a Tanmatsu with the debug build, view `pal`. Everyway and State
@@ -133,7 +140,8 @@ To choose again, the app asks in turn:
 3. Which disk in DF1 ("(none)" is the first line).
 4. How much memory: 512 KB chip + 512 KB slow (an A500 with the trapdoor
    card), 1 MB chip, 1 MB chip + 512 KB slow, 512 KB chip + 512 KB slow +
-   2 MB fast, or 1 MB chip + 512 KB slow + 4 MB fast.
+   2 MB fast, 1 MB chip + 512 KB slow + 4 MB fast, 2 MB chip (an A500
+   Plus with its A501+ trapdoor card), or 2 MB chip + 4 MB fast.
 
 Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
