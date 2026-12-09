@@ -48,9 +48,10 @@ Version 0.6.0 adds the Amiga 1200: the 68EC020 at 14 MHz with
 esp32ami's translator (68EC020 code to RISC-V code), the AGA chipset, 2 MB
 of chip RAM and 0, 4 or 8 MB of fast RAM. It needs the A1200's own
 Kickstart: 3.0 (39.106) or 3.1 (40.68). The A1200 is **experimental**:
-Workbench 3.1, WHDLoad, Nexus 7 and the WHDLoad demos run at full speed,
-but the race of OutrunAGA runs at 86 to 98 % with sound gaps. See
-[Status](#status). The A500 is as before: the build now chooses the CPU
+on the badge Workbench 3.1 and the title of OutrunAGA (WHDLoad, from the
+hard disk) run at full speed, but its race runs at 86 to 98 % with sound
+gaps. Andromeda's Nexus 7 (AGA) and the WHDLoad demos run on the PC; their
+speed on the badge is not measured yet. See [Status](#status). The A500 is as before: the build now chooses the CPU
 at the start instead of at compile time, and the A500's speed stayed the
 same on the badge. The memory question is now "Which Amiga, and how much
 memory?", and the menu line Memory is now Machine. The start menu draws
@@ -139,6 +140,8 @@ hard disk with WHDLoad):
   start, with the music going on, right after a USB gamepad came back.
   This did not happen again on the badge, and not on the PC.
 - Without the translator (a debug test) the race runs at 72 to 74 %.
+- Not measured on the badge yet: Nexus 7 and other AGA demos. On the PC
+  (no speed figures) Nexus 7 runs 12000 frames from the hard disk.
 
 Not there: `.adz` and `.dms` images, writing to floppy disks, save states
 on the A1200, the A4000 and the CD32. Kickstarts for the A4000 and CD32
