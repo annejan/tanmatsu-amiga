@@ -56,7 +56,7 @@ at the start instead of at compile time, and the A500's speed stayed the
 same on the badge. The memory question is now "Which Amiga, and how much
 memory?", and the menu line Memory is now Machine. The start menu draws
 only the lines that change: a move takes about 100 ms instead of 200 to
-700 ms. The app is bigger (1.6 MB, the debug build 2.1 MB): the build's
+700 ms. The app is bigger (2.0 MB, the debug build 2.1 MB): the build's
 partition table has one app slot of 3200 KB instead of two of 2048 KB, as
 the launcher loads at most 3200 KB (found by tanmatsu-scummvm).
 

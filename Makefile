@@ -238,8 +238,20 @@ checkbuildenv:
 # Building
 
 .PHONY: build
-build: check-sdk icons checkbuildenv core
+build: check-sdk icons checkbuildenv core sdkconfig-fresh
 	source "$(IDF_SOURCE)" >/dev/null && idf.py $(IDF_PARAMS) build
+
+# An sdkconfig older than one of its defaults files goes: ESP-IDF reads the
+# defaults only when it makes the sdkconfig, so a changed sdkconfigs/* would
+# not reach a build that has one (0.6.0's local release build kept the
+# 68000 fixed that way)
+.PHONY: sdkconfig-fresh
+sdkconfig-fresh:
+	@for d in $(subst ;, ,$(SDKCONFIG_DEFAULTS)); do \
+		if [ -f "$(SDKCONFIG)" ] && [ "$$d" -nt "$(SDKCONFIG)" ]; then \
+			echo "$$d is newer than $(SDKCONFIG): made again"; rm -f "$(SDKCONFIG)"; break; \
+		fi; \
+	done
 
 .PHONY: reconfigure
 reconfigure: check-sdk checkbuildenv core
