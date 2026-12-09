@@ -204,6 +204,60 @@ the Amiga writes to it. The app remembers the choice.
 
 The app closes the image when you go back to the launcher.
 
+### WHDLoad
+
+[WHDLoad](https://www.whdload.de/) runs games and demos from the hard disk
+instead of from floppies. It is free. It works in this app with
+Kickstart 3.1 (40.63), a Workbench 3.1 hard disk and fast RAM: Arte,
+Enigma, Desert Dream, Mental Hangover and State of the Art run on the
+badge with "2 MB chip + 4 MB fast". WHDLoad needs Kickstart 2.0
+(version 37) or later, so not 1.3. Its documentation says that some
+installs need a 68010 or better (they use its VBR): those do not run
+here, as this Amiga has a 68000.
+
+The app does not come with WHDLoad, Workbench or games. To make a hard
+disk with them on a PC, for example with
+[amitools](https://github.com/cnvogelg/amitools) (`pip install amitools`):
+
+1. A disk with an RDB and one FFS partition, with Workbench 3.1 from your
+   own Workbench floppy on it:
+
+   ```
+   xdftool wb31.adf unpack wb
+   rdbtool wb.hdf create size=40Mi + init + add size=100% name=DH0 bootable=1 dostype=DOS3
+   xdftool wb.hdf open part=DH0 + format Workbench ffs+intl
+   for f in wb/Workbench3.1/*; do xdftool wb.hdf open part=DH0 + write "$f"; done
+   ```
+
+2. WHDLoad: unpack `WHDLoad_usr.lha` from whdload.de (`lha x`) and put
+   the files of its `C` folder in `C:`:
+
+   ```
+   for f in WHDLoad/C/*; do xdftool wb.hdf open part=DH0 + write "$f" C/$(basename "$f"); done
+   ```
+
+3. Each game or demo: its install from whdload.de (for example
+   `demos/Sanity_Arte.lha`) in a drawer of its own, with the slave, the
+   icon (the `.newicon` or `.inf` file, as `<name>.info`) and the disk
+   images. An install that says "DIC" in its `Install` script takes the
+   disks as they are: the ADF of disk 1 as `Disk.1`, of disk 2 as
+   `Disk.2`:
+
+   ```
+   xdftool wb.hdf open part=DH0 + makedir Demos/Arte
+   xdftool wb.hdf open part=DH0 + write "Arte Install/Arte.Slave" Demos/Arte/Arte.Slave
+   xdftool wb.hdf open part=DH0 + write "Arte Install/Arte.newicon" Demos/Arte/Arte.info
+   xdftool wb.hdf open part=DH0 + write arte.adf Demos/Arte/Disk.1
+   ```
+
+   Installs that use RawDIC, the Patcher or files from the disk need the
+   install script on an Amiga: run it in the app from the floppy, with the
+   hard disk in.
+
+Copy the `.hdf` to `/amiga` on the SD card and choose it as the hard
+disk. In Workbench, double-click the icon in the game's drawer. F10
+(logo+F4) quits back to Workbench on most installs.
+
 ## Keys
 
 The app's own keys go with the logo key: the meta key with the badger or
