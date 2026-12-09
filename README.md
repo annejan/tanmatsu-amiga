@@ -32,6 +32,11 @@ flip went from up to 13.3 ms to at most 0.9 ms a picture (debug build,
 Desert Dream and Everyway with 1 MB chip + 512 KB slow + 4 MB fast).
 The Konsool build is gone.
 
+Version 0.3.2 drops the largest free block (`intbig`) from the figures.
+`heap_caps_get_largest_free_block()` walks the whole heap with interrupts
+off; in another Tanmatsu port that took 15 to 27 ms and made the panel's
+refresh interrupt late (blue blinks).
+
 ## Status
 
 Measured on a Tanmatsu with the debug build, view `pal`. Everyway and State

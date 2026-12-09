@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
     b.snd_short    = 1;
     b.sndbuf_min   = 1210;
     b.failed       = 2;
-    stats_state_t s = {.hz = 50, .draw = 2, .view = "pal", .int_free = 280 * 1024, .int_big = 120 * 1024,
+    stats_state_t s = {.hz = 50, .draw = 2, .view = "pal", .int_free = 280 * 1024,
                        .int_min = 250 * 1024, .psram_free = 20000 * 1024, .stk_emu = 8000, .stk_pres = 5000,
                        .stk_snd = 2000, .stk_keys = 5000, .stk_usb = -1, .stk_hid = 1500, .stk_log = -1,
                        .stk_watch = -1, .pc = 0xfc0f94, .halted = false, .df0_reads = 123};
@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     const char* want1[] = {"t=15 ", "fps=50.0 ", "speed=100 ", "core1=62 ", "maxframe=18.2 ", "pics=25.0 ",
                            "render=4.0 ", "ppa=8.0 ", "blit=0.2 ", "flipwait=2.0 ", "core0p=30 ", "same=2.0 ",
                            "lores=20 ", "draw=2 ", "drawchg=0 ", "view=pal ", "pace=sound ", "under=3 ", "short=1 ",
-                           "sndbuf=1210 ", "int=280 ", "intbig=120 ", "intmin=250 ", "psram=20000 ",
+                           "sndbuf=1210 ", "int=280 ", "intmin=250 ", "psram=20000 ",
                            "stk_emu=8000 ", "stk_pres=5000 ", "stk_snd=2000 ", "stk_keys=5000 ", "stk_hid=1500 ",
                            "pc=fc0f94 ", "halt=0 ", "df0=123 ", "picfail=2"};
     for (size_t i = 0; i < sizeof(want1) / sizeof(want1[0]); i++) {
