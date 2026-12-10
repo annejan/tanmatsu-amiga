@@ -1,0 +1,37 @@
+# (port) wait.c reads the 68k's registers directly instead of through m68k_get_reg()'s switch
+--- a/esp32ami/components/amiga/wait.c	2026-12-10 01:27:55.798731780 +0100
++++ b/esp32ami/components/amiga/wait.c	2026-12-10 01:28:04.292144044 +0100
+@@ -34,6 +34,15 @@
+ #include <string.h>
+ #include "m68k.h"
+ #include "amiga_internal.h"
++/* (the registers read directly: m68k_get_reg()'s switch for each was about
++ * 2% of core 1 in an A1200 race) */
++#pragma GCC diagnostic push
++#pragma GCC diagnostic ignored "-Wunused-function"
++#pragma GCC diagnostic ignored "-Wunused-variable"
++#pragma GCC diagnostic ignored "-Wunused-parameter"
++#pragma GCC diagnostic ignored "-Wsign-compare"
++#include "m68kcpu.h"
++#pragma GCC diagnostic pop
+ 
+ #define MAX_INSNS       16
+ #define MAX_WORDS       40          /* the loop's code: 80 bytes at most */
+@@ -836,7 +845,7 @@
+     memset(s->u, 0, sizeof(s->u));
+     for (uint32_t m = l->regs | l->written; m; m &= m - 1) {
+         int r = __builtin_ctz(m);
+-        s->r[r] = m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + r));
++        s->r[r] = m68ki_cpu.dar[r];     /* (D0-D7, A0-A7: as m68k_get_reg()) */
+     }
+ }
+ 
+@@ -954,7 +963,7 @@
+ 
+ int wait_skip(int until, bool *in_loop)
+ {
+-    uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC) & 0xFFFFFF;
++    uint32_t pc = m68ki_cpu.pc & 0xFFFFFF;
+     /* (where the last check found the CPU, or no loop yet) */
+     bool near = pc - s_w.last_pc + 2 * MAX_WORDS <= 4 * MAX_WORDS;
+     s_w.last_pc = pc;

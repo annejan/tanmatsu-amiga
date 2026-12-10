@@ -1,0 +1,150 @@
+# (port) frames without a picture: amiga_build_picture(false) skips the planes' words and the line records on the frames the presenter won't show
+--- a/esp32ami/components/amiga/display.c	2026-12-10 01:07:31.111970336 +0100
++++ b/esp32ami/components/amiga/display.c	2026-12-10 01:10:15.304589153 +0100
+@@ -187,7 +187,14 @@
+     bool shres_seen;                /* a super-hires line in this frame */
+     bool field1;                    /* field 1 drawn since interlace began */
+     int first_line;
++    /* amiga_build_picture(): this frame makes none; the planes' pointers
++     * as this line's fetch found them, and whether its words were fetched */
++    bool no_picture;
++    bool lace_next;                 /* display_next_field()'s lace */
++    bool data_fetched;
++    uint32_t fetch_pt[MAX_PLANES];
+ } s;
++static bool s_build = true;         /* amiga_build_picture() */
+ 
+ static uint8_t s_r5[256], s_g6[256];    /* 8-bit guns to RGB565's 5 and 6 bits */
+ 
+@@ -502,6 +509,10 @@
+     int vstart, vstop, hstart, hstop;
+     diw(&vstart, &vstop, &hstart, &hstop);
+     if (ami.line == 0) {
++        /* amiga_build_picture()'s choice for this frame (with interlace or
++         * collisions a picture: a field alone, or a line's words fetched
++         * late, would not be the same) */
++        s.no_picture = !s_build && !s.lace_next && !s.lace_seen && !s.clx_frames;
+         s.vwin = false;
+     }
+     if (ami.line == vstart) {
+@@ -587,7 +598,15 @@
+      * to DIWSTRT, with the same modulo for every plane on that line. */
+     bool scan_double = (s.fmode_line & FMODE_BSCAN2) != 0;
+     int line_mod = (ami.line ^ (s.diwstrt >> 8)) & 1;
+-    for (int p = 0; p < planes; p++) {
++    s.data_fetched = !s.no_picture || s.clx_frames;
++    for (int p = 0; p < planes && !s.data_fetched; p++) {
++        /* (no picture: the pointers alone; fetch_late() fetches when a
++         * collision needs the words) */
++        uint32_t ptr = s.pt[p] & align;
++        s.fetch_pt[p] = ptr;
++        s.pt[p] = ptr + 2 * (uint32_t)words + s.mod[scan_double ? line_mod : p & 1];
++    }
++    for (int p = 0; p < planes && s.data_fetched; p++) {
+         uint32_t ptr = s.pt[p] & align;
+         if (__builtin_expect((ptr & mask) == ptr && ptr + 2 * (uint32_t)words <= ami.chip_size, 1)) {
+             /* (no wrap: two words a step, each into its own hash, a word at
+@@ -620,7 +639,7 @@
+         }
+         s.pt[p] = ptr + s.mod[scan_double ? line_mod : p & 1];
+     }
+-    s.data_key = (key ^ key2) * 0x01000193u ^ key2;
++    s.data_key = (key ^ key2) * 0x01000193u ^ key2;     /* (no picture: unused) */
+     /* lores planes 5-6, hires planes 3-4 and super-hires plane 2 fetch in
+      * the 68000's (even) slots (mem.c), in each 8-clock unit from DDFSTRT
+      * (the HRM's order: lores - 4 6 2 - 3 5 1, hires 4 2 3 1 4 2 3 1); AGA's
+@@ -1393,6 +1412,22 @@
+     s.changes = 0;
+ }
+ 
++/* (a line of a frame without a picture, while a collision needs them) the
++ * words its fetch skipped, from where the planes' pointers were */
++static void fetch_late(void)
++{
++    const uint8_t *chip = ami.chip;
++    uint32_t mask = ami.chip_mask & ~1u;
++    uint16_t *d = s.data;
++    for (int p = 0; p < s.planes; p++) {
++        uint32_t ptr = s.fetch_pt[p];
++        for (int w = 0; w < s.words; w++, ptr += 2) {
++            *d++ = *(const uint16_t *)(chip + (ptr & mask));
++        }
++    }
++    s.data_fetched = true;
++}
++
+ AMI_HOT void display_line_end(void)
+ {
+     int row = ami.line - s.first_line;
+@@ -1403,8 +1438,15 @@
+     int x0, x1;
+     window(&x0, &x1);
+     if (s.clx_frames) {
++        if (s.fetched && !s.data_fetched) {
++            fetch_late();
++        }
+         collide();
+     }
++    if (s.no_picture) {
++        apply_changes();
++        return;
++    }
+     bool bpl = s.fetched && x0 < x1;
+     bool ecs_shres = bpl && !ami.aga && (s.con0 & BPLCON0_SHRES), brd = border_sprites(bpl);
+     /* the sprites showing their data on this line */
+@@ -1517,6 +1559,19 @@
+     }
+     int f = s.field, w = s.writing[f];
+     bool lace = s.lace_seen;
++    if (s.no_picture) {
++        /* (none: the presenter's latest stays) */
++        s.shres_seen = false;
++        s.hash = 0x811C9DC5u;
++        if (f == 1) {
++            s.field1 = true;
++        } else if (!lace) {
++            s.field1 = false;
++        }
++        s.lace_seen = (s.bplcon0 & BPLCON0_LACE) != 0;
++        s.pal_row = NULL;
++        return lace;
++    }
+     s.signature[f][w] = s.hash;
+     s.lace[f][w] = lace;
+     s.shres[f][w] = s.shres_seen;
+@@ -1548,6 +1603,7 @@
+  */
+ void display_next_field(bool lace)
+ {
++    s.lace_next = lace;
+     s.field = lace && !ami.lof ? 1 : 0;
+     bool ntsc = ami_ntsc_beam();
+     s.first_line = ntsc ? FIRST_LINE_NTSC : FIRST_LINE_PAL;
+@@ -2285,6 +2341,11 @@
+  * again from the next line it draws. A line key (amiga_screen_line_key())
+  * does not change with it: draw the whole picture again after.
+  */
++void amiga_build_picture(bool on)
++{
++    s_build = on;
++}
++
+ void amiga_set_crt_colours(bool on)
+ {
+     s_crt = on;
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-10 01:07:31.113160426 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-10 01:10:15.305653116 +0100
+@@ -114,6 +114,13 @@
+  * the presenter draws; draw the whole picture again after.
+  */
+ void amiga_set_crt_colours(bool on);
++/* Whether the frames from the next one on make a picture (true, the
++ * start). A frame without one fetches the planes' words only when a
++ * collision needs them and writes no line records: the presenter keeps the
++ * last picture (and its signature). The machine runs the same either way.
++ * Frames with interlace, or while a program reads CLXDAT, always make one.
++ */
++void amiga_build_picture(bool on);
+ 
+ void amiga_get_status(amiga_status_t *status);
+ /* The display's registers as text (logs) */

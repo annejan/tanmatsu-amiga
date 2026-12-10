@@ -24,6 +24,7 @@
 // tasks (badge_hid) and the debug build's log writer and stall watch are on
 // core 0 too.
 
+#include "prof.h"
 #include "port.h"
 
 #include <stdarg.h>
@@ -148,6 +149,7 @@ static volatile bool     s_quit;
 static volatile bool     s_sound;          // the speaker runs
 static volatile bool     s_timer_pacing;
 static volatile uint32_t s_frames;
+static volatile uint32_t s_built;  // frames with a picture (amiga_build_picture()), ever
 
 static TaskHandle_t  s_emu_task, s_pres_task;
 static volatile bool s_emu_done, s_pres_done;
@@ -702,6 +704,10 @@ static void emu_task(void* arg) {
     int64_t        taken_at = next;
     draw_auto_t    autodraw;  // the draw rate auto (drawrate.h)
     draw_auto_init(&autodraw, period);
+    int            unbuilt  = 0;  // frames since the last with a picture
+#ifndef AMIGA_RELEASE
+    prof_start();
+#endif
 
     while (!s_quit) {
         if (serve()) {
@@ -711,20 +717,31 @@ static void emu_task(void* arg) {
             // The menu: stand still between two frames until it closes,
             // and do what it asks meanwhile
             s_paused = true;
+#ifndef AMIGA_RELEASE
+            prof_pause(true);
+#endif
             while (s_pause && !s_quit) {
                 serve();
                 crashlog_progress();  // the stall watch: standing still on purpose
                 vTaskDelay(pdMS_TO_TICKS(5));
             }
             s_paused = false;
+#ifndef AMIGA_RELEASE
+            prof_pause(false);
+#endif
             next     = esp_timer_get_time();
             taken    = speaker_taken();
             taken_at = next;
             draw_auto_restart(&autodraw);  // the time it stood still does not count
             continue;
         }
+        // A picture only in the frames the presenter shows: every s_draw_now-th
+        // (the others skip the planes' words and the line records, patch 45)
+        const bool build = unbuilt + 1 >= s_draw_now;
+        amiga_build_picture(build);
         const int64_t t0 = esp_timer_get_time();
         amiga_run_frame();
+        unbuilt = build ? 0 : unbuilt + 1;
         const int64_t  t1      = esp_timer_get_time();
         const uint32_t us      = (uint32_t)(t1 - t0);
         const uint32_t pending = (uint32_t)amiga_audio_pending();
@@ -760,6 +777,7 @@ static void emu_task(void* arg) {
         s_draw_now = div;
         s_auto_now = autodraw.div;
         s_frames = s_cnt.frames;
+        s_built += build ? 1 : 0;
         portEXIT_CRITICAL(&s_mux);
         xTaskNotifyGive(s_pres_task);
         crashlog_progress();
@@ -802,7 +820,7 @@ static void emu_task(void* arg) {
 
 static void pres_task(void* arg) {
     (void)arg;
-    uint32_t last_sig = 0, last_frame = 0, drawn_frame = 0;
+    uint32_t last_sig = 0, last_frame = 0, drawn_built = 0;
     while (!s_quit) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
         if (s_hold) {
@@ -818,10 +836,12 @@ static void pres_task(void* arg) {
             continue;
         }
         last_frame = frame;
-        if (frame - drawn_frame < (uint32_t)s_draw_now && !redraw) {
+        // Each new picture (the emulation makes one every s_draw_now-th frame)
+        const uint32_t built = s_built;
+        if (built == drawn_built && !redraw) {
             continue;
         }
-        drawn_frame        = frame;
+        drawn_built        = built;
         const uint32_t sig = amiga_screen_signature();
         if (sig == last_sig && !redraw) {
             portENTER_CRITICAL(&s_mux);
@@ -1135,6 +1155,7 @@ static void leave(void) {
     }
     close_figures();
 #ifndef AMIGA_RELEASE
+    prof_dump();
     sdlog_stop();
 #endif
     bsp_device_restart_to_launcher();

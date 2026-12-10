@@ -32,7 +32,9 @@
 // the frames go on from the saved one), HT_LOADAT=<frame>:<file> (loaded
 // into the running machine before that frame, the same way).
 // And the switch of patch 42: HT_CRT=<frame> (the colours as a PAL monitor
-// shows them from that frame on; 0 or 1: from the start).
+// shows them from that frame on; 0 or 1: from the start). Patch 45:
+// HT_NOPIC=<n> (a picture only on frames divisible by n, as the draw rate
+// every n-th frame makes them on the badge; the others keep the last).
 // At the end it prints Kickstart's free memory by kind (its memory lists).
 
 #include <errno.h>
@@ -318,6 +320,7 @@ int main(int argc, char** argv) {
     }
 #ifdef HT_STATES
     const int crt_at = getenv("HT_CRT") ? atoi(getenv("HT_CRT")) : -1;
+    const int nopic  = getenv("HT_NOPIC") ? atoi(getenv("HT_NOPIC")) : 0;
     if (crt_at >= 0 && crt_at <= first) {
         amiga_set_crt_colours(true);
     }
@@ -330,6 +333,9 @@ int main(int argc, char** argv) {
         if (loadat && f == loadat) {
             f = load_state(loadat_file, sbuf, scap) + 1;
             loadat = 0;
+        }
+        if (nopic > 1) {
+            amiga_build_picture(f % nopic == 0);
         }
 #endif
         if (f == restart_at) {
