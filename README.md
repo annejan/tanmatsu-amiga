@@ -54,8 +54,9 @@ sectors by DMA, the CD music mixed into Paula's sound), the 1 KB NVRAM
 image comes from a `.cue` sheet (`components/port/cdimage.c`), read ahead
 on core 0. The core gets the CD32's pad (seven buttons) and a hook for
 Akiko (patch 47). On the PC the CD32 boots Pinball Fantasies from its
-`.cue`, loads it, plays its CD music and takes the pad's buttons; the
-badge is not tested yet. The A3000's and A4000's Kickstarts are refused
+`.cue`, loads it, plays its CD music and takes the pad's buttons. On the
+badge (debug build) it boots, loads, plays the CD music and runs at
+50 frames a second. The A3000's and A4000's Kickstarts are refused
 now: they have the A1200's version numbers, and the app took them for
 the A1200's. Kickstart 1.2, 2.04 and 2.05 start on the A500 (PC checks).
 
@@ -167,9 +168,11 @@ hard disk with WHDLoad):
   0.6.1 debug build): 100 % in every 5-second period while a table plays,
   no sound gaps, core 1 75 to 82 % busy, 25 to 36 pictures a second.
 
-The CD32 (0.7.0) is tested on the PC only: Pinball Fantasies boots from
-its `.cue`, loads, plays its CD music (track 2) and takes the pad's
-buttons.
+The CD32 (0.7.0): on the PC Pinball Fantasies boots from its `.cue`,
+loads, plays its CD music (track 2) and takes the pad's buttons. On the
+badge (debug build) it boots, loads and plays the CD music at a steady
+50 frames a second. Not tested on the badge yet: the pad's buttons in
+play, the NVRAM over a restart, a reset with logo+R.
 
 Not there: `.adz` and `.dms` images, writing to floppy disks, save states
 on the A1200 and the CD32, CD+G and the CD32's video CDs (the FMV card).
