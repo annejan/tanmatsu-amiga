@@ -14,7 +14,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies ten patches to copies of them
+unchanged git submodules. The build applies twelve patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -522,6 +522,14 @@ the addresses:
 If no frame comes for 30 seconds (not while the menu is open), the debug
 build writes where each task waits, and restarts.
 
+Where core 1's time goes: put an empty file `/sd/amiga/profile` on the
+card. The debug build then keeps core 1's program counter 10000 times a
+second (the last 6.5 seconds outside the menu) and writes them to
+`/sd/amiga/prof.bin` when you go back to the launcher.
+`tools/prof.py prof.bin build/tanmatsu/application.elf riscv32-esp-elf-nm`
+names the functions; `(translated 68EC020 code, PSRAM)` is the A1200's
+translator's output.
+
 ## How it is put together
 
 | Folder | What |
@@ -565,6 +573,8 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `43-display-sprite-write-before-dma-slot.diff` | A write to SPRxCTL before the sprite's DMA slot on a line with sprite data keeps the sprite on, and a SPRxDATA or SPRxDATB write there gives way to the DMA's word. esp32ami fetches the line's sprite words at the line's start, so such a write turned the sprite off for the whole line. On the Amiga (and in vAmiga) the DMA's data comes after the write and turns it on again. Not when the write makes the line the sprite's VSTOP, or with the sprite DMA off. `AMIGA_STATE_VERSION` goes to 2. | The side scrollers of Phenomena's megademo (part "Another demo from...") did not show: the copper writes SPR6/7POS and CTL at colour clocks 4 to 16 of each line. In the PC checks only Phenomena's pictures change; the sound and the 68000 do not change anywhere. |
 
 | `44-jit-counts.diff` | `jit_counts()`: the 68EC020 translator's counters (translations, flushes, drops, blocks run, kills, links), for the debug build's figures (`jit=` on the A1200). | To see on the badge what the translator does. Changes no output. |
+| `45-display-no-picture-frames.diff` | `amiga_build_picture()`: a frame without a picture takes the planes' pointers only (no words, no hash) and writes no line records; the presenter keeps the last picture. Not with interlace, and not while a program reads CLXDAT (then a collision fetches the words it needs late). The choice holds from line 0 of the next frame. The app makes a picture only in the frames it shows (every 2nd or 4th with the draw rate). | In the race of OutrunAGA core 1 spent about 8 % on the pictures of frames never shown. With `HT_NOPIC=4` the sound and the 68000 are the same in every frame (Desert Dream, A500 and A1200), and each picture made is the same. |
+| `46-wait-registers-direct.diff` | `wait.c` (the wait loops' check) reads the 68k's registers from Musashi's state directly, not through `m68k_get_reg()`'s switch. | About 2 % of core 1 in the A1200's race. The PC checks give the same hashes on every frame. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -608,6 +618,9 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   68EC020's interpreter). `HT_MODEL=1200` makes it an A1200. Desert Dream
   as an A500 gives the same picture, sound and program counter in every
   one of 6000 frames as `ht-app` (the 68000 fixed).
+- With `HT_NOPIC=<n>` the app's builds make a picture only in the frames
+  divisible by n (patch 45), as the badge does with the draw rate every
+  n-th frame.
 - With `HT_CRT=<frame>` the app's build turns the colours `monitor` on
   from that frame (0: from the start). Switched at frame 1500 of Megademo
   VIII, every picture from 1500 on is the same as with `monitor` from the

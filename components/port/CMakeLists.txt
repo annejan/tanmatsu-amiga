@@ -23,12 +23,14 @@ idf_component_register(
         rofiles.c
         sdlog.c
         crashlog.c
+        prof.c
     INCLUDE_DIRS .
     REQUIRES amiga
     PRIV_REQUIRES
         badge-bsp
         badge_hid
         bootloader_support
+        esp_driver_gptimer
         esp_driver_i2s
         esp_driver_ppa
         esp_lcd
