@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Amiga (A500 or A1200): brings up the badge, finds the Kickstart ROMs and disk images
-// in /sd/amiga, and hands over to the port (components/port). It starts
+// Amiga (A500, A1200 or CD32): brings up the badge, finds the Kickstart ROMs, disk images
+// and CDs in /sd/amiga, and hands over to the port (components/port). It starts
 // with the last choices (/sd/amiga/amiga500.cfg) when the user says so;
-// else it asks for the Kickstart, the disks in DF0 and DF1 and the machine and memory,
-// with the last choices selected.
+// else it asks for the Kickstart, the disks in DF0 and DF1 and the machine and memory
+// (with the CD32's Kickstart: the CD), with the last choices selected.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -53,6 +53,8 @@ static char s_disks[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)" for the choo
 static char s_disk_paths[MAX_FILES][NAME_MAX_LEN + 16];
 static char s_hds[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)"
 static char s_hd_paths[MAX_FILES][NAME_MAX_LEN + 16];
+static char s_cds[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)"
+static char s_cd_path[NAME_MAX_LEN + 16];
 static char s_memory[PORT_MEMORY_COUNT][NAME_MAX_LEN];
 static char s_start[2][NAME_MAX_LEN];
 static char s_message[600];
@@ -277,6 +279,42 @@ static int find_files(char names[][NAME_MAX_LEN], const char* const* endings) {
     return count;
 }
 
+// The .iso files a .cue in the list names (its data track) are not discs of
+// their own: out of the list
+static int drop_cue_tracks(char names[][NAME_MAX_LEN], int count) {
+    for (int c = 0; c < count; c++) {
+        if (!has_ending(names[c], ".cue")) {
+            continue;
+        }
+        char path[NAME_MAX_LEN + 16];
+        snprintf(path, sizeof(path), PORT_DIR "/%.80s", names[c]);
+        FILE* f = fopen(path, "r");
+        char  line[256];
+        while (f != NULL && fgets(line, sizeof(line), f) != NULL) {
+            char* q = strchr(line, '"');
+            char* e = q ? strchr(q + 1, '"') : NULL;
+            if (strncasecmp(line + strspn(line, " \t"), "FILE", 4) != 0 || e == NULL) {
+                continue;
+            }
+            *e = '\0';
+            for (int i = 0; i < count; i++) {
+                if (i != c && strcasecmp(names[i], q + 1) == 0) {
+                    memmove(names[i], names[i + 1], (size_t)(count - i - 1) * NAME_MAX_LEN);
+                    count--;
+                    if (i < c) {
+                        c--;
+                    }
+                    break;
+                }
+            }
+        }
+        if (f != NULL) {
+            fclose(f);
+        }
+    }
+    return count;
+}
+
 // ---- The chooser ----
 
 // The footers of the choosers: the last question starts the Amiga
@@ -405,13 +443,33 @@ void app_main(void) {
     static const char* const rom_endings[]  = {".rom", NULL};
     static const char* const disk_endings[] = {".adf", NULL};
     static const char* const hd_endings[]   = {".hdf", NULL};
-    const int rom_count  = find_files(s_roms, rom_endings);
+    static const char* const cd_endings[]   = {".cue", ".iso", NULL};
+    int       rom_count  = find_files(s_roms, rom_endings);
+    const int cd_count   = drop_cue_tracks(&s_cds[1], find_files(&s_cds[1], cd_endings));
+    strcpy(s_cds[0], "(none)");
+    // The CD32's extended ROM is not a Kickstart to choose: the first one is the CD32's
+    for (int i = 0; i < rom_count;) {
+        char path[NAME_MAX_LEN + 16];
+        snprintf(path, sizeof(path), PORT_DIR "/%.80s", s_roms[i]);
+        if (port_is_cd32_ext(path)) {
+            static bool have_ext;
+            if (!have_ext) {
+                port_set_cd32_ext(path);
+                have_ext = true;
+                ESP_LOGI(TAG, "the CD32's extended ROM: %s", path);
+            }
+            memmove(s_roms[i], s_roms[i + 1], (size_t)(rom_count - i - 1) * NAME_MAX_LEN);
+            rom_count--;
+        } else {
+            i++;
+        }
+    }
     const int disk_count = find_files(&s_disks[1], disk_endings);
     const int hd_count   = find_files(&s_hds[1], hd_endings);
     strcpy(s_disks[0], "(none)");
     strcpy(s_hds[0], "(none)");
-    ESP_LOGI(TAG, "%d Kickstart ROM(s), %d disk image(s), %d hard disk(s) in " PORT_DIR, rom_count, disk_count,
-             hd_count);
+    ESP_LOGI(TAG, "%d Kickstart ROM(s), %d disk image(s), %d hard disk(s), %d CD(s) in " PORT_DIR, rom_count,
+             disk_count, hd_count, cd_count);
     if (rom_count == 0) {
         fatal_message("No Kickstart ROM found.\n\n"
                       "Copy a Kickstart ROM of an Amiga 500\n"
@@ -456,6 +514,7 @@ void app_main(void) {
     int        df0          = find_name(&s_disks[1], disk_count, last.df0);
     int        df1          = find_name(&s_disks[1], disk_count, last.df1);
     int        hd           = find_name(&s_hds[1], hd_count, last.hd);
+    int        cd           = find_name(&s_cds[1], cd_count, last.cd);
     int        mem          = port_memory_find(last.model, last.chip_kb, last.slow_kb, last.fast_kb);
     if (mem < 0) {
         mem = 0;
@@ -466,10 +525,16 @@ void app_main(void) {
     // With last choices whose Kickstart is still there: start with them, or choose again
     bool ask_all = true;
     if (had_settings && rom >= 0) {
-        snprintf(s_message, sizeof(s_message),
-                 "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s\nMachine    %s",
-                 s_roms[rom], df0 >= 0 ? s_disks[df0 + 1] : "(none)", df1 >= 0 ? s_disks[df1 + 1] : "(none)",
-                 hd >= 0 ? s_hds[hd + 1] : "(none)", hd >= 0 && !last.hd_write ? " (read only)" : "", s_memory[mem]);
+        if (port_memory[mem].model == 32) {
+            snprintf(s_message, sizeof(s_message), "Kickstart  %.40s\nCD         %.40s\nMachine    %s", s_roms[rom],
+                     cd >= 0 ? s_cds[cd + 1] : "(none)", s_memory[mem]);
+        } else {
+            snprintf(s_message, sizeof(s_message),
+                     "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s\nMachine    %s",
+                     s_roms[rom], df0 >= 0 ? s_disks[df0 + 1] : "(none)", df1 >= 0 ? s_disks[df1 + 1] : "(none)",
+                     hd >= 0 ? s_hds[hd + 1] : "(none)", hd >= 0 && !last.hd_write ? " (read only)" : "",
+                     s_memory[mem]);
+        }
         strcpy(s_start[0], "Start");
         strcpy(s_start[1], "Choose again");
         const int answer = choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
@@ -508,9 +573,27 @@ void app_main(void) {
             vTaskDelay(pdMS_TO_TICKS(3000));
         }
 
-        // DF0: the disks, then "(none)" at the end; DF1: "(none)" first
+        // The CD32's Kickstart: the CD32 with a CD, no floppy or hard disks
         df0 = df1 = -1;
-        if (disk_count > 0) {
+        hd        = -1;
+        const int cd32 = port_memory_find(32, 2048, 0, 0);
+        const bool cd32_kick = port_memory_fits(cd32, s_message, sizeof(s_message));
+        if (cd32_kick) {
+            mem = cd32;
+            cd  = -1;
+            if (cd_count > 0) {
+                const int c = choose("Which CD?", NULL, s_cds, cd_count + 1, find_name(&s_cds[1], cd_count, last.cd) + 1,
+                                     FOOT_START);
+                if (c < 0) {
+                    leave();
+                    return;
+                }
+                cd = c - 1;
+            }
+        }
+
+        // DF0: the disks, then "(none)" at the end; DF1: "(none)" first
+        if (disk_count > 0 && !cd32_kick) {
             static char df0_list[MAX_FILES + 1][NAME_MAX_LEN];
             memcpy(df0_list, &s_disks[1], (size_t)disk_count * NAME_MAX_LEN);
             strcpy(df0_list[disk_count], "(none)");
@@ -533,8 +616,7 @@ void app_main(void) {
         }
 
         // The hard disk: "(none)" first (the menu can make a new one)
-        hd = -1;
-        if (hd_count > 0) {
+        if (hd_count > 0 && !cd32_kick) {
             const int h = choose("Which hard disk?",
                                  "The Amiga writes to it at once, as to a real hard disk:\n"
                                  "keep a copy. No save states while it is in.",
@@ -551,7 +633,7 @@ void app_main(void) {
         for (int i = 0; !port_memory_fits(mem, s_message, sizeof(s_message)) && i < PORT_MEMORY_COUNT; i++) {
             mem = i;
         }
-        for (;;) {
+        for (; !cd32_kick;) {
             mem = choose("Which Amiga, and how much memory?", NULL, s_memory, PORT_MEMORY_COUNT, mem, FOOT_START);
             if (mem < 0) {
                 leave();
@@ -579,8 +661,16 @@ void app_main(void) {
                 "logo: the logo key (or Fn). Floppy disks are read only;\n"
                 "a hard disk (.hdf) is written: keep a copy of it.",
                 "Amiga " APP_VERSION);
-    ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, DH0 %s, %s", s_rom_paths[rom], df0 >= 0 ? s_disk_paths[df0] : "-",
-             df1 >= 0 ? s_disk_paths[df1] : "-", hd >= 0 ? s_hd_paths[hd] : "-", port_memory[mem].name);
+    const bool on_cd32 = port_memory[mem].model == 32;
+    if (on_cd32) {
+        df0 = df1 = hd = -1;
+        if (cd >= 0) {
+            snprintf(s_cd_path, sizeof(s_cd_path), PORT_DIR "/%.80s", s_cds[cd + 1]);
+        }
+    }
+    ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, DH0 %s, CD %s, %s", s_rom_paths[rom],
+             df0 >= 0 ? s_disk_paths[df0] : "-", df1 >= 0 ? s_disk_paths[df1] : "-", hd >= 0 ? s_hd_paths[hd] : "-",
+             on_cd32 && cd >= 0 ? s_cd_path : "-", port_memory[mem].name);
 #ifndef AMIGA_RELEASE
     sdlog_flush();
 #endif
@@ -596,6 +686,7 @@ void app_main(void) {
         .hd_count   = hd_count,
         .hd         = hd,
         .hd_write   = last.hd_write,
+        .cd         = on_cd32 && cd >= 0 ? s_cd_path : NULL,
         .memory     = mem,
         .view       = find_view(last.view),
         .crt        = last.crt,

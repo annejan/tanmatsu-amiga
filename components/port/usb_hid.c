@@ -88,9 +88,15 @@ bool usb_hid_poll_mouse(int* dx, int* dy, uint8_t* buttons) {
     return true;
 }
 
-bool usb_hid_poll_pad(uint8_t* joy) {
+static bool s_cd32;
+
+void usb_hid_cd32(bool on) {
+    s_cd32 = on;
+}
+
+bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
     static uint32_t sequence;
-    static uint8_t  last;
+    static uint8_t  last, last_cd32;
     static bool     announced;
     if (!s_started) {
         return false;
@@ -101,7 +107,7 @@ bool usb_hid_poll_pad(uint8_t* joy) {
         return false;
     }
     sequence                = state.sequence;
-    uint8_t                 now = 0;
+    uint8_t                 now = 0, pad = 0;
     const gamepad_report_t* g   = &state.gamepad;
     if (state.gamepad_seen && g->valid) {
         if (!announced) {
@@ -113,14 +119,27 @@ bool usb_hid_poll_pad(uint8_t* joy) {
         now |= (g->dpad_down || g->ly > 192) ? AMIGA_JOY_DOWN : 0;
         now |= (g->dpad_left || g->lx < 64) ? AMIGA_JOY_LEFT : 0;
         now |= (g->dpad_right || g->lx > 192) ? AMIGA_JOY_RIGHT : 0;
-        now |= ((g->usage_buttons | state.gamepad_pressed) & 0x0F) ? AMIGA_JOY_FIRE : 0;
+        const uint32_t b = g->usage_buttons | state.gamepad_pressed;
+        if (s_cd32) {
+            now |= (b & 0x001) ? AMIGA_JOY_FIRE : 0;
+            now |= (b & 0x002) ? AMIGA_JOY_FIRE2 : 0;
+            pad |= (b & 0x004) ? AMIGA_CD32_YELLOW : 0;
+            pad |= (b & 0x008) ? AMIGA_CD32_GREEN : 0;
+            pad |= (b & 0x050) ? AMIGA_CD32_REVERSE : 0;
+            pad |= (b & 0x0A0) ? AMIGA_CD32_FORWARD : 0;
+            pad |= (b & 0x300) ? AMIGA_CD32_PLAY : 0;
+        } else {
+            now |= (b & 0x0F) ? AMIGA_JOY_FIRE : 0;
+        }
     } else {
         announced = false;
     }
-    if (now == last) {
+    if (now == last && pad == last_cd32) {
         return false;
     }
-    last = now;
-    *joy = now;
+    last      = now;
+    last_cd32 = pad;
+    *joy      = now;
+    *cd32     = pad;
     return true;
 }

@@ -36,7 +36,7 @@ void rofiles_hdf_writable(bool on) {
 }
 
 static bool guarded(const char* path) {
-    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".rp9", ".rom", ".zip", ".a500"};
+    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".rp9", ".rom", ".zip", ".a500", ".cue", ".iso", ".wav"};
     if (path == NULL) {
         return false;
     }

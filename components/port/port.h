@@ -22,18 +22,20 @@
 #define PORT_MAX_FILES 64                       // Kickstarts, disk images
 #define PORT_NEW_HDS   8                        // hard disks the menu may make in one run
 
-// The machine and memory choices: the A500 (68000, OCS or ECS) or the
-// A1200 (68EC020, AGA), chip RAM, the trapdoor's slow RAM, and fast RAM (a
-// Zorro II autoconfig board that Kickstart puts at $200000)
+// The machine and memory choices: the A500 (68000, OCS or ECS), the
+// A1200 (68EC020, AGA) or the CD32 (an A1200 with Akiko and a CD drive, no
+// Gayle), chip RAM, the trapdoor's slow RAM, and fast RAM (a Zorro II
+// autoconfig board that Kickstart puts at $200000)
 typedef struct {
     const char* name;
-    int         model;    // 500 or 1200
+    int         model;    // 500, 1200 or 32 (the CD32)
     uint32_t    chip_kb;  // 512, 1024 (the ECS Agnus) or 2048
     uint32_t    slow_kb;  // 0 or 512
     uint32_t    fast_kb;  // 0, 2048, 4096 or 8192
 } port_memory_t;
 
-#define PORT_MEMORY_COUNT 10
+#define PORT_MEMORY_COUNT 11
+#define PORT_CD32_NVRAM   PORT_DIR "/cd32.nvr"   // the CD32's 1 KB NVRAM (high scores, settings)
 extern const port_memory_t port_memory[PORT_MEMORY_COUNT];
 
 // The choice with this model and these sizes, or -1
@@ -54,6 +56,7 @@ typedef struct {
     int                hd_count;
     int                hd;        // index into hds, -1: none
     bool               hd_write;  // the Amiga may write to it (rofiles_hdf_writable())
+    const char*        cd;        // the CD32's disc (.cue or .iso), or NULL: none
     int                memory;    // index into port_memory
     int                view;      // view_t (views.h)
     bool               crt;       // the colours as a PAL monitor shows them (amiga_set_crt_colours())
@@ -61,6 +64,12 @@ typedef struct {
     int                volume;    // 0 to 100
     const char*        build;     // "debug" or "release", for the log
 } port_config_t;
+
+// Whether the file is the CD32's extended ROM (512 KB, its code for the CD
+// at $E00000): not a Kickstart to choose. The first such file found is the
+// one the CD32 takes (port_set_cd32_ext()).
+bool port_is_cd32_ext(const char* path);
+void port_set_cd32_ext(const char* path);
 
 // Loads the Kickstart and checks it. False with a message for the user
 // when it cannot be used.

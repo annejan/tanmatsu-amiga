@@ -1,20 +1,22 @@
 # Amiga emulator for Tanmatsu
 
-An Amiga 500 or Amiga 1200 on the [Tanmatsu](https://tanmatsu.cloud), the
+An Amiga 500, Amiga 1200 or Amiga CD32 on the [Tanmatsu](https://tanmatsu.cloud), the
 ESP32-P4 badge of badge.team. The A500 has a 68000 and the OCS chipset
 (with the ECS Agnus for 1 or 2 MB of chip RAM, as Commodore's
 [Amiga 500 Plus](https://en.wikipedia.org/wiki/Amiga_500#Amiga_500_Plus)).
 The A1200 has the 68EC020 and the AGA chipset, with 2 MB of chip RAM. Both
 have PAL, sound, two floppy drives, a hard disk, fast RAM, a joystick on
 the arrow keys and the badge's keyboard as the Amiga's keyboard. The A500
-also has save states. The app was called Amiga 500 Plus from 0.3.1 to
+also has save states. The CD32 is an A1200 with Akiko and a CD drive: it
+plays CD images (`.cue` with `.iso` and `.wav` files, or an `.iso`), with
+their CD music, and has the CD32's pad. The app was called Amiga 500 Plus from 0.3.1 to
 0.5.0, and Amiga emulator from 0.6.0.
 
 The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies twelve patches to copies of them
+unchanged git submodules. The build applies thirteen patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -43,6 +45,20 @@ Version 0.3.3 keeps `figures.txt` open instead of opening it for each
 line. On the badge (Desert Dream, debug build) a line took a median of
 24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
 Each line is still flushed and synced, so a crash keeps it.
+
+Version 0.7.0 adds the **CD32** (experimental). It needs the CD32's
+Kickstart 3.1 (40.60) and its extended ROM (512 KB each). The app's
+Akiko (`components/port/akiko.c`) is the CD drive (commands, the data
+sectors by DMA, the CD music mixed into Paula's sound), the 1 KB NVRAM
+(kept in `/amiga/cd32.nvr`) and the chunky-to-planar register. The CD
+image comes from a `.cue` sheet (`components/port/cdimage.c`), read ahead
+on core 0. The core gets the CD32's pad (seven buttons) and a hook for
+Akiko (patch 47). On the PC the CD32 boots Pinball Fantasies from its
+`.cue`, loads it, plays its CD music and takes the pad's buttons. On the
+badge (debug build) it boots, loads, plays the CD music and runs at
+50 frames a second. The A3000's and A4000's Kickstarts are refused
+now: they have the A1200's version numbers, and the app took them for
+the A1200's. Kickstart 1.2, 2.04 and 2.05 start on the A500 (PC checks).
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
@@ -148,10 +164,19 @@ hard disk with WHDLoad):
 - Without the translator (a debug test) the race runs at 72 to 74 %.
 - Not measured on the badge yet: Nexus 7 and other AGA demos. On the PC
   (no speed figures) Nexus 7 runs 12000 frames from the hard disk.
+- Pinball Fantasies (the CD32 version through WHDLoad, from the hard disk,
+  0.6.1 debug build): 100 % in every 5-second period while a table plays,
+  no sound gaps, core 1 75 to 82 % busy, 25 to 36 pictures a second.
+
+The CD32 (0.7.0): on the PC Pinball Fantasies boots from its `.cue`,
+loads, plays its CD music (track 2) and takes the pad's buttons. On the
+badge (debug build) it boots, loads and plays the CD music at a steady
+50 frames a second. Not tested on the badge yet: the pad's buttons in
+play, the NVRAM over a restart, a reset with logo+R.
 
 Not there: `.adz` and `.dms` images, writing to floppy disks, save states
-on the A1200, the A4000 and the CD32. Kickstarts for the A4000 and CD32
-are refused.
+on the A1200 and the CD32, CD+G and the CD32's video CDs (the FMV card).
+Kickstarts for the A3000 and the A4000 are refused.
 
 ## What you need
 
@@ -160,10 +185,12 @@ folder `/amiga`:
 
 | File | What |
 |---|---|
-| `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. The app shows it first. |
+| `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. The app shows it first. 1.2 (33.180, and the A1000's 33.166), 2.04 (37.175) and 2.05 (37.350) also start (PC checks). |
 | `kick13.rom`, other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. For the A1200: its own Kickstart, 3.0 (39.106) or 3.1 (40.68), for example as `kick-a1200.rom`. |
 | `*.adf` | Disk images. At most 64 files of each kind. |
 | `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
+| CD32: Kickstart and extended ROM | The CD32's Kickstart 3.1 (40.60), for example `kick-cd32.rom`, and its extended ROM (512 KB, for example `cd32-ext.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. |
+| `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
 
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
@@ -176,8 +203,9 @@ The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), machine (`model=500` or `1200`) and memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200` or `32`, the CD32) and memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
 | `harddisk-<size>mb.hdf` | A new blank hard disk, made by the menu. |
+| `cd32.nvr` | The CD32's NVRAM (1 KB): the games' saved settings and high scores. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
 | `log.txt`, `log.old.txt` | The debug build's log, of this run and the run before. It holds the crash report of the run before, if there was a crash. |
 
@@ -202,6 +230,11 @@ To choose again, the app asks in turn:
    40.68) only on the A1200, an A500's only on the A500. Kickstart 3.1.4
    and 3.2 (45 and up) go on both. If they do not fit, the app says so and
    asks again.
+
+With the CD32's Kickstart (40.60) the app asks only one more question
+after the Kickstart: which CD ("(none)" is the first line). The machine is
+then the CD32 (2 MB chip, no floppy or hard disk). To change the CD,
+choose again at the next start.
 
 Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
@@ -354,6 +387,13 @@ Delete gives Del.
 
 A USB mouse is the Amiga's mouse in port 1. A USB gamepad is the joystick
 in port 2.
+
+On the CD32 the joystick in port 2 is the CD32's pad. The badge's keys:
+left space red (fire), middle space blue, right space yellow, Tab green,
+left Shift and right Shift the left and right shoulder, Return play. A
+USB gamepad: button 1 red, 2 blue, 3 yellow, 4 green, 5 and 7 the left
+shoulder, 6 and 8 the right one, 9 and 10 (select, start) play. These keys
+still go to the Amiga's keyboard too.
 
 ## The menu
 
@@ -581,6 +621,7 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `44-jit-counts.diff` | `jit_counts()`: the 68EC020 translator's counters (translations, flushes, drops, blocks run, kills, links), for the debug build's figures (`jit=` on the A1200). | To see on the badge what the translator does. Changes no output. |
 | `45-display-no-picture-frames.diff` | `amiga_build_picture()`: a frame without a picture takes the planes' pointers only (no words, no hash) and writes no line records; the presenter keeps the last picture. Not with interlace, and not while a program reads CLXDAT (then a collision fetches the words it needs late). The choice holds from line 0 of the next frame. The app makes a picture only in the frames it shows (every 2nd or 4th with the draw rate). | In the race of OutrunAGA core 1 spent about 8 % on the pictures of frames never shown. With `HT_NOPIC=4` the sound and the 68000 are the same in every frame (Desert Dream, A500 and A1200), and each picture made is the same. |
 | `46-wait-registers-direct.diff` | `wait.c` (the wait loops' check) reads the 68k's registers from Musashi's state directly, not through `m68k_get_reg()`'s switch. | About 2 % of core 1 in the A1200's race. The PC checks give the same hashes on every frame. |
+| `47-cd32-akiko.diff` | The CD32: `amiga_config_t.akiko`, the hooks of Akiko at $B80000 (the app's `components/port/akiko.c`: registers, each line, each sample of sound, reset); `amiga_dma_write()`, `amiga_dma_read()` and `amiga_akiko_interrupt()` for its DMA and level 2 interrupt; the CD's sound added to Paula's; no Gayle with Akiko; the CD32 pad (`amiga_cd32_pad()`: pin 5 low, fire as the clock, the buttons on pin 9); `AMI_CD=` and `AMI_NVRAM=` in the PC's host program, with a host program linked with `hosttest/akikohost.c`. | The CD32. Without Akiko the machine is as before: on the PC an A500 and an A1200 run give the same pictures and sound with and without the patch. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -597,7 +638,7 @@ It also builds the port's plain-C parts and PAX. It takes PAX from
 
 ```
 make build DEVICE=tanmatsu   # once: fetches PAX
-make hosttest                # builds the checks; runs keystest, statstest, settingstest, menutest, drawtest
+make hosttest                # builds the checks; runs keystest, statstest, settingstest, menutest, drawtest, cdimagetest
 hosttest/run.sh ew1m <kickstart 3.1> <disk.adf> - 1024 0 3000 3000
 P40=1518 hosttest/run.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 512 17000 16247
 hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
@@ -631,6 +672,17 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   from that frame (0: from the start). Switched at frame 1500 of Megademo
   VIII, every picture from 1500 on is the same as with `monitor` from the
   start, and the sound and the program counter do not change.
+- `cdimagetest` checks the CD images (`components/port/cdimage.c`): a
+  `.cue` laid out as the Pinball Fantasies CD32 disc (a data track, an
+  audio track after a PREGAP, one with its INDEX 00 in its file), a single
+  `.bin` with a MODE1/2352 data track, and a bare `.iso`.
+- The CD32 on the PC: esp32ami's host program with the app's Akiko linked
+  in: `hosttest/cd32host.sh` builds `hosttest/build/cd32/ami_host` (the
+  68EC020's translator through rvsim). Run it with `AMI_MODEL=3 AMI_CHIP_KB=2048 AMI_SLOW_KB=0
+  AMI_EXT=<extended ROM> AMI_CD=<.cue> AMI_NVRAM=<file>` and the CD32's
+  Kickstart. `AMI_INPUT=<frame>:p:<bits>` presses the pad's other buttons
+  (`AMIGA_CD32_*`), `AMI_WAV=` writes the sound with the CD's music. Built
+  with `-DAKIKO_DEBUG`, Akiko prints each command the drive gets.
 - `keystest`, `statstest`, `settingstest` and `menutest` check the key map,
   the figures line, the settings file and the menu. `menutest` also draws
   each page of the menu to `hosttest/build/out/menu-*.png`.

@@ -56,6 +56,9 @@ static bool one(settings_t* s, const char* key, const char* v) {
     if (strcmp(key, "hd") == 0) {
         return name(v, s->hd, sizeof(s->hd));
     }
+    if (strcmp(key, "cd") == 0) {
+        return name(v, s->cd, sizeof(s->cd));
+    }
     if (strcmp(key, "hdwrite") == 0 && (strcmp(v, "on") == 0 || strcmp(v, "off") == 0)) {
         s->hd_write = strcmp(v, "on") == 0;
         return true;
@@ -63,7 +66,7 @@ static bool one(settings_t* s, const char* key, const char* v) {
     if (strcmp(key, "view") == 0) {
         return v[0] != '\0' && name(v, s->view, sizeof(s->view));
     }
-    if (strcmp(key, "model") == 0 && number(v, 500, 1200, &n) && (n == 500 || n == 1200)) {
+    if (strcmp(key, "model") == 0 && number(v, 32, 1200, &n) && (n == 500 || n == 1200 || n == 32)) {
         s->model = n;
         return true;
     }
@@ -137,9 +140,9 @@ int settings_format(const settings_t* s, char* buf, size_t len) {
     }
     return snprintf(buf, len,
                     "# Amiga: the last choices (the app writes this file)\n"
-                    "kick=%s\ndf0=%s\ndf1=%s\nhd=%s\nhdwrite=%s\nmodel=%d\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\n"
+                    "kick=%s\ndf0=%s\ndf1=%s\nhd=%s\nhdwrite=%s\ncd=%s\nmodel=%d\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\n"
                     "drawrate=%s\nvolume=%d\n",
-                    s->kick, s->df0, s->df1, s->hd, s->hd_write ? "on" : "off", s->model, s->chip_kb, s->slow_kb, s->fast_kb,
+                    s->kick, s->df0, s->df1, s->hd, s->hd_write ? "on" : "off", s->cd, s->model, s->chip_kb, s->slow_kb, s->fast_kb,
                     s->view, s->crt ? "monitor" : "direct", draw, s->volume);
 }
 

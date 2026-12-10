@@ -36,6 +36,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "akiko.h"
 #include "amiga.h"
 #include "bsp/device.h"
 #include "bsp/input.h"
@@ -93,13 +94,16 @@ const port_memory_t port_memory[PORT_MEMORY_COUNT] = {
     {"A1200: 2 MB chip (68EC020, AGA)", 1200, 2048, 0, 0},
     {"A1200: 2 MB chip + 4 MB fast", 1200, 2048, 0, 4096},
     {"A1200: 2 MB chip + 8 MB fast", 1200, 2048, 0, 8192},
+    {"CD32: 2 MB chip (68EC020, AGA, CD)", 32, 2048, 0, 0},
 };
 
 // A choice in at most 33 characters, for the notice: "A1200 2M chip+8M fast"
 static const char* memory_short(int memory) {
     static char          text[48];
     const port_memory_t* m = &port_memory[memory];
-    int                  n = m->model == 1200 ? snprintf(text, sizeof(text), "A1200 ") : 0;
+    int                  n = m->model == 1200 ? snprintf(text, sizeof(text), "A1200 ")
+                             : m->model == 32 ? snprintf(text, sizeof(text), "CD32 ")
+                                              : 0;
     n += m->chip_kb >= 1024
              ? snprintf(text + n, sizeof(text) - n, "%luM chip", (unsigned long)m->chip_kb / 1024)
              : snprintf(text + n, sizeof(text) - n, "%luK chip", (unsigned long)m->chip_kb);
@@ -302,12 +306,30 @@ bool port_check_kickstart(const char* path, char* message, size_t len) {
         snprintf(s_kick_why, sizeof(s_kick_why), "Not a Kickstart ROM (or an encrypted one).");
         return false;
     }
-    // The A4000's and the CD32's need a machine this app is not
-    if ((major == 40 && minor == 70) || (major == 40 && minor == 60)) {
-        snprintf(message, len, "Kickstart %d.%d is for an A4000 or a CD32.\n\nThis app is an A500 or an A1200.", major,
-                 minor);
-        snprintf(s_kick_why, sizeof(s_kick_why), "Kickstart %d.%d: an A4000's or a CD32's.", major, minor);
+    // The CD32's extended ROM has a Kickstart's header and sum too
+    if (n == 512 * 1024 && s_load[4] == 0x00 && s_load[5] == 0xF8 && s_load[6] == 0x00 && s_load[7] == 0x02) {
+        snprintf(message, len, "%s is the CD32's extended ROM,\nnot a Kickstart.", base_name(path));
+        snprintf(s_kick_why, sizeof(s_kick_why), "The CD32's extended ROM: not a Kickstart.");
         return false;
+    }
+    // The A4000's 3.1 (40.70) needs a machine this app is not
+    if (major == 40 && minor == 70) {
+        snprintf(message, len, "Kickstart %d.%d is for an A4000.\n\nThis app is an A500, an A1200 or a CD32.", major,
+                 minor);
+        snprintf(s_kick_why, sizeof(s_kick_why), "Kickstart %d.%d: an A4000's.", major, minor);
+        return false;
+    }
+    // The A3000's and the A4000's 3.0 and 3.1 have the A1200's numbers
+    // (39.106, 40.68): their "A3000 bonus" or "A4000 bonus" module tells them
+    // apart (they need a 68030 or 68040 and the hardware of those Amigas)
+    for (int b = 0; b < 2; b++) {
+        const char* bonus = b ? "A4000 bonus" : "A3000 bonus";
+        if (memmem(s_load, n, bonus, strlen(bonus))) {
+            snprintf(message, len, "Kickstart %d.%d is for an %.5s.\n\nThis app is an A500, an A1200 or a CD32.", major,
+                     minor, bonus);
+            snprintf(s_kick_why, sizeof(s_kick_why), "Kickstart %d.%d: an %.5s's.", major, minor, bonus);
+            return false;
+        }
     }
     memcpy(s_kick, s_load, n);
     s_rom_size = (uint32_t)n;
@@ -324,7 +346,69 @@ static bool a1200_rom(int major, int minor) {
     return (major == 39 && minor == 106) || (major == 40 && minor == 68);
 }
 
+// ---- The CD32's extended ROM ----
+
+static char     s_ext_path[112];
+static uint8_t* s_ext;      // as dumped
+static uint8_t* s_ext_rom;  // the machine's working copy
+
+bool port_is_cd32_ext(const char* path) {
+    uint8_t h[8];
+    FILE*   f = fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    bool ok = fread(h, 1, sizeof(h), f) == sizeof(h) && fseek(f, 0, SEEK_END) == 0 && ftell(f) == 512 * 1024;
+    fclose(f);
+    return ok && h[0] == 0x11 && h[1] == 0x14 && h[4] == 0x00 && h[5] == 0xF8 && h[6] == 0x00 && h[7] == 0x02;
+}
+
+void port_set_cd32_ext(const char* path) {
+    snprintf(s_ext_path, sizeof(s_ext_path), "%s", path ? path : "");
+}
+
+// The extended ROM into s_ext (once)
+static bool load_cd32_ext(void) {
+    if (s_ext && s_ext_rom) {
+        return true;
+    }
+    if (!s_ext_path[0]) {
+        return false;
+    }
+    s_ext     = s_ext ? s_ext : heap_caps_aligned_alloc(16, 512 * 1024, MALLOC_CAP_SPIRAM);
+    s_ext_rom = s_ext_rom ? s_ext_rom : heap_caps_aligned_alloc(16, 512 * 1024, MALLOC_CAP_SPIRAM);
+    FILE* f   = s_ext && s_ext_rom ? fopen(s_ext_path, "rb") : NULL;
+    bool  ok  = f && fread(s_ext, 1, 512 * 1024, f) == 512 * 1024;
+    if (f) {
+        fclose(f);
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "the CD32's extended ROM: cannot read %s", s_ext_path);
+        free(s_ext);
+        free(s_ext_rom);
+        s_ext = s_ext_rom = NULL;
+    }
+    return ok;
+}
+
 bool port_memory_fits(int memory, char* message, size_t len) {
+    // The CD32's Kickstart (40.60) only on the CD32, which needs it and its extended ROM
+    const bool cd32_rom = s_ks_major == 40 && s_ks_minor == 60;
+    if (port_memory[memory].model == 32 || cd32_rom) {
+        if (port_memory[memory].model != 32) {
+            snprintf(message, len, "KS 40.60 is the CD32's: choose the CD32.");
+            return false;
+        }
+        if (!cd32_rom) {
+            snprintf(message, len, "KS %d.%d is not the CD32's: it needs 40.60.", s_ks_major, s_ks_minor);
+            return false;
+        }
+        if (!s_ext_path[0]) {
+            snprintf(message, len, "The CD32 needs its extended ROM too\n(512 KB, a .rom file in " PORT_DIR ").");
+            return false;
+        }
+        return true;
+    }
     const bool a1200 = port_memory[memory].model == 1200;
     if (s_ks_major >= 45 || a1200 == a1200_rom(s_ks_major, s_ks_minor)) {
         return true;
@@ -385,7 +469,16 @@ static bool start_machine(int memory) {
             return false;
         }
     }
-    s_cfg.model            = m->model == 1200 ? AMIGA_A1200 : AMIGA_A500;
+    // The CD32: an A1200 with Akiko and the extended ROM
+    const bool cd32 = m->model == 32;
+    if (cd32 && !load_cd32_ext()) {
+        return false;
+    }
+    s_cfg.extension        = cd32 ? s_ext : NULL;
+    s_cfg.ext_rom          = cd32 ? s_ext_rom : NULL;
+    s_cfg.akiko            = cd32 ? akiko_hooks() : NULL;
+    usb_hid_cd32(cd32);
+    s_cfg.model            = m->model == 1200 || cd32 ? AMIGA_A1200 : AMIGA_A500;
     s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus (the A1200: AGA)
     s_cfg.chip_size        = m->chip_kb * 1024;
     s_cfg.slow_size        = m->slow_kb * 1024;
@@ -1095,7 +1188,7 @@ static void measure(int64_t now) {
 #else
         // The 68EC020's translator in this period: translations, flushes,
         // drops, blocks run, kills, links
-        if (port_memory[s_memory].model == 1200 && amiga_jit) {
+        if (port_memory[s_memory].model != 500 && amiga_jit) {
             static unsigned long last[6];
             unsigned long        c[6];
             jit_counts(c);
@@ -1126,6 +1219,7 @@ static void save_settings(void) {
     snprintf(s.df1, sizeof(s.df1), "%s", disk_name(s_df[1]));
     snprintf(s.hd, sizeof(s.hd), "%s", hd_name(s_hd));
     s.hd_write = s_hd_write;
+    snprintf(s.cd, sizeof(s.cd), "%s", s_conf->cd ? base_name(s_conf->cd) : "");
     s.model   = port_memory[s_memory].model;
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
     s.slow_kb = (int)port_memory[s_memory].slow_kb;
@@ -1321,7 +1415,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
-    m->a1200   = port_memory[s_memory].model == 1200;
+    m->a1200   = port_memory[s_memory].model != 500;
     m->view    = s_view;
     m->crt     = s_crt;
     m->draw    = s_draw;
@@ -1417,7 +1511,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 if (got == ANSWER_OK) {
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->a1200  = port_memory[s_memory].model == 1200;
+                    m->a1200  = port_memory[s_memory].model != 500;
                     make_header();
                     notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
                     open = false;
@@ -1490,7 +1584,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                         m->df[1]  = s_df[1];
                         m->kick   = s_kick_index;
                         m->memory = s_memory;
-                        m->a1200  = port_memory[s_memory].model == 1200;
+                        m->a1200  = port_memory[s_memory].model != 500;
                         make_header();
                     }
                     notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
@@ -1500,7 +1594,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     // (a load may have started the Amiga again before it failed)
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->a1200  = port_memory[s_memory].model == 1200;
+                    m->a1200  = port_memory[s_memory].model != 500;
                 } else {
                     menu_note(m, "The Amiga does not answer.");
                 }
@@ -1555,6 +1649,16 @@ static void* psram_alloc(size_t n) {
     return heap_caps_aligned_calloc(16, 1, n, MALLOC_CAP_SPIRAM);
 }
 
+// The CD's reader (akiko_service()): what the drive will want, ahead
+static void cd_task(void* arg) {
+    while (!s_quit) {
+        if (akiko_service() == 0) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
+    vTaskDelete(NULL);
+}
+
 void port_run(const port_config_t* c, char* message, size_t len) {
     s_conf       = c;
     s_kick_index = c->kick;
@@ -1562,6 +1666,17 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     s_df[1]      = c->df1;
     if (s_rom_size == 0 && !port_check_kickstart(c->kicks[c->kick], message, len)) {
         return;
+    }
+    // The CD32's NVRAM and disc (kept over its restarts); the CD's reader
+    // on core 0, so the SD card's time is not the emulator's
+    akiko_nvram_file(PORT_CD32_NVRAM);
+    if (c->cd && !akiko_insert(c->cd)) {
+        ESP_LOGW(TAG, "CD: cannot use %s", c->cd);
+    } else if (c->cd) {
+        akiko_async(true);
+        if (xTaskCreatePinnedToCore(cd_task, "ami-cd", 4096, NULL, 6, NULL, 0) != pdPASS) {
+            akiko_async(false);
+        }
     }
     // The most memory of each kind once: a restart from the menu takes
     // what it needs of it (start_machine())
@@ -1686,6 +1801,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     keys_t keys;
     keys_init(&keys);
     uint8_t usb_joy = 0, usb_buttons = 0;
+    // The CD32 pad on the badge's keys: middle space blue, right space
+    // yellow, Tab green, the Shift keys the shoulders, Return play
+    uint8_t kb_cd32 = 0, kb_blue = 0, usb_cd32 = 0;
     bool    disk_wanted = false;  // Fn+N, not asked yet (another request was open)
     bool    disk_busy   = false;  // Fn+N asked the emulation task, not answered yet
     int     disk_next   = -1;
@@ -1700,13 +1818,39 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         if (queue == NULL) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
+        const bool cd32 = port_memory[s_memory].model == 32;
+        bool       pad_changed = false;
         if (got) {
             switch (event.type) {
-                case INPUT_EVENT_TYPE_SCANCODE:
-                    keys_scancode(&keys, (uint32_t)event.args_scancode.scancode, &out);
+                case INPUT_EVENT_TYPE_SCANCODE: {
+                    const uint32_t sc = (uint32_t)event.args_scancode.scancode;
+                    if (cd32 && (sc & 0xFF00) == 0) {
+                        const uint32_t code = sc & 0x7F;
+                        const uint8_t  bit  = code == 0x2A   ? AMIGA_CD32_REVERSE
+                                              : code == 0x36 ? AMIGA_CD32_FORWARD
+                                              : code == 0x1C ? AMIGA_CD32_PLAY
+                                              : code == 0x0F ? AMIGA_CD32_GREEN
+                                                             : 0;
+                        if (bit) {
+                            kb_cd32     = (sc & 0x80) ? (uint8_t)(kb_cd32 & ~bit) : (uint8_t)(kb_cd32 | bit);
+                            pad_changed = true;
+                        }
+                    }
+                    keys_scancode(&keys, sc, &out);
                     break;
+                }
                 case INPUT_EVENT_TYPE_NAVIGATION: {
                     const bool d = event.args_navigation.state;
+                    if (cd32 && event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_SPACE_M) {
+                        kb_blue         = d ? AMIGA_JOY_FIRE2 : 0;
+                        out.joy_changed = true;
+                        break;
+                    }
+                    if (cd32 && event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_SPACE_R) {
+                        kb_cd32     = d ? (uint8_t)(kb_cd32 | AMIGA_CD32_YELLOW) : (uint8_t)(kb_cd32 & ~AMIGA_CD32_YELLOW);
+                        pad_changed = true;
+                        break;
+                    }
                     switch (event.args_navigation.key) {
                         case BSP_INPUT_NAVIGATION_KEY_SPACE_L: keys_navigation(&keys, KEYS_NAV_SPACE_L, d, &out); break;
                         case BSP_INPUT_NAVIGATION_KEY_SPACE_M: keys_navigation(&keys, KEYS_NAV_SPACE_M, d, &out); break;
@@ -1742,11 +1886,15 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         if (usb_hid_poll_mouse(&dx, &dy, &usb_buttons)) {
             mouse_changed = true;
         }
-        if (usb_hid_poll_pad(&usb_joy)) {
+        if (usb_hid_poll_pad(&usb_joy, &usb_cd32)) {
             joy_changed = true;
+            pad_changed = true;
         }
         if (joy_changed) {
-            amiga_joystick(keys.joy | usb_joy);
+            amiga_joystick(keys.joy | usb_joy | kb_blue);
+        }
+        if (pad_changed) {
+            amiga_cd32_pad(kb_cd32 | usb_cd32);
         }
         if (mouse_changed) {
             amiga_mouse(dx, dy, (uint8_t)(keys.mouse | usb_buttons));

@@ -22,5 +22,11 @@ void usb_hid_stop(void);
 bool usb_hid_poll_mouse(int* dx, int* dy, uint8_t* buttons);
 
 // A gamepad as Amiga joystick bits (AMIGA_JOY_*: d-pad or left stick,
-// any of the first four buttons fire). False when nothing changed.
-bool usb_hid_poll_pad(uint8_t* joy);
+// any of the first four buttons fire) and, for the CD32, the CD32 pad's
+// other buttons (AMIGA_CD32_*). False when nothing changed.
+bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32);
+
+// The CD32's pad (true) or a joystick: the CD32's buttons by the
+// gamepad's: 1 red (fire), 2 blue, 3 yellow, 4 green, 5 and 7 the left
+// shoulder, 6 and 8 the right, 9 and 10 (select, start) play
+void usb_hid_cd32(bool on);
