@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     int  n = settings_format(&s, text, sizeof(text));
     CHECK(n > 0 && (size_t)n < sizeof(text), "formats");
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 13, "all thirteen read back");
+    CHECK(settings_parse(&t, text) == 14, "all fourteen read back");
     CHECK(strstr(text, "\nchip=2048\n") != NULL, "chip=2048 in the file");
     CHECK(strstr(text, "\nmodel=1200\nchip=") != NULL, "model=1200 in the file");
     CHECK(strstr(text, "\nhd=Workbench 3.1.hdf\nhdwrite=off\n") != NULL, "hd= and hdwrite=off in the file");
@@ -61,13 +61,13 @@ int main(int argc, char** argv) {
     CHECK(strstr(text, "\ndraw=") == NULL, "no old draw= in the file");
     settings_defaults(&t);
     t.draw = 2;
-    CHECK(settings_parse(&t, text) == 13 && t.draw == DRAW_AUTO, "drawrate=auto read back");
+    CHECK(settings_parse(&t, text) == 14 && t.draw == DRAW_AUTO, "drawrate=auto read back");
     s.draw = 1;
     n      = settings_format(&s, text, sizeof(text));
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 13 && t.draw == 1, "drawrate=1 read back: every frame");
+    CHECK(settings_parse(&t, text) == 14 && t.draw == 1, "drawrate=1 read back: every frame");
     s.draw = 4;
-    // model=: 500 or 1200 only; a file without it (before 0.6.0) is an A500's
+    // model=: 500, 1200 or 32 only; a file without it (before 0.6.0) is an A500's
     settings_defaults(&t);
     CHECK(settings_parse(&t, "model=1200\n") == 1 && t.model == 1200, "model=1200 read");
     settings_defaults(&t);
@@ -119,6 +119,17 @@ int main(int argc, char** argv) {
     CHECK(settings_parse(&t, "hdwrite=yes\nhdwrite=\nhd=../x.hdf\n") == 0 && t.hd_write && t.hd[0] == '\0',
           "hdwrite=yes, empty, hd with a folder: not used");
     CHECK(settings_parse(&t, "hdwrite=off\nhd=\n") == 2 && !t.hd_write && t.hd[0] == '\0', "hdwrite=off, hd= none");
+    settings_defaults(&t);
+    CHECK(t.cd[0] == '\0', "defaults: no CD");
+    CHECK(settings_parse(&t, "model=32\ncd=Pinball Fantasies.cue\n") == 2 && t.model == 32 &&
+              strcmp(t.cd, "Pinball Fantasies.cue") == 0,
+          "model=32 (the CD32) and cd=");
+    CHECK(settings_parse(&t, "model=33\ncd=../x.iso\n") == 0 && t.model == 32, "model=33, cd with a folder: not used");
+    {
+        char cdtext[1024];
+        settings_format(&t, cdtext, sizeof(cdtext));
+        CHECK(strstr(cdtext, "\ncd=Pinball Fantasies.cue\nmodel=32\n") != NULL, "cd= and model=32 in the file");
+    }
     char longname[200];
     memset(longname, 'x', sizeof(longname));
     memcpy(longname, "kick=", 5);

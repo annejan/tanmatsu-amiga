@@ -1,0 +1,425 @@
+# (port) the CD32: Akiko's hooks at $B80000 (the app's akiko.c), its DMA, interrupt and CD sound in Paula's mix, the CD32 pad, no Gayle; AMI_CD on the PC
+--- a/esp32ami/components/amiga/amiga.c	2026-12-10 02:45:54.848931940 +0100
++++ b/esp32ami/components/amiga/amiga.c	2026-12-10 02:45:54.862842903 +0100
+@@ -45,6 +45,13 @@
+     ami_update_irq();
+ }
+ 
++void amiga_akiko_interrupt(void)
++{
++    if (!(ami.intreq & INT_PORTS)) {
++        ami_set_intreq(INT_PORTS);
++    }
++}
++
+ void ami_cpu_wake(void)
+ {
+     if (ami.cpu_running) {
+@@ -214,6 +221,7 @@
+         *(uint16_t *)(ami.rom + i) = (uint16_t)((config->kickstart[i] << 8) | config->kickstart[i + 1]);
+     }
+     ami.ext = config->extension && config->ext_rom ? config->ext_rom : NULL;
++    ami.akiko = config->akiko;
+     for (uint32_t i = 0; ami.ext && i < EXT_ROM_SIZE; i += 2) {
+         *(uint16_t *)(ami.ext + i) = (uint16_t)((config->extension[i] << 8) | config->extension[i + 1]);
+     }
+@@ -288,6 +296,9 @@
+     input_reset();
+     audio_reset();
+     wait_reset();
++    if (ami.akiko) {
++        ami.akiko->reset();
++    }
+     m68k_set_irq(0);
+     mem_cpu_reset();
+     m68k_pulse_reset();
+@@ -313,6 +324,9 @@
+     input_reset();
+     audio_reset();
+     wait_reset();
++    if (ami.akiko) {
++        ami.akiko->reset();
++    }
+     m68k_set_irq(0);
+     mem_cpu_reset();
+     m68k_pulse_reset();
+@@ -486,6 +500,9 @@
+         gayle_line();
+         input_line();
+         audio_line();
++        if (ami.akiko) {
++            ami.akiko->line();
++        }
+     }
+ 
+     /* everything that keeps a time moves back by the frame */
+--- a/esp32ami/components/amiga/amiga_internal.h	2026-12-10 02:45:54.849340269 +0100
++++ b/esp32ami/components/amiga/amiga_internal.h	2026-12-10 02:45:54.862890223 +0100
+@@ -118,6 +118,7 @@
+     uint8_t *rom;
+     uint32_t rom_size;
+     uint8_t *ext;                   /* the extension ROM at $E00000 (512 KB), or NULL */
++    const struct amiga_akiko *akiko; /* the CD32's Akiko, or NULL */
+     bool ovl;                       /* the ROM over chip RAM (reads) after reset */
+ 
+     /* Time */
+@@ -397,6 +398,8 @@
+ void input_joytest(uint16_t value);
+ uint8_t input_fire(void);           /* CIA-A PRA bits 7-6 */
+ uint16_t input_pot_low(void);       /* POTGOR bits a button pulls low */
++void input_potgo(void);             /* POTGO written */
++void input_cia_a_port(uint8_t pra, uint8_t ddra);   /* CIA-A's port A written */
+ 
+ /* audio.c: Paula's sound */
+ void audio_reset(void);
+--- a/esp32ami/components/amiga/audio.c	2026-12-10 02:45:54.849681803 +0100
++++ b/esp32ami/components/amiga/audio.c	2026-12-10 02:45:54.862938574 +0100
+@@ -247,11 +247,15 @@
+         l = pole(&au.lp3_l, l, 96);
+         r = pole(&au.lp3_r, r, 96);
+     }
++    int32_t cd_l = 0, cd_r = 0;
++    if (ami.akiko) {
++        ami.akiko->audio(&cd_l, &cd_r);     /* (the CD32's CD sound) */
++    }
+     if (!au.enabled || !s_ring || s_write - s_read >= RING) {
+         return;
+     }
+-    l *= 2;
+-    r *= 2;
++    l = l * 2 + cd_l;
++    r = r * 2 + cd_r;
+     uint32_t i = (s_write % RING) * 2;
+     s_ring[i] = (int16_t)(l < -32768 ? -32768 : l > 32767 ? 32767 : l);
+     s_ring[i + 1] = (int16_t)(r < -32768 ? -32768 : r > 32767 ? 32767 : r);
+--- a/esp32ami/components/amiga/cia.c	2026-12-10 02:45:54.850391200 +0100
++++ b/esp32ami/components/amiga/cia.c	2026-12-10 02:45:54.863063689 +0100
+@@ -290,6 +290,9 @@
+         } else {
+             c->ddra = v;
+         }
++        if (c->index == 0) {
++            input_cia_a_port(c->pra, c->ddra);
++        }
+         if (c->index == 0 && !gayle_overlay) {
+             bool ovl = (port_out(c->pra, c->ddra) & 1) != 0;
+             if (ovl != ami.ovl) {
+--- a/esp32ami/components/amiga/custom.c	2026-12-10 02:45:54.850853952 +0100
++++ b/esp32ami/components/amiga/custom.c	2026-12-10 02:45:54.863165441 +0100
+@@ -363,6 +363,7 @@
+         break;
+     case 0x034:                     /* POTGO */
+         ami.potgo = v;
++        input_potgo();
+         break;
+     case 0x036:                     /* JOYTEST */
+         input_joytest(v);
+--- a/esp32ami/components/amiga/gayle.c	2026-12-10 02:45:54.840510972 +0100
++++ b/esp32ami/components/amiga/gayle.c	2026-12-10 02:45:54.860496231 +0100
+@@ -94,6 +94,9 @@
+  */
+ bool gayle_present(void)
+ {
++    if (ami.akiko) {
++        return false;                       /* (the CD32: no Gayle) */
++    }
+     return ami.model == AMIGA_A600 || ami.model == AMIGA_A1200 || (s_drive[0].present && ami_kick_has_ide());
+ }
+ 
+--- a/esp32ami/components/amiga/host/host_main.c	2026-12-10 02:45:54.842580499 +0100
++++ b/esp32ami/components/amiga/host/host_main.c	2026-12-10 02:45:54.861581947 +0100
+@@ -11,7 +11,8 @@
+  * Environment: AMI_CHIP_KB (512), AMI_SLOW_KB (512; 0 for none), AMI_FAST_KB
+  * (0; 1024-8192: an autoconfig board), AMI_ECS,
+  * AMI_NTSC, AMI_SERIAL (print what's sent on the serial port), AMI_EXT=<rom>
+- * (AROS's extension ROM at $E00000),
++ * (AROS's extension ROM at $E00000; the CD32's), AMI_CD=<.cue or .iso> (the
++ * CD32: Akiko, from a program linked with host_akiko(); AMI_NVRAM=<file>),
+  * AMI_SHOTS=<n> (a picture every n frames, <out>-<frame>.ppm; AMI_SHOTFROM=<frame>:
+  * from there on), AMI_LOG=<n>
+  * (the machine's state every n frames), AMI_LOGFROM=<frame> (every frame
+@@ -31,7 +32,7 @@
+  * AMI_NEWHD=<path>:<MB> (a blank hard disk made first), AMI_DF0, AMI_DF1
+  * (ADF images in the drives: written to!), AMI_INSERT=<frame>:<drive>:<adf>
+  * [;...] (later; an empty name ejects), AMI_INPUT=<frame>:m:<dx>:<dy>:<buttons>
+- * | <frame>:k:<code hex>:<1|0> | <frame>:j:<bits hex> | <frame>:t:<text>
++ * | <frame>:k:<code hex>:<1|0> | <frame>:j:<bits hex> | <frame>:p:<CD32 pad bits hex> | <frame>:t:<text>
+  * [;...] (the mouse, a key, the joystick at that frame, text typed from
+  * then on, "\n" for Return; a mouse move of more than 100 is spread over
+  * the frames after), AMI_WAV=<file> (the sound), AMI_DISKLOG
+@@ -664,6 +665,14 @@
+ }
+ 
+ /* The clock set by the Amiga (the board saves the offset in NVS) */
++/* The CD32's Akiko and its disc (AMI_CD): from what is linked in with it */
++__attribute__((weak)) const amiga_akiko_t *host_akiko(const char *disc, const char *nvram)
++{
++    (void)disc;
++    (void)nvram;
++    return NULL;
++}
++
+ static void rtc_changed(int64_t offset)
+ {
+     printf("clock offset now %lld s\n", (long long)offset);
+@@ -733,6 +742,13 @@
+             return 1;
+         }
+     }
++    if (getenv("AMI_CD")) {
++        cfg.akiko = host_akiko(getenv("AMI_CD"), getenv("AMI_NVRAM"));
++        if (!cfg.akiko) {
++            fprintf(stderr, "AMI_CD: no Akiko linked in, or the disc can't be read\n");
++            return 1;
++        }
++    }
+     cfg.serial = serial;
+     cfg.rtc_changed = rtc_changed;
+     amiga_exception_hook = exception;
+@@ -836,6 +852,8 @@
+                     amiga_key((uint8_t)a, b != 0);
+                 } else if (kind == 'j' && n >= 3) {
+                     amiga_joystick((uint8_t)a);
++                } else if (kind == 'p' && n >= 3) {
++                    amiga_cd32_pad((uint8_t)a);
+                 } else if (kind == 't') {
+                     char text[256];
+                     size_t len = 0;
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-10 02:45:54.844875306 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-10 02:45:54.862431528 +0100
+@@ -63,8 +63,38 @@
+      */
+     int64_t rtc_offset;
+     void (*rtc_changed)(int64_t offset);
++    /* The CD32's Akiko at $B80000-$B8FFFF (NULL: none). An A1200 with it
++     * has no Gayle (no IDE port, no PCMCIA). The extended ROM (extension
++     * above) holds the CD32's own code.
++     */
++    const struct amiga_akiko *akiko;
+ } amiga_config_t;
+ 
++/* Akiko's registers and work, in the host (the CD drive, the NVRAM, the
++ * chunky-to-planar register). Each called on the emulator's task.
++ */
++typedef struct amiga_akiko {
++    uint16_t (*read16)(uint32_t a);         /* an even address */
++    void (*write16)(uint32_t a, uint16_t v);
++    uint8_t (*read8)(uint32_t a);
++    void (*write8)(uint32_t a, uint8_t v);
++    void (*line)(void);                     /* at each line's end */
++    /* The CD's sound for the next sample (AMIGA_AUDIO_HZ, the CD's own
++     * rate): added to Paula's, as 16-bit values. Called for every sample,
++     * with the sound off too (the CD's music keeps its time).
++     */
++    void (*audio)(int32_t *l, int32_t *r);
++    void (*reset)(void);                    /* a cold or a warm reset */
++} amiga_akiko_t;
++
++/* For Akiko's work: its interrupt (level 2, INTREQ's PORTS bit; set while
++ * it asks), and its DMA to and from memory (chip or fast RAM; elsewhere
++ * nothing). On the emulator's task only.
++ */
++void amiga_akiko_interrupt(void);
++void amiga_dma_write(uint32_t a, const uint8_t *src, uint32_t n);
++void amiga_dma_read(uint32_t a, uint8_t *dst, uint32_t n);
++
+ typedef struct {
+     uint32_t frames;            /* video frames emulated */
+     int line, cycle;            /* the beam's line, the 68000's clocks into it */
+@@ -224,6 +254,14 @@
+ 
+ /* The joystick in port 2 */
+ void amiga_joystick(uint8_t bits);
++/* The CD32 pad's other buttons (port 2, with Akiko): red is AMIGA_JOY_FIRE,
++ * blue AMIGA_JOY_FIRE2 */
++#define AMIGA_CD32_PLAY     0x01
++#define AMIGA_CD32_REVERSE  0x02        /* the left shoulder */
++#define AMIGA_CD32_FORWARD  0x04        /* the right shoulder */
++#define AMIGA_CD32_GREEN    0x08
++#define AMIGA_CD32_YELLOW   0x10
++void amiga_cd32_pad(uint8_t bits);
+ 
+ /* ---- Sound: 16-bit stereo for the speaker's task ---- */
+ 
+--- a/esp32ami/components/amiga/input.c	2026-12-10 02:45:54.853002941 +0100
++++ b/esp32ami/components/amiga/input.c	2026-12-10 02:45:54.863273154 +0100
+@@ -13,6 +13,12 @@
+  * on CIA-A PRA bit 6, the right and middle ones on POTGO's port 1 pins. The
+  * joystick: JOY1DAT's direction bits, fire on CIA-A PRA bit 7, the second
+  * button on POTGO.
++ *
++ * The CD32 pad (with Akiko): red is fire, blue the second button, until
++ * the computer drives port 2's pin 5 (POTGO's OUTRX, DATRX 0) low. Then
++ * each fall of the fire line (CIA-A PRA bit 7, an output) moves a shift
++ * register on, read on pin 9 (POTGOR's DATRY, low: pressed): blue, red,
++ * yellow, green, the right and the left shoulder, play, then a 1, then 0s.
+  */
+ #include <string.h>
+ #include "amiga_internal.h"
+@@ -37,6 +43,9 @@
+     volatile uint8_t mx, my;
+     volatile uint8_t buttons;       /* bit 0 left, 1 right, 2 middle */
+     volatile uint8_t joy;
++    volatile uint8_t cd32;          /* the CD32 pad's other buttons */
++    int shift;                      /* its shift register: 8 (blue) .. 0 */
++    uint8_t fire_out;               /* CIA-A's fire line as last driven */
+ } s_in;
+ 
+ /* Text being typed: amiga_type() adds at in, input_frame() types from out
+@@ -61,6 +70,8 @@
+ 
+ void input_reset(void)
+ {
++    s_in.shift = 8;
++    s_in.fire_out = 0;
+     s_in.tail = s_in.head;
+     s_in.waiting = false;
+     s_in.wait_lines = 0;
+@@ -262,12 +273,62 @@
+     return v;
+ }
+ 
++void amiga_cd32_pad(uint8_t bits)
++{
++    s_in.cd32 = bits;
++}
++
++static bool cd32_shifting(void)
++{
++    return ami.akiko && (ami.potgo & 0x2000) && !(ami.potgo & 0x1000);
++}
++
++void input_potgo(void)
++{
++    if (!cd32_shifting()) {
++        s_in.shift = 8;
++    }
++}
++
++void input_cia_a_port(uint8_t pra, uint8_t ddra)
++{
++    if (cd32_shifting() && (ddra & 0x80) && (pra & 0x80) != s_in.fire_out && !(pra & 0x80) && s_in.shift > 0) {
++        s_in.shift--;
++    }
++    s_in.fire_out = ddra & pra & 0x80;
++}
++
++/* The CD32 pad's pin 9 while shifting: 1 (released) or 0 */
++static bool cd32_bit(void)
++{
++    static const uint8_t joy_bit[9] = { 0, 0, 0, 0, 0, 0, 0, AMIGA_JOY_FIRE, AMIGA_JOY_FIRE2 };
++    static const uint8_t pad_bit[9] = { 0, 0, AMIGA_CD32_PLAY, AMIGA_CD32_REVERSE, AMIGA_CD32_FORWARD,
++                                        AMIGA_CD32_GREEN, AMIGA_CD32_YELLOW, 0, 0 };
++    int s = s_in.shift;
++    if (s <= 1) {
++        return s == 1;
++    }
++    return !((s_in.joy & joy_bit[s]) || (s_in.cd32 & pad_bit[s]));
++}
++
+ /* POTGO's input pins pulled low: port 1's right (DATLY, bit 10) and middle
+  * (DATLX, 8) buttons, port 2's second button (DATRY, 14)
+  */
+ uint16_t input_pot_low(void)
+ {
+     uint16_t v = 0;
++    if (cd32_shifting()) {
++        if (!cd32_bit()) {
++            v |= 0x4000;
++        }
++        if (s_in.buttons & 2) {
++            v |= 0x0400;
++        }
++        if (s_in.buttons & 4) {
++            v |= 0x0100;
++        }
++        return v;
++    }
+     if (s_in.buttons & 2) {
+         v |= 0x0400;
+     }
+--- a/esp32ami/components/amiga/mem.c	2026-12-10 02:45:54.854012714 +0100
++++ b/esp32ami/components/amiga/mem.c	2026-12-10 02:45:54.863340461 +0100
+@@ -458,6 +458,11 @@
+     return a >= 0xA00000 && a < 0xC00000;
+ }
+ 
++static inline bool is_akiko(uint32_t a)
++{
++    return ami.akiko && a >= 0xB80000 && a < 0xB90000;
++}
++
+ static inline bool is_rtc(uint32_t a)
+ {
+     return a >= 0xDC0000 && a < 0xDD0000;
+@@ -484,6 +489,9 @@
+ static unsigned int slow_read16(uint32_t a)
+ {
+     io_wait(a);
++    if (is_akiko(a)) {
++        return ami.akiko->read16(a);
++    }
+     if (is_custom(a)) {
+         return custom_read(a & 0x1FE);
+     }
+@@ -511,6 +519,9 @@
+ static unsigned int slow_read8(uint32_t a)
+ {
+     io_wait(a);
++    if (is_akiko(a)) {
++        return ami.akiko->read8(a);
++    }
+     if (is_custom(a)) {
+         uint16_t w = custom_read_addr(a);
+         return (a & 1) ? (w & 0xFF) : (w >> 8);
+@@ -533,7 +544,9 @@
+ static void slow_write16(uint32_t a, uint16_t v)
+ {
+     io_wait(a);
+-    if (is_custom(a)) {
++    if (is_akiko(a)) {
++        ami.akiko->write16(a, v);
++    } else if (is_custom(a)) {
+         custom_write(a & 0x1FE, v, ami_now(), false);
+     } else if (is_cia(a)) {
+         int reg = (a >> 8) & 0xF;
+@@ -555,7 +568,9 @@
+ static void slow_write8(uint32_t a, uint8_t v)
+ {
+     io_wait(a);
+-    if (is_custom(a)) {
++    if (is_akiko(a)) {
++        ami.akiko->write8(a, v);
++    } else if (is_custom(a)) {
+         /* the byte on both halves of the bus: a word to the chips */
+         custom_write(a & 0x1FE, (v << 8) | v, ami_now(), false);
+     } else if (is_cia(a)) {
+@@ -1435,6 +1450,28 @@
+     }
+ }
+ 
++/* Akiko's DMA: RAM only (the chips' registers and the ROMs not) */
++void amiga_dma_write(uint32_t a, const uint8_t *src, uint32_t n)
++{
++    a &= 0xFFFFFF;
++    JIT_WRITTEN(a, a + n);
++    for (uint32_t i = 0; i < n; i++, a = (a + 1) & 0xFFFFFF) {
++        uint8_t *p = s_m.wmap[a >> 16];
++        if (p) {
++            p[a ^ 1] = src[i];
++        }
++    }
++}
++
++void amiga_dma_read(uint32_t a, uint8_t *dst, uint32_t n)
++{
++    for (uint32_t i = 0; i < n; i++, a++) {
++        a &= 0xFFFFFF;
++        const uint8_t *p = s_m.wmap[a >> 16] ? s_m.rmap[a >> 16] : NULL;
++        dst[i] = p ? p[a ^ 1] : 0;
++    }
++}
++
+ /* ---- Without side effects: the debugger, the disassembler ---- */
+ 
+ uint16_t amiga_peek16(uint32_t a)

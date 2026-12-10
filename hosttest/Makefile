@@ -39,8 +39,9 @@ PAX_LIB := $(B)/pax/libpax_gfx.a
 PAX_INC := -I$(PAX)/core/include -I$(PAX)/core/src/ptq/src
 
 all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest $(B)/menutest \
-     $(B)/settingstest $(B)/drawtest
-	mkdir -p $(B)/out
+     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest
+	mkdir -p $(B)/out $(B)/out/cd
+	$(B)/cdimagetest $(B)/out/cd
 	$(B)/keystest
 	$(B)/statstest $(B)/out/statstest-log.txt
 	$(B)/settingstest $(B)/out
@@ -94,6 +95,10 @@ $(B)/statstest: $(HERE)statstest.c $(PORT)/stats.c $(PORT)/stats.h
 $(B)/menutest: $(HERE)menutest.c $(PORT)/menu.c $(PORT)/menu.h $(PORT)/drawrate.h $(PAX_LIB)
 	mkdir -p $(B)
 	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) $(PAX_INC) -o $@ $(HERE)menutest.c $(PORT)/menu.c $(PAX_LIB) -lm -lpthread
+
+$(B)/cdimagetest: $(HERE)cdimagetest.c $(PORT)/cdimage.c $(PORT)/cdimage.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)cdimagetest.c $(PORT)/cdimage.c
 
 $(B)/settingstest: $(HERE)settingstest.c $(PORT)/settings.c $(PORT)/settings.h $(PORT)/drawrate.h
 	mkdir -p $(B)
