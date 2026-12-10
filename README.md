@@ -44,6 +44,12 @@ line. On the badge (Desert Dream, debug build) a line took a median of
 24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
 Each line is still flushed and synced, so a crash keeps it.
 
+Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
+the draw rate every 2nd or 4th frame) no longer builds a picture (patch
+45), and the wait loops' check reads the registers directly (patch 46).
+The race of OutrunAGA went from 74-89 % to 84-97 %. The pictures, the
+sound and the 68000 are the same as before.
+
 Version 0.6.0 adds the Amiga 1200: the 68EC020 at 14 MHz with
 esp32ami's translator (68EC020 code to RISC-V code), the AGA chipset, 2 MB
 of chip RAM and 0, 4 or 8 MB of fast RAM. It needs the A1200's own
