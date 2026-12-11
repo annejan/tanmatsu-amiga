@@ -171,8 +171,8 @@ hard disk with WHDLoad):
 The CD32 (0.7.0): on the PC Pinball Fantasies boots from its `.cue`,
 loads, plays its CD music (track 2) and takes the pad's buttons. On the
 badge (debug build) it boots, loads and plays the CD music at a steady
-50 frames a second. Not tested on the badge yet: the pad's buttons in
-play, the NVRAM over a restart, a reset with logo+R.
+50 frames a second. The pad's buttons work in play, the NVRAM keeps its
+settings over a restart, and logo+R resets the CD32.
 
 Not there: `.adz` and `.dms` images, writing to floppy disks, save states
 on the A1200 and the CD32, CD+G and the CD32's video CDs (the FMV card).
