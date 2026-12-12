@@ -688,6 +688,7 @@ void app_main(void) {
         .hd         = hd,
         .hd_write   = last.hd_write,
         .fd_write   = last.fd_write,
+        .port1_joy  = last.port1_joy,
         .cd         = on_cd32 && cd >= 0 ? s_cd_path : NULL,
         .memory     = mem,
         .view       = find_view(last.view),

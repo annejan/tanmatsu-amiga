@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
     CHECK(s.crt, "defaults: monitor colours");
     CHECK(s.hd[0] == '\0' && s.hd_write, "defaults: no hard disk, writes on");
     CHECK(!s.fd_write, "defaults: floppy writes off");
+    CHECK(!s.port1_joy, "defaults: the mouse in port 1");
     CHECK(s.model == 500, "defaults: the A500");
 
     strcpy(s.kick, "kick13.rom");
@@ -37,6 +38,7 @@ int main(int argc, char** argv) {
     strcpy(s.hd, "Workbench 3.1.hdf");
     s.hd_write = false;
     s.fd_write = true;
+    s.port1_joy = true;
     s.model    = 1200;
     s.chip_kb  = 2048;
     s.slow_kb  = 0;
@@ -49,12 +51,13 @@ int main(int argc, char** argv) {
     int  n = settings_format(&s, text, sizeof(text));
     CHECK(n > 0 && (size_t)n < sizeof(text), "formats");
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 15, "all fifteen read back");
+    CHECK(settings_parse(&t, text) == 16, "all sixteen read back");
     CHECK(strstr(text, "\nchip=2048\n") != NULL, "chip=2048 in the file");
     CHECK(strstr(text, "\nmodel=1200\nchip=") != NULL, "model=1200 in the file");
     CHECK(strstr(text, "\nhd=Workbench 3.1.hdf\nhdwrite=off\n") != NULL, "hd= and hdwrite=off in the file");
     CHECK(strstr(text, "\nfast=4096\n") != NULL, "fast=4096 in the file");
     CHECK(strstr(text, "\ndf1=\nfdwrite=on\nhd=") != NULL, "fdwrite=on in the file");
+    CHECK(strstr(text, "\nfast=4096\nport1=joystick\n") != NULL, "port1=joystick in the file");
     CHECK(strstr(text, "\ncolours=direct\n") != NULL, "colours=direct in the file");
     CHECK(memcmp(&s, &t, sizeof(s)) == 0, "the same after a round");
     // auto: written as "auto", read back
@@ -64,11 +67,11 @@ int main(int argc, char** argv) {
     CHECK(strstr(text, "\ndraw=") == NULL, "no old draw= in the file");
     settings_defaults(&t);
     t.draw = 2;
-    CHECK(settings_parse(&t, text) == 15 && t.draw == DRAW_AUTO, "drawrate=auto read back");
+    CHECK(settings_parse(&t, text) == 16 && t.draw == DRAW_AUTO, "drawrate=auto read back");
     s.draw = 1;
     n      = settings_format(&s, text, sizeof(text));
     settings_defaults(&t);
-    CHECK(settings_parse(&t, text) == 15 && t.draw == 1, "drawrate=1 read back: every frame");
+    CHECK(settings_parse(&t, text) == 16 && t.draw == 1, "drawrate=1 read back: every frame");
     s.draw = 4;
     // model=: 500, 1200 or 32 only; a file without it (before 0.6.0) is an A500's
     settings_defaults(&t);
@@ -126,6 +129,10 @@ int main(int argc, char** argv) {
     CHECK(settings_parse(&t, "fdwrite=yes\nfdwrite=\n") == 0 && !t.fd_write, "fdwrite=yes, empty: not used");
     CHECK(settings_parse(&t, "fdwrite=on\n") == 1 && t.fd_write, "fdwrite=on");
     CHECK(settings_parse(&t, "fdwrite=off\n") == 1 && !t.fd_write, "fdwrite=off");
+    settings_defaults(&t);
+    CHECK(settings_parse(&t, "port1=joy\nport1=\n") == 0 && !t.port1_joy, "port1=joy, empty: not used");
+    CHECK(settings_parse(&t, "port1=joystick\n") == 1 && t.port1_joy, "port1=joystick");
+    CHECK(settings_parse(&t, "port1=mouse\n") == 1 && !t.port1_joy, "port1=mouse");
     settings_defaults(&t);
     CHECK(t.cd[0] == '\0', "defaults: no CD");
     CHECK(settings_parse(&t, "model=32\ncd=Pinball Fantasies.cue\n") == 2 && t.model == 32 &&

@@ -425,6 +425,11 @@ bool port_memory_fits(int memory, char* message, size_t len) {
 
 static bool s_fd_write;  // the Amiga may write to .adf disks (rofiles_adf_writable())
 
+// Port 1: a joystick on the badge's keys (patch 49), or the mouse. The
+// menu changes it; the input loop then gives both ports their bits again.
+static bool          s_port1_joy;
+static volatile bool s_ports_changed;
+
 // With "FD writes" off the image goes in only when the drive reports it
 // write protected: the link's guard (rofiles.c) refuses to open an image
 // for writing, so esp32ami opens it read-only and protects the disk.
@@ -1262,6 +1267,7 @@ static void save_settings(void) {
     snprintf(s.hd, sizeof(s.hd), "%s", hd_name(s_hd));
     s.hd_write = s_hd_write;
     s.fd_write = s_fd_write;
+    s.port1_joy = s_port1_joy;
     snprintf(s.cd, sizeof(s.cd), "%s", s_conf->cd ? base_name(s_conf->cd) : "");
     s.model   = port_memory[s_memory].model;
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
@@ -1457,6 +1463,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->hd      = s_hd;
     m->hd_write = s_hd_write;
     m->fd_write = s_fd_write;
+    m->port1_joy = s_port1_joy;
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
@@ -1599,6 +1606,12 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 }
                 break;
             }
+            case MENU_DO_PORT1:
+                s_port1_joy = m->port1_joy;
+                amiga_port1_joystick(s_port1_joy);
+                amiga_joystick1(0);
+                s_ports_changed = true;
+                break;
             case MENU_DO_FD_WRITE: {
                 const int got = ask(REQ_FD_WRITE, 0, m->fd_write ? 1 : 0, 0, 0) ? wait_answer() : ANSWER_NONE;
                 if (got != ANSWER_OK) {
@@ -1760,6 +1773,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         return;
     }
     s_cnt.sndbuf_min = UINT32_MAX;
+
+    s_port1_joy = c->port1_joy;
+    amiga_port1_joystick(s_port1_joy);
 
     // Disks before the first frame
     s_fd_write = c->fd_write;
@@ -1948,7 +1964,15 @@ void port_run(const port_config_t* c, char* message, size_t len) {
             joy_changed = true;
             pad_changed = true;
         }
-        if (joy_changed) {
+        if (s_ports_changed) {
+            s_ports_changed = false;
+            joy_changed     = true;
+        }
+        if (joy_changed && s_port1_joy) {
+            // The keys in port 1 (the mouse is not read), the gamepad in port 2
+            amiga_joystick1(keys.joy | kb_blue);
+            amiga_joystick(usb_joy);
+        } else if (joy_changed) {
             amiga_joystick(keys.joy | usb_joy | kb_blue);
         }
         if (pad_changed) {

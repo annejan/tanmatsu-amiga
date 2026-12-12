@@ -63,6 +63,10 @@ static bool one(settings_t* s, const char* key, const char* v) {
         s->hd_write = strcmp(v, "on") == 0;
         return true;
     }
+    if (strcmp(key, "port1") == 0 && (strcmp(v, "mouse") == 0 || strcmp(v, "joystick") == 0)) {
+        s->port1_joy = strcmp(v, "joystick") == 0;
+        return true;
+    }
     if (strcmp(key, "fdwrite") == 0 && (strcmp(v, "on") == 0 || strcmp(v, "off") == 0)) {
         s->fd_write = strcmp(v, "on") == 0;
         return true;
@@ -144,9 +148,9 @@ int settings_format(const settings_t* s, char* buf, size_t len) {
     }
     return snprintf(buf, len,
                     "# Amiga: the last choices (the app writes this file)\n"
-                    "kick=%s\ndf0=%s\ndf1=%s\nfdwrite=%s\nhd=%s\nhdwrite=%s\ncd=%s\nmodel=%d\nchip=%d\nslow=%d\nfast=%d\nview=%s\ncolours=%s\n"
+                    "kick=%s\ndf0=%s\ndf1=%s\nfdwrite=%s\nhd=%s\nhdwrite=%s\ncd=%s\nmodel=%d\nchip=%d\nslow=%d\nfast=%d\nport1=%s\nview=%s\ncolours=%s\n"
                     "drawrate=%s\nvolume=%d\n",
-                    s->kick, s->df0, s->df1, s->fd_write ? "on" : "off", s->hd, s->hd_write ? "on" : "off", s->cd, s->model, s->chip_kb, s->slow_kb, s->fast_kb,
+                    s->kick, s->df0, s->df1, s->fd_write ? "on" : "off", s->hd, s->hd_write ? "on" : "off", s->cd, s->model, s->chip_kb, s->slow_kb, s->fast_kb, s->port1_joy ? "joystick" : "mouse",
                     s->view, s->crt ? "monitor" : "direct", draw, s->volume);
 }
 

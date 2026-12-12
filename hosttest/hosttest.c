@@ -33,6 +33,8 @@
 // to <prefix>-<frame>.ast), HT_LOAD=<file> (loaded before the first frame:
 // the frames go on from the saved one), HT_LOADAT=<frame>:<file> (loaded
 // into the running machine before that frame, the same way).
+// Patch 49 (the app's builds): HT_JOY1=<bits> (a joystick in port 1 in
+// place of the mouse, held at AMIGA_JOY_* bits from the start).
 // And the switch of patch 42: HT_CRT=<frame> (the colours as a PAL monitor
 // shows them from that frame on; 0 or 1: from the start). Patch 45:
 // HT_NOPIC=<n> (a picture only on frames divisible by n, as the draw rate
@@ -264,6 +266,12 @@ int main(int argc, char** argv) {
         }
         printf("DF%d: %d of 6 write modes refused\n", d, refused);
     }
+#ifdef HT_STATES
+    if (getenv("HT_JOY1")) {
+        amiga_port1_joystick(true);
+        amiga_joystick1((uint8_t)strtoul(getenv("HT_JOY1"), NULL, 0));
+    }
+#endif
     amiga_audio_enable(true);
 
     int  first = 1;

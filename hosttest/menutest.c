@@ -143,6 +143,12 @@ int main(int argc, char** argv) {
     CHECK(a.what == MENU_DO_FD_WRITE && m.fd_write, "FD writes: right turns them on");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_FD_WRITE && !m.fd_write, "Enter turns them off again");
+    // Port 1: the mouse at first, under Machine
+    setup(&m);
+    a = keys(&m, "ddddddddddr");
+    CHECK(a.what == MENU_DO_PORT1 && m.port1_joy, "Port 1: right gives the joystick");
+    a = keys(&m, "l");
+    CHECK(a.what == MENU_DO_PORT1 && !m.port1_joy, "left: the mouse again");
     // No save states with a hard disk in
     setup(&m);
     m.hd = 0;
@@ -292,7 +298,7 @@ int main(int argc, char** argv) {
             const char* seq;
         } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "dddddddde"},
                      {"confirm", "ddddddddede"}, {"memory", "ddddddddde"}, {"states", "ddddddded"}, {"volume", "uuul"}, {"note", ""},
-                     {"draw-auto", "uuuu"}, {"memory-fast", "ddddddddd"}, {"fd-on", "dddr"},
+                     {"draw-auto", "uuuu"}, {"memory-fast", "ddddddddd"}, {"fd-on", "dddr"}, {"port1-joy", "ddddddddddr"},
                      {"hd", "dddde"}, {"hd-new", "ddddeddde"}, {"hd-in", "dddd"}, {"hd-states", "ddddddde"}, {"a1200-states", "ddddddde"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
