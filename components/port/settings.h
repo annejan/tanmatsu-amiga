@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The last choices, kept in a small text file on the SD card
-// (/sd/amiga/amiga500.cfg): the Kickstart, the disks in DF0 and DF1, the
-// hard disk ("hd=", and "hdwrite=on" or "off": may the Amiga write to it),
+// (/sd/amiga/amiga500.cfg): the Kickstart, the disks in DF0 and DF1
+// ("fdwrite=on" or "off": may the Amiga write to .adf disks; off, the
+// default), the hard disk ("hd=", and "hdwrite=on" or "off": may the Amiga write to it),
 // the CD32's disc ("cd=", a .cue or .iso), the machine (model=500, 1200 or
 // 32: the CD32) and memory (chip, slow, fast), the view, the colours, the draw rate and the volume. One "key=value" a line;
 // files by name, without the folder. Unknown keys and bad values are left
@@ -26,6 +27,7 @@ typedef struct {
     char kick[SETTINGS_NAME_LEN];  // "": none chosen yet
     char df0[SETTINGS_NAME_LEN];   // "": empty
     char df1[SETTINGS_NAME_LEN];
+    bool fd_write;                 // the Amiga may write to .adf disks (false, the default)
     char hd[SETTINGS_NAME_LEN];    // the hard disk image ("": none)
     bool hd_write;                 // the Amiga may write to it (true, the default)
     char cd[SETTINGS_NAME_LEN];    // the CD32's disc, a .cue or .iso ("": none)

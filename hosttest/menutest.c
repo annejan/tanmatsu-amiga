@@ -107,12 +107,12 @@ int main(int argc, char** argv) {
     CHECK(a.what == MENU_DO_NOTHING && m.sel == MENU_ITEM_LEAVE, "up from the top wraps to Leave");
     CHECK(keys(&m, "e").what == MENU_DO_LEAVE, "Enter on Leave leaves");
     setup(&m);
-    a = keys(&m, "ddddde");
+    a = keys(&m, "dddddde");
     CHECK(a.what == MENU_DO_RESET, "Enter on Reset resets");
 
     // The hard disk: a list ("(none)", the disks, three new ones), then the question
     setup(&m);
-    a = keys(&m, "ddde");
+    a = keys(&m, "dddde");
     CHECK(m.page == MENU_PAGE_HDS && m.sel == 0, "Hard disk list on (none), the one in use");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_HD, "the same: no restart");
@@ -128,31 +128,37 @@ int main(int argc, char** argv) {
     CHECK(a.what == MENU_DO_HD && a.new_mb == 500, "up from (none): a new one of 500 MB");
     setup(&m);
     m.hd = 1;
-    a = keys(&m, "dddeuuex");
+    a = keys(&m, "ddddeuuex");
     CHECK(m.page == MENU_PAGE_HDS && m.sel == 0, "Esc on the question: back to the list");
     a = keys(&m, "ee");
     CHECK(a.what == MENU_DO_HD && a.index == -1 && a.new_mb == 0, "(none): no hard disk");
     setup(&m);
-    a = keys(&m, "ddddr");
+    a = keys(&m, "dddddr");
     CHECK(a.what == MENU_DO_HD_WRITE && !m.hd_write, "HD writes: right turns them off");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_HD_WRITE && m.hd_write, "Enter turns them on again");
+    // FD writes: off at first, under DF1
+    setup(&m);
+    a = keys(&m, "dddr");
+    CHECK(a.what == MENU_DO_FD_WRITE && m.fd_write, "FD writes: right turns them on");
+    a = keys(&m, "e");
+    CHECK(a.what == MENU_DO_FD_WRITE && !m.fd_write, "Enter turns them off again");
     // No save states with a hard disk in
     setup(&m);
     m.hd = 0;
-    a = keys(&m, "dddddde");
+    a = keys(&m, "ddddddde");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.note[0] != '\0', "States with a hard disk: a note");
     // None on the A1200 either
     setup(&m);
     m.a1200 = true;
-    a       = keys(&m, "dddddde");
+    a       = keys(&m, "ddddddde");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && strstr(m.note, "A1200") != NULL,
           "States on the A1200: a note");
 
     // Save states: save in slots 1-3, then load from them; an empty slot loads nothing
     setup(&m);
     snprintf(m.slot[1], sizeof(m.slot[1]), "saved");
-    a = keys(&m, "dddddde");
+    a = keys(&m, "ddddddde");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_STATES && m.sel == 0, "States opens on Save state 1");
     a = keys(&m, "de");
     CHECK(a.what == MENU_DO_SAVE && a.index == 1, "Save state 2 saves in slot 2");
@@ -193,7 +199,7 @@ int main(int argc, char** argv) {
 
     // Kickstart: a list, then the question; Esc asks nothing
     setup(&m);
-    a = keys(&m, "ddddddde");
+    a = keys(&m, "dddddddde");
     CHECK(m.page == MENU_PAGE_KICKS && m.sel == 0, "Kickstart list on the one in use");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN, "the same Kickstart: no restart");
@@ -207,12 +213,12 @@ int main(int argc, char** argv) {
     CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_KICK, "back on Kickstart");
     // Memory
     setup(&m);
-    a = keys(&m, "dddddddde");
+    a = keys(&m, "ddddddddde");
     CHECK(m.page == MENU_PAGE_MEMORY, "memory list");
     a = keys(&m, "ddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 2, "memory restart keeps the Kickstart");
     setup(&m);
-    a = keys(&m, "ddddddddedddee");
+    a = keys(&m, "dddddddddedddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 3, "memory restart: fast RAM");
 
     // The settings: left and right, Enter as right
@@ -284,10 +290,10 @@ int main(int argc, char** argv) {
         struct {
             const char* name;
             const char* seq;
-        } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "ddddddde"},
-                     {"confirm", "dddddddede"}, {"memory", "dddddddde"}, {"states", "dddddded"}, {"volume", "uuul"}, {"note", ""},
-                     {"draw-auto", "uuuu"}, {"memory-fast", "dddddddd"},
-                     {"hd", "ddde"}, {"hd-new", "dddeddde"}, {"hd-in", "ddd"}, {"hd-states", "dddddde"}, {"a1200-states", "dddddde"}};
+        } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "dddddddde"},
+                     {"confirm", "ddddddddede"}, {"memory", "ddddddddde"}, {"states", "ddddddded"}, {"volume", "uuul"}, {"note", ""},
+                     {"draw-auto", "uuuu"}, {"memory-fast", "ddddddddd"}, {"fd-on", "dddr"},
+                     {"hd", "dddde"}, {"hd-new", "ddddeddde"}, {"hd-in", "dddd"}, {"hd-states", "ddddddde"}, {"a1200-states", "ddddddde"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
             if (strcmp(pages[i].name, "df0-long") == 0) {

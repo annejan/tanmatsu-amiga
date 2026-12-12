@@ -169,7 +169,7 @@ static volatile bool s_hold, s_held;
 // reads the new one into the same buffer), and a restart replaces the
 // whole machine. The caller's task fills in the request and sets s_req;
 // the emulation task does it, sets s_answer and clears s_req.
-typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD, REQ_HD } req_t;
+typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD, REQ_HD, REQ_FD_WRITE } req_t;
 enum { ANSWER_NONE, ANSWER_OK, ANSWER_FAILED };
 static int  s_req = REQ_NONE;
 static int  s_answer;
@@ -421,23 +421,47 @@ bool port_memory_fits(int memory, char* message, size_t len) {
     return false;
 }
 
-// ---- Disks: read only, always ----
+// ---- Disks: read only, unless "FD writes" is on ----
 
-// The image goes in only when the drive reports it write protected: the
-// link's guard (rofiles.c) refuses to open an image for writing, so
-// esp32ami opens it read-only and protects the disk. Anything else is
-// taken out again. No call here writes to a disk image.
+static bool s_fd_write;  // the Amiga may write to .adf disks (rofiles_adf_writable())
+
+// With "FD writes" off the image goes in only when the drive reports it
+// write protected: the link's guard (rofiles.c) refuses to open an image
+// for writing, so esp32ami opens it read-only and protects the disk.
+// Anything else is taken out again. With it on, an .adf opens writable;
+// esp32ami keeps the written tracks in memory, and flush_floppies() and an
+// eject write them to the file. Packed images (.adz, .dms) stay protected.
 static bool insert_disk(int drive, const char* path) {
     if (!amiga_floppy_insert(drive, path)) {
         ESP_LOGW(TAG, "DF%d: cannot use %s", drive, path);
         return false;
     }
-    if (!amiga_floppy_write_protected(drive)) {
+    const bool protect = amiga_floppy_write_protected(drive);
+    if (!protect && !s_fd_write) {
         ESP_LOGE(TAG, "DF%d: %s is writable, taken out", drive, path);
         amiga_floppy_eject(drive);
         return false;
     }
-    ESP_LOGI(TAG, "DF%d: %s (write protected)", drive, path);
+    ESP_LOGI(TAG, "DF%d: %s (%s)", drive, path, protect ? "write protected" : "written");
+    return true;
+}
+
+// The written tracks to the card once a disk has had some for 2 s (the
+// emulation task, between two frames; as esp32ami's own main.c does). True
+// when it wrote.
+static bool flush_floppies(int hz) {
+    static int dirty_frames;
+    if (!amiga_floppy_dirty()) {
+        dirty_frames = 0;
+        return false;
+    }
+    if (++dirty_frames < 2 * hz) {
+        return false;
+    }
+    dirty_frames     = 0;
+    const int64_t t0 = esp_timer_get_time();
+    amiga_floppy_flush();
+    ESP_LOGI(TAG, "floppy tracks written to the card, %lld ms", (long long)((esp_timer_get_time() - t0) / 1000));
     return true;
 }
 
@@ -771,6 +795,22 @@ static bool serve(void) {
                 ok = false;
             }
             break;
+        case REQ_FD_WRITE:
+            // What was written to the card first (while the guard still lets
+            // it), then the disks in again: writable or protected as asked
+            amiga_floppy_flush();
+            s_fd_write = s_req_index != 0;
+            rofiles_adf_writable(s_fd_write);
+            for (int d = 0; d < 2; d++) {
+                if (s_df[d] >= 0 && !insert_disk(d, s_conf->disks[s_df[d]])) {
+                    s_df[d] = -1;
+                    ok      = false;
+                }
+            }
+            if (!ok) {
+                snprintf(s_req_message, sizeof(s_req_message), "A disk could not go in again.");
+            }
+            break;
         case REQ_SAVE:
             ok = save_state(s_req_index, s_req_message, sizeof(s_req_message));
             break;
@@ -803,12 +843,14 @@ static void emu_task(void* arg) {
 #endif
 
     while (!s_quit) {
-        if (serve()) {
+        if (serve() || flush_floppies(hz)) {
             next = esp_timer_get_time();  // that took a while: no catching up
         }
         if (s_pause) {
             // The menu: stand still between two frames until it closes,
-            // and do what it asks meanwhile
+            // and do what it asks meanwhile. What was written to a floppy
+            // goes to the card first: the badge may be switched off now.
+            amiga_floppy_flush();
             s_paused = true;
 #ifndef AMIGA_RELEASE
             prof_pause(true);
@@ -1219,6 +1261,7 @@ static void save_settings(void) {
     snprintf(s.df1, sizeof(s.df1), "%s", disk_name(s_df[1]));
     snprintf(s.hd, sizeof(s.hd), "%s", hd_name(s_hd));
     s.hd_write = s_hd_write;
+    s.fd_write = s_fd_write;
     snprintf(s.cd, sizeof(s.cd), "%s", s_conf->cd ? base_name(s_conf->cd) : "");
     s.model   = port_memory[s_memory].model;
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
@@ -1245,7 +1288,8 @@ static void leave(void) {
     speaker_stop();
     usb_hid_stop();
     if (s_emu_done) {
-        amiga_hd_eject(0);  // closes the image (the emulation task has stopped)
+        amiga_floppy_flush();  // the written tracks to the .adf (the emulation task has stopped)
+        amiga_hd_eject(0);     // closes the image
     }
     close_figures();
 #ifndef AMIGA_RELEASE
@@ -1412,6 +1456,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->df[1]   = s_df[1];
     m->hd      = s_hd;
     m->hd_write = s_hd_write;
+    m->fd_write = s_fd_write;
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
@@ -1552,6 +1597,17 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 } else {
                     menu_note(m, "The Amiga does not answer.");
                 }
+                break;
+            }
+            case MENU_DO_FD_WRITE: {
+                const int got = ask(REQ_FD_WRITE, 0, m->fd_write ? 1 : 0, 0, 0) ? wait_answer() : ANSWER_NONE;
+                if (got != ANSWER_OK) {
+                    menu_note(m, "%s", got == ANSWER_FAILED ? s_req_message : "The Amiga does not answer.");
+                }
+                m->fd_write = s_fd_write;
+                m->df[0]    = s_df[0];
+                m->df[1]    = s_df[1];
+                make_header();
                 break;
             }
             case MENU_DO_HD_WRITE: {
@@ -1706,6 +1762,8 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     s_cnt.sndbuf_min = UINT32_MAX;
 
     // Disks before the first frame
+    s_fd_write = c->fd_write;
+    rofiles_adf_writable(s_fd_write);
     for (int d = 0; d < 2; d++) {
         if (s_df[d] >= 0 && !insert_disk(d, c->disks[s_df[d]])) {
             notice("DF%d: cannot use %.30s", d, disk_name(s_df[d]));

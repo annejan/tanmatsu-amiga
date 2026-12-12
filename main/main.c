@@ -658,8 +658,9 @@ void app_main(void) {
                 "logo+right Shift: Caps Lock\n"
                 "logo+N  next disk in DF0   logo+R  reset   logo+V  view\n"
                 "logo+D  draw rate          logo+F  figures\n\n"
-                "logo: the logo key (or Fn). Floppy disks are read only;\n"
-                "a hard disk (.hdf) is written: keep a copy of it.",
+                "logo: the logo key (or Fn). Floppy disks are read only\n"
+                "unless FD writes is on (menu); a hard disk (.hdf) is\n"
+                "written: keep a copy of it.",
                 "Amiga " APP_VERSION);
     const bool on_cd32 = port_memory[mem].model == 32;
     if (on_cd32) {
@@ -686,6 +687,7 @@ void app_main(void) {
         .hd_count   = hd_count,
         .hd         = hd,
         .hd_write   = last.hd_write,
+        .fd_write   = last.fd_write,
         .cd         = on_cd32 && cd >= 0 ? s_cd_path : NULL,
         .memory     = mem,
         .view       = find_view(last.view),

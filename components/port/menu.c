@@ -116,6 +116,9 @@ static menu_action_t change(menu_t* m, int dir) {
         case MENU_ITEM_HD_WRITE:
             m->hd_write = !m->hd_write;
             return act(MENU_DO_HD_WRITE);
+        case MENU_ITEM_FD_WRITE:
+            m->fd_write = !m->fd_write;
+            return act(MENU_DO_FD_WRITE);
         default:
             break;
     }
@@ -280,11 +283,11 @@ bool menu_power(int64_t now_us, int64_t* last_us, bool menu_open) {
 
 #define FONT_SIZE 18  // the font's own 9 pixels, doubled
 #define CHAR_W    14
-#define ROW_H     23
+#define ROW_H     22
 #define LEFT      24
 #define VALUE_X   (LEFT + 11 * CHAR_W)
 #define TITLE_H   36
-#define LIST_Y    (TITLE_H + 12)
+#define LIST_Y    (TITLE_H + 8)
 #define NOTE_Y    (LIST_Y + MENU_ROWS * ROW_H + 8)
 #define FOOT_Y    (MENU_H - 2 * 22 - 6)
 
@@ -312,7 +315,7 @@ static const char* every(int draw) {
 
 static void main_row(const menu_t* m, int item, const char** label, char* value, size_t len) {
     static const char* const labels[MENU_ITEM_COUNT] = {
-        "Back to the Amiga", "DF0:", "DF1:", "Hard disk", "HD writes", "Reset the Amiga", "States", "Kickstart",
+        "Back to the Amiga", "DF0:", "DF1:", "FD writes", "Hard disk", "HD writes", "Reset the Amiga", "States", "Kickstart",
         "Machine", "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
     };
     *label   = labels[item];
@@ -325,6 +328,9 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
         case MENU_ITEM_HD: snprintf(value, len, "%s", name_of(m->hds, m->hd_count, m->hd, "(none)")); break;
         case MENU_ITEM_HD_WRITE:
             snprintf(value, len, "< %s >", m->hd_write ? "on: saves go to the .hdf" : "off: write protected");
+            break;
+        case MENU_ITEM_FD_WRITE:
+            snprintf(value, len, "< %s >", m->fd_write ? "on: saves go to the .adf" : "off: write protected");
             break;
         case MENU_ITEM_STATE:
             if (m->a1200) {
@@ -359,7 +365,8 @@ static const char* help(const menu_t* m, int item) {
     switch ((menu_item_t)item) {
         case MENU_ITEM_BACK: return "The Amiga goes on where it stopped.";
         case MENU_ITEM_DF0: return "Enter: another disk, or eject. logo+N: next.";
-        case MENU_ITEM_DF1: return "Enter: another disk, or eject. Read only.";
+        case MENU_ITEM_DF1: return "Enter: another disk, or eject.";
+        case MENU_ITEM_FD_WRITE: return "On: .adf disks are written. Keep a copy!";
         case MENU_ITEM_HD: return "Written at once: keep a copy of the .hdf!";
         case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";

@@ -1,0 +1,7 @@
+I amiga: Kickstart 34.5, 68000, 512 KB chip RAM, 512 KB slow RAM, OCS PAL
+Kickstart 34.5, 512 KB chip, 512 KB slow, 0 KB fast, ECS 0
+I amiga: DF0: /tmp/claude-1000/s/977895656077/scratchpad/p48/ab/g.dms (write protected)
+DF0: /tmp/claude-1000/s/977895656077/scratchpad/p48/ab/g.dms write protected yes
+DF0: 6 of 6 write modes refused
+memory free: chip 489 KB slow 487 KB fast (not in the lists), fast RAM board at $000000
+end: frame 5000 pc 05002c halted 0 df0 reads 96 lores frames 5000, lines wrong 0

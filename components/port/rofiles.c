@@ -8,6 +8,9 @@
 // marks the disk write protected, so it never flushes tracks to it
 // (floppy.c: fopen "r+b", then "rb"). Plain C: the host test links it too.
 //
+// Floppy images (.adf only) may be written while the menu's "FD writes" is
+// on (rofiles_adf_writable()); packed ones (.adz, .dms) never are.
+//
 // Hard disk images (.hdf) are guarded only while the menu's "Hard disk
 // writes" is off (rofiles_hdf_writable()): esp32ami then opens the image
 // read-only and the Amiga sees a write-protected disk. With it on, the
@@ -30,9 +33,14 @@ int   __wrap_remove(const char* path);
 int   __wrap_rename(const char* from, const char* to);
 
 static bool s_hdf_writable = true;
+static bool s_adf_writable = false;
 
 void rofiles_hdf_writable(bool on) {
     s_hdf_writable = on;
+}
+
+void rofiles_adf_writable(bool on) {
+    s_adf_writable = on;
 }
 
 static bool guarded(const char* path) {
@@ -41,6 +49,9 @@ static bool guarded(const char* path) {
         return false;
     }
     const size_t n = strlen(path);
+    if (s_adf_writable && n >= 4 && strcasecmp(path + n - 4, ".adf") == 0) {
+        return false;
+    }
     for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
         const size_t e = strlen(endings[i]);
         if (n >= e && strcasecmp(path + n - e, endings[i]) == 0) {

@@ -183,7 +183,7 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
-Not there: writing to floppy disks, save states
+Not there: writing to `.adz` and `.dms` images, save states
 on the A1200 and the CD32, CD+G and the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
@@ -204,15 +204,21 @@ folder `/amiga`:
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
 
-The floppy disks are always read only. The app opens no floppy image for
-writing. A program that saves to a floppy tells you that the disk is write
-protected. Hard disk images are different: the Amiga writes to them.
+The floppy disks are read only unless the menu's "FD writes" is on (it is
+off at first). Off, the app opens no floppy image for writing, and a
+program that saves to a floppy tells you that the disk is write protected.
+On, the Amiga writes to `.adf` images: the written tracks go to the file
+2 seconds after the last write, when the menu opens, when the disk goes
+out and when you leave. Keep a copy of a disk you write to. `.adz` and
+`.dms` images stay write protected: the app does not pack them again.
+Hard disk images are different: the Amiga writes to them unless "HD
+writes" is off.
 
 The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200` or `32`, the CD32) and memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks (`fdwrite=on` or `off`), hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200` or `32`, the CD32) and memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
 | `harddisk-<size>mb.hdf` | A new blank hard disk, made by the menu. |
 | `cd32.nvr` | The CD32's NVRAM (1 KB): the games' saved settings and high scores. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
@@ -417,10 +423,11 @@ After the menu closes, the next press opens the menu again.
 |---|---|
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
+| FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf` images (Left and Right). The disks in the drives go in again, writable or protected. |
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
-| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. Not possible while a hard disk is in, and not on the A1200. |
+| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("FD writes" on) does not load. Not possible while a hard disk is in, and not on the A1200. |
 | Kickstart | Choose another Kickstart. The Amiga restarts. |
 | Machine | Choose the A500 or the A1200, and its memory. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
 | View | How the picture fills the screen (Left and Right). |

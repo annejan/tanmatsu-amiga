@@ -21,6 +21,8 @@
 // HT_NEWHD=<path>:<MB> (a blank hard disk image made first), HT_HD0, HT_HD1
 // (hard disk images, inserted after amiga_init(): written in place;
 // HT_HDRO=1: opened as the menu's "HD writes: off" does, write protected),
+// HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
+// what the Amiga wrote goes to the file at the end),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
 // AMI_TIME (the clock's start, for runs that must match),
 // HT_RESTART=<frame>:<kickstart.rom>:<chip KB>:<slow KB>[:<fast KB>] (before that frame,
@@ -235,6 +237,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    rofiles_adf_writable(set("HT_FDWRITE"));
     for (int d = 0; d < 2; d++) {
         const char* path = getenv(d ? "HT_DF1" : "HT_DF0");
         if (path == NULL) {
@@ -245,6 +248,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         printf("DF%d: %s write protected %s\n", d, path, amiga_floppy_write_protected(d) ? "yes" : "NO");
+        if (!amiga_floppy_write_protected(d)) {
+            continue;  // HT_FDWRITE: written on purpose (the probe below would empty it: "wb")
+        }
         // The guard must refuse every way of writing the image
         static const char* const modes[] = {"r+b", "wb", "ab", "w+b", "a+", "r+"};
         int refused = 0;
@@ -475,13 +481,14 @@ int main(int argc, char** argv) {
     }
     amiga_floppy_status_t fl;
     amiga_floppy_status(&fl);
-    // The app never flushes; a forced flush must still leave the images alone
+    // With "FD writes" off a forced flush must still leave the images alone;
+    // with it on, the written tracks go to the .adf (as the app does)
     amiga_floppy_flush();
     for (int d = 0; d < 2; d++) {
         amiga_floppy_eject(d);
     }
-    printf("end: frame %lu pc %06lx halted %d df0 reads %lu", (unsigned long)st.frames, (unsigned long)st.pc, st.halted,
-           (unsigned long)fl.reads[0]);
+    printf("end: frame %lu pc %06lx halted %d df0 reads %lu writes %lu", (unsigned long)st.frames, (unsigned long)st.pc,
+           st.halted, (unsigned long)fl.reads[0], (unsigned long)fl.writes[0]);
 #ifdef HT_TUNED
     printf(" lores frames %lu, lines wrong %lu", lores_frames, lores_bad);
 #endif
