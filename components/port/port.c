@@ -1307,6 +1307,83 @@ static void leave(void) {
 
 // ---- Requests to the emulation task ----
 
+static bool ask(req_t req, int drive, int index, int kick, int memory);
+static int  answer(void);
+
+#ifndef AMIGA_RELEASE
+// Debug builds: /sd/amiga/autorun runs the Amiga without keys, for tests on
+// the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
+// <frame>" and "leave <frame>" (slots 1-3; frames of this run), in order.
+// The start (main.c) takes the last choices without asking.
+#define AUTORUN_STEPS 16
+static struct {
+    char     kind;  // 's', 'l', 'q'
+    int      slot;
+    uint32_t frame;
+} s_auto[AUTORUN_STEPS];
+static int     s_auto_n, s_auto_at;
+static bool    s_auto_busy;
+static int64_t s_auto_t0;
+
+static void autorun_read(void) {
+    FILE* f = fopen(PORT_DIR "/autorun", "r");
+    if (f == NULL) {
+        return;
+    }
+    char line[64];
+    while (s_auto_n < AUTORUN_STEPS && fgets(line, sizeof(line), f)) {
+        char     word[8];
+        int      slot  = 1;
+        unsigned frame = 0;
+        if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && (word[0] == 's' || word[0] == 'l')) {
+            s_auto[s_auto_n++] = (typeof(s_auto[0])){word[0], slot - 1, frame};
+        } else if (sscanf(line, "%7s %u", word, &frame) == 2 && word[0] == 'l' && strcmp(word, "leave") == 0) {
+            s_auto[s_auto_n++] = (typeof(s_auto[0])){'q', 0, frame};
+        }
+    }
+    fclose(f);
+    ESP_LOGI(TAG, "autorun: %d steps", s_auto_n);
+}
+
+static void autorun_log(const char* what) {
+    ESP_LOGI(TAG, "autorun: %s at frame %lu; PSRAM free %u, largest %u", what, (unsigned long)s_frames,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+}
+
+// One step when its frame has come; true while it waits for an answer
+static bool autorun_step(void) {
+    if (s_auto_busy) {
+        const int a = answer();
+        if (a == ANSWER_NONE) {
+            return true;
+        }
+        s_auto_busy = false;
+        char what[160];
+        snprintf(what, sizeof(what), "%s slot %d %s in %lu ms%s%s", s_auto[s_auto_at].kind == 's' ? "save" : "load",
+                 s_auto[s_auto_at].slot + 1, a == ANSWER_OK ? "OK" : "FAILED",
+                 (unsigned long)((esp_timer_get_time() - s_auto_t0) / 1000), a == ANSWER_OK ? "" : ": ",
+                 a == ANSWER_OK ? "" : s_req_message);
+        autorun_log(what);
+        s_auto_at++;
+        return false;
+    }
+    if (s_auto_at >= s_auto_n || s_frames < s_auto[s_auto_at].frame) {
+        return false;
+    }
+    if (s_auto[s_auto_at].kind == 'q') {
+        autorun_log("leave");
+        leave();
+        return false;
+    }
+    s_auto_t0 = esp_timer_get_time();
+    if (ask(s_auto[s_auto_at].kind == 's' ? REQ_SAVE : REQ_LOAD, 0, s_auto[s_auto_at].slot, 0, 0)) {
+        s_auto_busy = true;
+    }
+    return s_auto_busy;
+}
+#endif
+
 // Asks; false when one is still open (then nothing is changed: the
 // emulation task may still read the open one's fields)
 static bool ask(req_t req, int drive, int index, int kick, int memory) {
@@ -1884,6 +1961,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     bool    menu_wanted = false;  // the power button, Fn+M or Fn+Esc
 
     restart_periods();
+#ifndef AMIGA_RELEASE
+    autorun_read();
+#endif
 
     for (;;) {
         bsp_input_event_t event;
@@ -2034,7 +2114,11 @@ void port_run(const port_config_t* c, char* message, size_t len) {
                     notice("DF0: cannot use %.30s", disk_name(disk_next));
                 }
             }
-        } else {
+        } else
+#ifndef AMIGA_RELEASE
+            if (!autorun_step())
+#endif
+        {
             answer();  // (a reset's: nothing to show)
         }
         // Fn+N: the emulation task changes the disk between two frames, one

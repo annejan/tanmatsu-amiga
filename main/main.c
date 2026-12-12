@@ -537,7 +537,15 @@ void app_main(void) {
         }
         strcpy(s_start[0], "Start");
         strcpy(s_start[1], "Choose again");
+#ifndef AMIGA_RELEASE
+        // (debug builds: an autorun file starts with them, nobody asked; port.c)
+        struct stat auto_st;
+        const int   answer = stat(PORT_DIR "/autorun", &auto_st) == 0
+                                 ? 0
+                                 : choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
+#else
         const int answer = choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
+#endif
         if (answer < 0) {
             leave();
             return;
