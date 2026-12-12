@@ -78,7 +78,9 @@ puts a joystick on the badge's keys in port 1 in place of the mouse
 block writes a sector to the `.adf` with "FD writes" on, and nothing
 changes with it off or on an `.adz`. The Amiga reads the keys' joystick
 in port 1 (JOY0DAT, fire, the second button). A save state with a `.dms`
-or `.adz` now puts that disk back in an empty drive.
+or `.adz` now puts that disk back in an empty drive. On the badge (debug
+build) the same two boot blocks pass: the sector lands in the `.adf` on
+the SD card, and the Amiga reads right and fire in port 1 from the keys.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
