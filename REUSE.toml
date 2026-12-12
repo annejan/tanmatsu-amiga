@@ -50,6 +50,15 @@ precedence = "override"
 SPDX-FileCopyrightText = ["2026 Robert Lucencic", "2026 Anne Jan Brouwer"]
 SPDX-License-Identifier = "MIT"
 
+# Patch 48 also adds dms.c to the core: the decoders of xDMS 1.3.2 by Andre
+# Rodrigues de la Rocha, which are public domain. The rest of the patch is
+# under MIT, as the other patches are.
+[[annotations]]
+path = "patches/48-floppy-adz-dms.diff"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Robert Lucencic", "2026 Anne Jan Brouwer", "Andre Rodrigues de la Rocha"]
+SPDX-License-Identifier = "MIT AND LicenseRef-xDMS-public-domain"
+
 # esp32ami, a git submodule: https://github.com/rlucencic/esp32ami
 # (its LICENSE: MIT). Its files carry no headers of their own.
 [[annotations]]
