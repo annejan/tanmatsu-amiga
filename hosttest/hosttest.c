@@ -155,6 +155,22 @@ static double ms_since(const struct timespec* t0) {
 }
 
 // A state from a file into the machine: the frame it was saved after
+// The RAM after a state's head, from the file's bytes in memory
+typedef struct {
+    const uint8_t* at;
+    const uint8_t* end;
+} ram_reader_t;
+
+static bool read_ram(void* p, size_t n, void* ctx) {
+    ram_reader_t* r = ctx;
+    if ((size_t)(r->end - r->at) < n) {
+        return false;
+    }
+    memcpy(p, r->at, n);
+    r->at += n;
+    return true;
+}
+
 static int load_state(const char* path, uint8_t* buf, size_t cap) {
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
@@ -168,10 +184,12 @@ static int load_state(const char* path, uint8_t* buf, size_t cap) {
         fprintf(stderr, "%s: not a state\n", path);
         exit(1);
     }
-    char            why[256];
+    char            why[256] = "not a state of these versions, or cut off";
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    if (!amiga_state_load(buf, n, why, sizeof(why))) {
+    const size_t head = amiga_state_head(buf, n, n);
+    ram_reader_t r    = {buf + head, buf + n};
+    if (head == 0 || !amiga_state_load(buf, head, n, read_ram, &r, why, sizeof(why))) {
         fprintf(stderr, "%s: %s\n", path, why);
         exit(1);
     }
@@ -429,7 +447,15 @@ int main(int argc, char** argv) {
             char   path[512];
             snprintf(path, sizeof(path), "%s-%d.ast", state_pre, f);
             FILE* sf = n ? fopen(path, "wb") : NULL;
-            if (sf == NULL || fwrite(sbuf, 1, n, sf) != n || fclose(sf) != 0) {
+            bool  ok = sf != NULL && fwrite(sbuf, 1, n, sf) == n;
+            // (then the RAM, from the Amiga's memory)
+            amiga_state_ram_t ram[3];
+            const int         parts = n ? amiga_state_ram(ram) : 0;
+            for (int i = 0; ok && i < parts; i++) {
+                ok = fwrite(ram[i].p, 1, ram[i].len, sf) == ram[i].len;
+                n += ram[i].len;
+            }
+            if (!ok || fclose(sf) != 0) {
                 fprintf(stderr, "frame %d: can't save the state to %s\n", f, path);
                 return 1;
             }
