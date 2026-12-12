@@ -66,7 +66,8 @@ memory when the disk goes in (patch 48), with no copy on the SD card. The
 DMS decoders are those of xDMS 1.3.2 (public domain). On the PC, 8 demo
 disks from Aminet unpack with correct track checksums, with each of the
 seven DMS modes. A demo gives the same 1500 frames from its `.adf`, `.adz`
-and `.dms`.
+and `.dms`. On the badge (debug build) three demos go in as `.dms` and
+`.adz`, unpack, and run with their picture and sound.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
