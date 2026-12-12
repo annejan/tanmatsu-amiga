@@ -16,7 +16,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies thirteen patches to copies of them
+unchanged git submodules. The build applies fourteen patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -59,6 +59,15 @@ badge (debug build) it boots, loads, plays the CD music and runs at
 50 frames a second. The A3000's and A4000's Kickstarts are refused
 now: they have the A1200's version numbers, and the app took them for
 the A1200's. Kickstart 1.2, 2.04 and 2.05 start on the A500 (PC checks).
+
+Version 0.8.0 reads packed floppy images: `.adz` (an ADF packed with
+gzip) and `.dms` (Disk Masher). The core unpacks them into the drive's
+memory when the disk goes in (patch 48), with no copy on the SD card. The
+DMS decoders are those of xDMS 1.3.2 (public domain). On the PC, 8 demo
+disks from Aminet unpack with correct track checksums, with each of the
+seven DMS modes. A demo gives the same 1500 frames from its `.adf`, `.adz`
+and `.dms`. On the badge (debug build) three demos go in as `.dms` and
+`.adz`, unpack, and run with their picture and sound.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
@@ -174,7 +183,7 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
-Not there: `.adz` and `.dms` images, writing to floppy disks, save states
+Not there: writing to floppy disks, save states
 on the A1200 and the CD32, CD+G and the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
@@ -187,7 +196,7 @@ folder `/amiga`:
 |---|---|
 | `kick.rom` | A Kickstart ROM of an Amiga 500: 1.3 (34.5) or 3.1 (40.63), 256 or 512 KB. The app shows it first. 1.2 (33.180, and the A1000's 33.166), 2.04 (37.175) and 2.05 (37.350) also start (PC checks). |
 | `kick13.rom`, other `*.rom` | More Kickstart ROMs. With more than one, the app asks which. For the A1200: its own Kickstart, 3.0 (39.106) or 3.1 (40.68), for example as `kick-a1200.rom`. |
-| `*.adf` | Disk images. At most 64 files of each kind. |
+| `*.adf`, `*.adz`, `*.dms` | Disk images: ADF, ADF packed with gzip (`.adz`) or DMS. The app unpacks `.adz` and `.dms` into memory when the disk goes in. A DMS file with a password does not go in. At most 64 files of each kind. |
 | `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
 | CD32: Kickstart and extended ROM | The CD32's Kickstart 3.1 (40.60), for example `kick-cd32.rom`, and its extended ROM (512 KB, for example `cd32-ext.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. |
 | `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
@@ -622,6 +631,7 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `45-display-no-picture-frames.diff` | `amiga_build_picture()`: a frame without a picture takes the planes' pointers only (no words, no hash) and writes no line records; the presenter keeps the last picture. Not with interlace, and not while a program reads CLXDAT (then a collision fetches the words it needs late). The choice holds from line 0 of the next frame. The app makes a picture only in the frames it shows (every 2nd or 4th with the draw rate). | In the race of OutrunAGA core 1 spent about 8 % on the pictures of frames never shown. With `HT_NOPIC=4` the sound and the 68000 are the same in every frame (Desert Dream, A500 and A1200), and each picture made is the same. |
 | `46-wait-registers-direct.diff` | `wait.c` (the wait loops' check) reads the 68k's registers from Musashi's state directly, not through `m68k_get_reg()`'s switch. | About 2 % of core 1 in the A1200's race. The PC checks give the same hashes on every frame. |
 | `47-cd32-akiko.diff` | The CD32: `amiga_config_t.akiko`, the hooks of Akiko at $B80000 (the app's `components/port/akiko.c`: registers, each line, each sample of sound, reset); `amiga_dma_write()`, `amiga_dma_read()` and `amiga_akiko_interrupt()` for its DMA and level 2 interrupt; the CD's sound added to Paula's; no Gayle with Akiko; the CD32 pad (`amiga_cd32_pad()`: pin 5 low, fire as the clock, the buttons on pin 9); `AMI_CD=` and `AMI_NVRAM=` in the PC's host program, with a host program linked with `hosttest/akikohost.c`. | The CD32. Without Akiko the machine is as before: on the PC an A500 and an A1200 run give the same pictures and sound with and without the patch. |
+| `48-floppy-adz-dms.diff` | Floppy images packed as `.adz` (gzip: the ROM's inflater on the badge, zlib on the PC) or `.dms` (`dms.c`: the decoders of xDMS 1.3.2, public domain), unpacked into the drive's buffer when the disk goes in. Such a disk is always write protected. `rp9_inflate_raw()` is the RP9 code's inflater, for `.adz` too. | `.adz` and `.dms` files without unpacking them on a PC first. An `.adf` loads as before. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -683,6 +693,11 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   Kickstart. `AMI_INPUT=<frame>:p:<bits>` presses the pad's other buttons
   (`AMIGA_CD32_*`), `AMI_WAV=` writes the sound with the CD's music. Built
   with `-DAKIKO_DEBUG`, Akiko prints each command the drive gets.
+- `hosttest/packedtest.sh <kickstart> <frames> <disk> <disk> ...` checks
+  the packed floppy images (patch 48): the same disk as `.adf`, `.adz`
+  and `.dms` runs in DF0 on the app's build, and each frame's picture,
+  sound and 68000 PC must be the same for all. Make an `.adz` with
+  `gzip -9 -n -c x.adf > x.adz`.
 - `keystest`, `statstest`, `settingstest` and `menutest` check the key map,
   the figures line, the settings file and the menu. `menutest` also draws
   each page of the menu to `hosttest/build/out/menu-*.png`.
@@ -716,7 +731,8 @@ None of them is in the repository.
 
 The app as a whole is under the GNU General Public License, version 3 or
 later. The port is under that licence. esp32ami, esp32emu, Musashi and the
-patches are under the MIT licence. Some other files have other licences:
+patches are under the MIT licence; patch 48's `dms.c` (from xDMS) is
+public domain. Some other files have other licences:
 BSD-2-Clause, CC0-1.0, and the Unlicense or CC0-1.0 (in badge_hid). Each
 file says which, or `REUSE.toml` does. Parts of esp32emu that the app does
 not build have other licences again (Apache-2.0, BSD-1-Clause,

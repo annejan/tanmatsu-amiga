@@ -441,7 +441,7 @@ void app_main(void) {
     }
 
     static const char* const rom_endings[]  = {".rom", NULL};
-    static const char* const disk_endings[] = {".adf", NULL};
+    static const char* const disk_endings[] = {".adf", ".adz", ".dms", NULL};
     static const char* const hd_endings[]   = {".hdf", NULL};
     static const char* const cd_endings[]   = {".cue", ".iso", NULL};
     int       rom_count  = find_files(s_roms, rom_endings);
@@ -474,7 +474,7 @@ void app_main(void) {
         fatal_message("No Kickstart ROM found.\n\n"
                       "Copy a Kickstart ROM of an Amiga 500\n"
                       "or 1200 (1.3 or 3.1, a file that ends in .rom)\n"
-                      "and disk images (.adf) to the folder\n" FOLDER " on the SD card.");
+                      "and disk images (.adf .adz .dms) to the folder\n" FOLDER " on the SD card.");
         return;
     }
 
