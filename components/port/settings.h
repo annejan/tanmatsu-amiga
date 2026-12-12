@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The last choices, kept in a small text file on the SD card
-// (/sd/amiga/amiga500.cfg): the Kickstart, the disks in DF0 and DF1, the
-// hard disk ("hd=", and "hdwrite=on" or "off": may the Amiga write to it),
+// (/sd/amiga/amiga500.cfg): the Kickstart, the disks in DF0 and DF1
+// ("fdwrite=on" or "off": may the Amiga write to .adf disks; off, the
+// default), the hard disk ("hd=", and "hdwrite=on" or "off": may the Amiga write to it),
 // the CD32's disc ("cd=", a .cue or .iso), the machine (model=500, 1200 or
-// 32: the CD32) and memory (chip, slow, fast), the view, the colours, the draw rate and the volume. One "key=value" a line;
+// 32: the CD32) and memory (chip, slow, fast), port 1 ("port1=mouse", the
+// default, or "joystick": the badge's keys), the view, the colours, the draw rate and the volume. One "key=value" a line;
 // files by name, without the folder. Unknown keys and bad values are left
 // out, so an old or damaged file gives the defaults for what is missing.
 // The draw rate is "drawrate=auto" (the default) or 1, 2, 4. A file of
@@ -26,6 +28,7 @@ typedef struct {
     char kick[SETTINGS_NAME_LEN];  // "": none chosen yet
     char df0[SETTINGS_NAME_LEN];   // "": empty
     char df1[SETTINGS_NAME_LEN];
+    bool fd_write;                 // the Amiga may write to .adf disks (false, the default)
     char hd[SETTINGS_NAME_LEN];    // the hard disk image ("": none)
     bool hd_write;                 // the Amiga may write to it (true, the default)
     char cd[SETTINGS_NAME_LEN];    // the CD32's disc, a .cue or .iso ("": none)
@@ -33,6 +36,7 @@ typedef struct {
     int  chip_kb;                  // 512, 1024 or 2048
     int  slow_kb;                  // 0 or 512
     int  fast_kb;                  // 0, 1024, 2048, 4096 or 8192 (port.c offers 0, 2048, 4096, 8192)
+    bool port1_joy;                // port 1: a joystick, the badge's keys (false: the mouse, the default)
     char view[16];                 // a view's name (views.h): "pal"
     bool crt;                      // the colours as a PAL monitor shows them (true, the default)
     int  draw;                     // DRAW_AUTO (0, drawrate.h), 1, 2 or 4

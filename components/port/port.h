@@ -52,6 +52,8 @@ typedef struct {
     const char* const* disks;  // paths of the disk images on the card
     int                disk_count;
     int                df0, df1;  // index into disks, -1: empty
+    bool               fd_write;  // the Amiga may write to .adf disks (rofiles_adf_writable())
+    bool               port1_joy; // port 1: a joystick, the badge's keys (false: the mouse)
     const char* const* hds;       // paths of the hard disk images (.hdf) on the card
     int                hd_count;
     int                hd;        // index into hds, -1: none

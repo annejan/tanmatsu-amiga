@@ -30,7 +30,7 @@
 
 #define MENU_W             720  // the picture the menu draws (the panel shows it 1:1)
 #define MENU_H             480
-#define MENU_ROWS          15   // list rows on a page
+#define MENU_ROWS          17   // list rows on a page
 #define MENU_POWER_TWICE_US 1500000
 #define MENU_SLOTS         3    // save state slots (for each disk in DF0:)
 #define MENU_NEW_HDS       3    // the sizes of a new hard disk (menu_new_hd_mb)
@@ -41,12 +41,14 @@ typedef enum {
     MENU_ITEM_BACK,
     MENU_ITEM_DF0,
     MENU_ITEM_DF1,
+    MENU_ITEM_FD_WRITE,
     MENU_ITEM_HD,
     MENU_ITEM_HD_WRITE,
     MENU_ITEM_RESET,
     MENU_ITEM_STATE,
     MENU_ITEM_KICK,
     MENU_ITEM_MEMORY,
+    MENU_ITEM_PORT1,
     MENU_ITEM_VIEW,
     MENU_ITEM_COLOURS,
     MENU_ITEM_DRAW,
@@ -85,6 +87,8 @@ typedef enum {
     MENU_DO_RESTART,  // the Amiga again with Kickstart `kick` and memory `memory`
     MENU_DO_HD,       // the Amiga again with hard disk `index` (-1: none), or a new one of `new_mb`
     MENU_DO_HD_WRITE, // m->hd_write changed
+    MENU_DO_FD_WRITE, // m->fd_write changed
+    MENU_DO_PORT1,    // m->port1_joy changed
     MENU_DO_VIEW,     // m->view changed
     MENU_DO_COLOURS,  // m->crt changed
     MENU_DO_DRAW,     // m->draw changed
@@ -118,11 +122,13 @@ typedef struct {
     // figures itself; the caller sets df[], kick and memory when the
     // Amiga has done what was asked.
     int  df[2];   // index into disks, -1: empty
+    bool fd_write;  // the Amiga may write to .adf disks
     int  hd;      // index into hds, -1: none
     bool hd_write;  // the Amiga may write to the hard disk
     int  kick;    // index into kicks
     int  memory;  // index into memories
     bool a1200;   // the machine of `memory` is an A1200 (no save states)
+    bool port1_joy;  // port 1: a joystick, the badge's keys (false: the mouse)
     int  view;    // index into views
     int  draw;    // DRAW_AUTO (0, drawrate.h), 1, 2 or 4
     int  draw_now;  // what auto uses now: 1, 2 or 4 (with a fixed rate: 1, where auto starts)

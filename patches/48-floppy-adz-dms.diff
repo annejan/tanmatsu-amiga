@@ -1,4 +1,3 @@
-# (port) floppy images packed as .adz (gzip, the ROM inflater) or .dms (xDMS 1.3.2's decoders, public domain: dms.c), unpacked into the drive's buffer, write protected
 diff -ruN a/esp32ami/components/amiga/CMakeLists.txt b/esp32ami/components/amiga/CMakeLists.txt
 --- a/esp32ami/components/amiga/CMakeLists.txt	2026-12-10 02:45:59.157730958 +0100
 +++ b/esp32ami/components/amiga/CMakeLists.txt	2026-12-12 17:45:39.256044554 +0100
@@ -1051,7 +1050,7 @@ diff -ruN a/esp32ami/components/amiga/dms.h b/esp32ami/components/amiga/dms.h
 +bool dms_unpack(const uint8_t *in, uint32_t len, uint8_t *out);
 diff -ruN a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
 --- a/esp32ami/components/amiga/floppy.c	2026-12-10 02:45:59.159044523 +0100
-+++ b/esp32ami/components/amiga/floppy.c	2026-12-12 17:45:39.256007724 +0100
++++ b/esp32ami/components/amiga/floppy.c	2026-12-12 19:38:45.949157224 +0100
 @@ -36,6 +36,7 @@
  #include "amiga_internal.h"
  #include "jit.h"
@@ -1060,7 +1059,7 @@ diff -ruN a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/flopp
  
  #define DRIVES          4
  #define CYLINDERS       80
-@@ -928,6 +929,78 @@
+@@ -928,6 +929,85 @@
      return n > e && strcasecmp(name + n - e, ext) == 0;
  }
  
@@ -1136,19 +1135,34 @@ diff -ruN a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/flopp
 +    return take(drive, path, true);
 +}
 +
++/* (port) A disk image file of any kind but RP9 into the drive */
++static bool load_image(int drive, const char *path)
++{
++    bool dms = has_ext(path, ".dms");
++    return dms || has_ext(path, ".adz") ? load_packed(drive, path, dms) : load_file(drive, path);
++}
++
  /* An RP9's disk n through its hidden copy (made the first time) */
  static bool load_rp9(int drive, const char *path, int n, const rp9_t *r)
  {
-@@ -966,7 +1039,8 @@
+@@ -966,7 +1046,7 @@
      drive_t *d = &s_drive[drive];
      if (!has_ext(path, ".rp9")) {
          amiga_floppy_eject(drive);
 -        if (!load_file(drive, path)) {
-+        bool dms = has_ext(path, ".dms");
-+        if (!(dms || has_ext(path, ".adz") ? load_packed(drive, path, dms) : load_file(drive, path))) {
++        if (!load_image(drive, path)) {
              return false;
          }
          AMI_LOGI("DF%d: %s%s", drive, path, d->protect ? " (write protected)" : "");
+@@ -1252,7 +1332,7 @@
+                     (id[i].image || st_hash(d->data, d->size, 0x811C9DC5u) == id[i].hash);
+         if (!same) {
+             amiga_floppy_eject(i);
+-            if (!load_file(i, id[i].path)) {
++            if (!load_image(i, id[i].path)) {
+                 snprintf(why, why_len, "DF%d: cannot read %.200s", i, id[i].path);
+                 return false;
+             }
 diff -ruN a/esp32ami/components/amiga/rp9.c b/esp32ami/components/amiga/rp9.c
 --- a/esp32ami/components/amiga/rp9.c	2026-12-02 16:25:07.000000000 +0100
 +++ b/esp32ami/components/amiga/rp9.c	2026-12-12 17:45:39.255750881 +0100

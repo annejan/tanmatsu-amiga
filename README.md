@@ -16,7 +16,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies fourteen patches to copies of them
+unchanged git submodules. The build applies fifteen patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -68,6 +68,19 @@ disks from Aminet unpack with correct track checksums, with each of the
 seven DMS modes. A demo gives the same 1500 frames from its `.adf`, `.adz`
 and `.dms`. On the badge (debug build) three demos go in as `.dms` and
 `.adz`, unpack, and run with their picture and sound.
+
+Version 0.9.0 writes to floppy disks, and puts a joystick in port 1 if you
+want. The menu's "FD writes" (off at first) lets the Amiga write to `.adf`
+images; the written tracks go to the file 2 seconds after the last write,
+when the menu opens, when the disk goes out and when you leave. "Port 1"
+puts a joystick on the badge's keys in port 1 in place of the mouse
+(patch 49), with the USB gamepad in port 2: two players. On the PC a boot
+block writes a sector to the `.adf` with "FD writes" on, and nothing
+changes with it off or on an `.adz`. The Amiga reads the keys' joystick
+in port 1 (JOY0DAT, fire, the second button). A save state with a `.dms`
+or `.adz` now puts that disk back in an empty drive. On the badge (debug
+build) the same two boot blocks pass: the sector lands in the `.adf` on
+the SD card, and the Amiga reads right and fire in port 1 from the keys.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
@@ -183,7 +196,7 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
-Not there: writing to floppy disks, save states
+Not there: writing to `.adz` and `.dms` images, save states
 on the A1200 and the CD32, CD+G and the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
@@ -204,15 +217,21 @@ folder `/amiga`:
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
 
-The floppy disks are always read only. The app opens no floppy image for
-writing. A program that saves to a floppy tells you that the disk is write
-protected. Hard disk images are different: the Amiga writes to them.
+The floppy disks are read only unless the menu's "FD writes" is on (it is
+off at first). Off, the app opens no floppy image for writing, and a
+program that saves to a floppy tells you that the disk is write protected.
+On, the Amiga writes to `.adf` images: the written tracks go to the file
+2 seconds after the last write, when the menu opens, when the disk goes
+out and when you leave. Keep a copy of a disk you write to. `.adz` and
+`.dms` images stay write protected: the app does not pack them again.
+Hard disk images are different: the Amiga writes to them unless "HD
+writes" is off.
 
 The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks, hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200` or `32`, the CD32) and memory (`chip=`, `slow=`, `fast=` in KB), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks (`fdwrite=on` or `off`), hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200` or `32`, the CD32) and memory (`chip=`, `slow=`, `fast=` in KB), port 1 (`port1=mouse` or `joystick`), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
 | `harddisk-<size>mb.hdf` | A new blank hard disk, made by the menu. |
 | `cd32.nvr` | The CD32's NVRAM (1 KB): the games' saved settings and high scores. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
@@ -360,7 +379,7 @@ press F.
 | Key | On the Amiga |
 |---|---|
 | The keyboard | The Amiga's keys, by position |
-| Arrow keys | The joystick in port 2, and the cursor keys |
+| Arrow keys | The joystick in port 2 (in port 1 with "Port 1: joystick"), and the cursor keys |
 | Left space | The joystick's fire button |
 | logo+left space | The left mouse button |
 | Middle space | Space |
@@ -397,6 +416,13 @@ Delete gives Del.
 A USB mouse is the Amiga's mouse in port 1. A USB gamepad is the joystick
 in port 2.
 
+The menu line "Port 1" puts a joystick in port 1 in place of the mouse.
+The badge's keys (the arrow keys, left space fire, middle space the second
+button) are then that joystick, and the USB gamepad stays the joystick in
+port 2: two players, or a game that reads its joystick in port 1. The mouse
+does nothing then. The setting stays for the next start (`port1=` in
+`amiga500.cfg`).
+
 On the CD32 the joystick in port 2 is the CD32's pad. The badge's keys:
 left space red (fire), middle space blue, right space yellow, Tab green,
 left Shift and right Shift the left and right shoulder, Return play. A
@@ -417,12 +443,14 @@ After the menu closes, the next press opens the menu again.
 |---|---|
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
+| FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf` images (Left and Right). The disks in the drives go in again, writable or protected. |
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
-| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. The disk images are only read. Not possible while a hard disk is in, and not on the A1200. |
+| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("FD writes" on) does not load. Not possible while a hard disk is in, and not on the A1200. |
 | Kickstart | Choose another Kickstart. The Amiga restarts. |
 | Machine | Choose the A500 or the A1200, and its memory. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
+| Port 1 | The mouse (the default), or a joystick on the badge's keys (Left and Right). See [Keys](#keys). |
 | View | How the picture fills the screen (Left and Right). |
 | Colours | `monitor`: the colours as a PAL monitor shows them, with darker middle steps (the default). `direct`: each 4-bit gun as it is, brighter (as 0.2.0). Left and Right. |
 | Draw | The draw rate: auto, every frame, every 2nd, every 4th (Left and Right). |
@@ -631,7 +659,8 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `45-display-no-picture-frames.diff` | `amiga_build_picture()`: a frame without a picture takes the planes' pointers only (no words, no hash) and writes no line records; the presenter keeps the last picture. Not with interlace, and not while a program reads CLXDAT (then a collision fetches the words it needs late). The choice holds from line 0 of the next frame. The app makes a picture only in the frames it shows (every 2nd or 4th with the draw rate). | In the race of OutrunAGA core 1 spent about 8 % on the pictures of frames never shown. With `HT_NOPIC=4` the sound and the 68000 are the same in every frame (Desert Dream, A500 and A1200), and each picture made is the same. |
 | `46-wait-registers-direct.diff` | `wait.c` (the wait loops' check) reads the 68k's registers from Musashi's state directly, not through `m68k_get_reg()`'s switch. | About 2 % of core 1 in the A1200's race. The PC checks give the same hashes on every frame. |
 | `47-cd32-akiko.diff` | The CD32: `amiga_config_t.akiko`, the hooks of Akiko at $B80000 (the app's `components/port/akiko.c`: registers, each line, each sample of sound, reset); `amiga_dma_write()`, `amiga_dma_read()` and `amiga_akiko_interrupt()` for its DMA and level 2 interrupt; the CD's sound added to Paula's; no Gayle with Akiko; the CD32 pad (`amiga_cd32_pad()`: pin 5 low, fire as the clock, the buttons on pin 9); `AMI_CD=` and `AMI_NVRAM=` in the PC's host program, with a host program linked with `hosttest/akikohost.c`. | The CD32. Without Akiko the machine is as before: on the PC an A500 and an A1200 run give the same pictures and sound with and without the patch. |
-| `48-floppy-adz-dms.diff` | Floppy images packed as `.adz` (gzip: the ROM's inflater on the badge, zlib on the PC) or `.dms` (`dms.c`: the decoders of xDMS 1.3.2, public domain), unpacked into the drive's buffer when the disk goes in. Such a disk is always write protected. `rp9_inflate_raw()` is the RP9 code's inflater, for `.adz` too. | `.adz` and `.dms` files without unpacking them on a PC first. An `.adf` loads as before. |
+| `48-floppy-adz-dms.diff` | Floppy images packed as `.adz` (gzip: the ROM's inflater on the badge, zlib on the PC) or `.dms` (`dms.c`: the decoders of xDMS 1.3.2, public domain), unpacked into the drive's buffer when the disk goes in. Such a disk is always write protected. `rp9_inflate_raw()` is the RP9 code's inflater, for `.adz` too. A save state that puts such a disk back in a drive unpacks it too. | `.adz` and `.dms` files without unpacking them on a PC first. An `.adf` loads as before. |
+| `49-port1-joystick.diff` | A joystick in port 1 in place of the mouse (`amiga_port1_joystick()`, `amiga_joystick1()`): JOY0DAT's directions, fire on CIA-A PRA bit 6, the second button on POTGO's DATLY. Not in save states: the app sets it. | The menu's "Port 1": two players, or games that read port 1. With the mouse in port 1 the output is as before. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -693,6 +722,11 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   Kickstart. `AMI_INPUT=<frame>:p:<bits>` presses the pad's other buttons
   (`AMIGA_CD32_*`), `AMI_WAV=` writes the sound with the CD's music. Built
   with `-DAKIKO_DEBUG`, Akiko prints each command the drive gets.
+- The host program's `HT_FDWRITE=1` turns "FD writes" on: the Amiga's
+  writes go to the `.adf`. `HT_JOY1=<bits>` puts a joystick in port 1
+  (patch 49), held at those `AMIGA_JOY_*` bits. A boot block that writes a
+  sector through `trackdisk.device` (or reads JOY0DAT, CIA-A and POTGOR
+  into one) shows both on the PC.
 - `hosttest/packedtest.sh <kickstart> <frames> <disk> <disk> ...` checks
   the packed floppy images (patch 48): the same disk as `.adf`, `.adz`
   and `.dms` runs in DF0 on the app's build, and each frame's picture,

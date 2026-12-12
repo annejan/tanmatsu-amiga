@@ -1,0 +1,137 @@
+# (port) a joystick in port 1 in place of the mouse (amiga_port1_joystick(), amiga_joystick1()): JOY0DAT's directions, fire on CIA-A PRA bit 6, the second button on POTGO's DATLY; not in save states
+diff -ruN a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-12 19:38:49.911876746 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-12 19:45:45.724683131 +0100
+@@ -254,6 +254,12 @@
+ 
+ /* The joystick in port 2 */
+ void amiga_joystick(uint8_t bits);
++/* (port) Port 1: a joystick in place of the mouse (true), or the mouse
++ * (false, the default); amiga_joystick1() its bits (AMIGA_JOY_*: fire on
++ * CIA-A PRA bit 6, the second button on POTGO's DATLY). Not in a save
++ * state: the caller sets it again. */
++void amiga_port1_joystick(bool on);
++void amiga_joystick1(uint8_t bits);
+ /* The CD32 pad's other buttons (port 2, with Akiko): red is AMIGA_JOY_FIRE,
+  * blue AMIGA_JOY_FIRE2 */
+ #define AMIGA_CD32_PLAY     0x01
+diff -ruN a/esp32ami/components/amiga/input.c b/esp32ami/components/amiga/input.c
+--- a/esp32ami/components/amiga/input.c	2026-12-12 19:38:49.912102752 +0100
++++ b/esp32ami/components/amiga/input.c	2026-12-12 19:45:45.725725845 +0100
+@@ -14,6 +14,10 @@
+  * joystick: JOY1DAT's direction bits, fire on CIA-A PRA bit 7, the second
+  * button on POTGO.
+  *
++ * (port) Port 1 may have a joystick instead of the mouse
++ * (amiga_port1_joystick()): JOY0DAT's direction bits, fire on CIA-A PRA
++ * bit 6, the second button on POTGO's DATLY.
++ *
+  * The CD32 pad (with Akiko): red is fire, blue the second button, until
+  * the computer drives port 2's pin 5 (POTGO's OUTRX, DATRX 0) low. Then
+  * each fall of the fire line (CIA-A PRA bit 7, an output) moves a shift
+@@ -48,6 +52,12 @@
+     uint8_t fire_out;               /* CIA-A's fire line as last driven */
+ } s_in;
+ 
++/* (port) A joystick in port 1 (outside s_in: not in save states) */
++static struct {
++    volatile bool on;
++    volatile uint8_t joy;
++} s_p1;
++
+ /* Text being typed: amiga_type() adds at in, input_frame() types from out
+  * (counts that run on)
+  */
+@@ -235,15 +245,20 @@
+     s_in.joy = bits;
+ }
+ 
+-uint16_t input_joy0dat(void)
++void amiga_port1_joystick(bool on)
+ {
+-    return (uint16_t)(s_in.my << 8 | s_in.mx);
++    s_p1.on = on;
+ }
+ 
+-/* JOY1DAT: right bit 1, left bit 9, down bit 0 ^ bit 1, up bit 8 ^ bit 9 */
+-uint16_t input_joy1dat(void)
++void amiga_joystick1(uint8_t bits)
++{
++    s_p1.joy = bits;
++}
++
++/* JOYxDAT of a joystick: right bit 1, left bit 9, down bit 0 ^ bit 1, up
++ * bit 8 ^ bit 9 */
++static uint16_t joydat(uint8_t j)
+ {
+-    uint8_t j = s_in.joy;
+     uint16_t v = 0;
+     if (j & AMIGA_JOY_RIGHT) {
+         v |= 0x0002;
+@@ -260,11 +275,21 @@
+     return v;
+ }
+ 
++uint16_t input_joy0dat(void)
++{
++    return s_p1.on ? joydat(s_p1.joy) : (uint16_t)(s_in.my << 8 | s_in.mx);
++}
++
++uint16_t input_joy1dat(void)
++{
++    return joydat(s_in.joy);
++}
++
+ /* CIA-A PRA bits 7 (port 2 fire) and 6 (port 1: the left button), active low */
+ uint8_t input_fire(void)
+ {
+     uint8_t v = 0xC0;
+-    if (s_in.buttons & 1) {
++    if (s_p1.on ? (s_p1.joy & AMIGA_JOY_FIRE) : (s_in.buttons & 1)) {
+         v &= ~0x40;
+     }
+     if (s_in.joy & AMIGA_JOY_FIRE) {
+@@ -311,30 +336,28 @@
+     return !((s_in.joy & joy_bit[s]) || (s_in.cd32 & pad_bit[s]));
+ }
+ 
+-/* POTGO's input pins pulled low: port 1's right (DATLY, bit 10) and middle
+- * (DATLX, 8) buttons, port 2's second button (DATRY, 14)
++/* Port 1's pins: the mouse's right (DATLY, bit 10) and middle (DATLX, 8)
++ * buttons, or (port) a joystick's second button on DATLY */
++static uint16_t port1_pot_low(void)
++{
++    if (s_p1.on) {
++        return s_p1.joy & AMIGA_JOY_FIRE2 ? 0x0400 : 0;
++    }
++    return (uint16_t)((s_in.buttons & 2 ? 0x0400 : 0) | (s_in.buttons & 4 ? 0x0100 : 0));
++}
++
++/* POTGO's input pins pulled low: port 1's (port1_pot_low()), port 2's
++ * second button (DATRY, 14)
+  */
+ uint16_t input_pot_low(void)
+ {
+-    uint16_t v = 0;
++    uint16_t v = port1_pot_low();
+     if (cd32_shifting()) {
+         if (!cd32_bit()) {
+             v |= 0x4000;
+         }
+-        if (s_in.buttons & 2) {
+-            v |= 0x0400;
+-        }
+-        if (s_in.buttons & 4) {
+-            v |= 0x0100;
+-        }
+         return v;
+     }
+-    if (s_in.buttons & 2) {
+-        v |= 0x0400;
+-    }
+-    if (s_in.buttons & 4) {
+-        v |= 0x0100;
+-    }
+     if (s_in.joy & AMIGA_JOY_FIRE2) {
+         v |= 0x4000;
+     }
