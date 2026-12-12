@@ -127,7 +127,7 @@ typedef struct {
     bool hd_write;  // the Amiga may write to the hard disk
     int  kick;    // index into kicks
     int  memory;  // index into memories
-    bool a1200;   // the machine of `memory` is an A1200 (no save states)
+    bool cd32;    // the machine of `memory` is the CD32 (no save states)
     bool port1_joy;  // port 1: a joystick, the badge's keys (false: the mouse)
     int  view;    // index into views
     int  draw;    // DRAW_AUTO (0, drawrate.h), 1, 2 or 4

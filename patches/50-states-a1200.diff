@@ -1,0 +1,72 @@
+# (port) save states on the A1200: Gayle's registers (gayle_state(), a GAYL section only when Gayle is there, so A500 states stay as they were); the CD32 (Akiko) refused
+diff -ruN a/esp32ami/components/amiga/amiga_internal.h b/esp32ami/components/amiga/amiga_internal.h
+--- a/esp32ami/components/amiga/amiga_internal.h	2026-12-12 19:45:52.626608283 +0100
++++ b/esp32ami/components/amiga/amiga_internal.h	2026-12-12 21:16:34.820675223 +0100
+@@ -488,3 +488,4 @@
+ void input_state(ami_state_t *st);
+ void rtc_state(ami_state_t *st);
+ void wait_state(ami_state_t *st);
++void gayle_state(ami_state_t *st);     /* gayle.c: its registers (no drive in) */
+diff -ruN a/esp32ami/components/amiga/gayle.c b/esp32ami/components/amiga/gayle.c
+--- a/esp32ami/components/amiga/gayle.c	2026-12-12 19:45:52.627582318 +0100
++++ b/esp32ami/components/amiga/gayle.c	2026-12-12 21:16:34.821059437 +0100
+@@ -100,6 +100,34 @@
+     return ami.model == AMIGA_A600 || ami.model == AMIGA_A1200 || (s_drive[0].present && ami_kick_has_ide());
+ }
+ 
++/* (state.c) The registers between two frames, with no drive in: no
++ * transfer under way, the buffer not needed */
++void gayle_state(ami_state_t *st)
++{
++    ST(st, g.error);
++    ST(st, g.features);
++    ST(st, g.count);
++    ST(st, g.sector);
++    ST(st, g.cyl_lo);
++    ST(st, g.cyl_hi);
++    ST(st, g.sdh);
++    ST(st, g.status);
++    ST(st, g.control);
++    ST(st, g.command);
++    ST(st, g.intrq);
++    ST(st, g.latched);
++    ST(st, g.int_enable);
++    ST(st, g.config);
++    ST(st, g.id_bit);
++    ST(st, g.pos);
++    ST(st, g.len);
++    ST(st, g.wait);
++    ST(st, g.left);
++    ST(st, g.multiple);
++    ST(st, g.lba);
++    ST(st, g.light);
++}
++
+ /* Gayle's level 2 interrupt */
+ bool gayle_irq(void)
+ {
+diff -ruN a/esp32ami/components/amiga/state.c b/esp32ami/components/amiga/state.c
+--- a/esp32ami/components/amiga/state.c	2026-12-12 19:45:52.597059030 +0100
++++ b/esp32ami/components/amiga/state.c	2026-12-12 21:18:58.477114995 +0100
+@@ -161,6 +161,11 @@
+     st_begin(st, "INPT"); input_state(st); st_end(st);
+     st_begin(st, "RTC "); rtc_state(st); st_end(st);
+     st_begin(st, "WAIT"); wait_state(st); st_end(st);
++    if (gayle_present()) {
++        /* (the A600's and the A1200's: the machine says it, the same on
++         * the load; the A500's states have no such section) */
++        st_begin(st, "GAYL"); gayle_state(st); st_end(st);
++    }
+ }
+ 
+ static bool savable(void)
+@@ -170,7 +175,8 @@
+             return false;
+         }
+     }
+-    return !ami.cpu_running && !hdboard_wanted() && !gayle_present();
++    /* (the CD32's Akiko and its CD drive: no state yet) */
++    return !ami.cpu_running && !hdboard_wanted() && !ami.akiko;
+ }
+ 
+ /* The whole state into buf (NULL: only counted) */

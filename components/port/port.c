@@ -1467,7 +1467,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
-    m->a1200   = port_memory[s_memory].model != 500;
+    m->cd32   = port_memory[s_memory].model == 32;
     m->view    = s_view;
     m->crt     = s_crt;
     m->draw    = s_draw;
@@ -1563,7 +1563,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 if (got == ANSWER_OK) {
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->a1200  = port_memory[s_memory].model != 500;
+                    m->cd32  = port_memory[s_memory].model == 32;
                     make_header();
                     notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
                     open = false;
@@ -1653,7 +1653,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                         m->df[1]  = s_df[1];
                         m->kick   = s_kick_index;
                         m->memory = s_memory;
-                        m->a1200  = port_memory[s_memory].model != 500;
+                        m->cd32  = port_memory[s_memory].model == 32;
                         make_header();
                     }
                     notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
@@ -1663,7 +1663,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     // (a load may have started the Amiga again before it failed)
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->a1200  = port_memory[s_memory].model != 500;
+                    m->cd32  = port_memory[s_memory].model == 32;
                 } else {
                     menu_note(m, "The Amiga does not answer.");
                 }
