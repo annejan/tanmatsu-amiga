@@ -244,25 +244,23 @@ Choose "Start" to start with them, or "Choose again".
 
 To choose again, the app asks in turn:
 
-1. Which Kickstart (only with more than one).
-2. Which disk in DF0 ("(none)" is the last line).
-3. Which disk in DF1 ("(none)" is the first line).
-4. Which hard disk ("(none)" is the first line). Only when there is an
-   `.hdf` file in `/amiga`.
-5. Which Amiga, and how much memory. The A500: 512 KB chip + 512 KB slow
+1. Which Amiga, and how much memory. The A500: 512 KB chip + 512 KB slow
    (an A500 with the trapdoor card), 1 MB chip, 1 MB chip + 512 KB slow,
    512 KB chip + 512 KB slow + 2 MB fast, 1 MB chip + 512 KB slow + 4 MB
    fast. The A500 Plus: 2 MB chip (with its A501+ trapdoor card), or
    2 MB chip + 4 MB fast. The A1200: 2 MB chip, 2 MB chip + 4 MB fast, or
-   2 MB chip + 8 MB fast. The Kickstart must fit: the A1200's ROMs (39.106,
-   40.68) only on the A1200, an A500's only on the A500. Kickstart 3.1.4
-   and 3.2 (45 and up) go on both. If they do not fit, the app says so and
-   asks again.
-
-With the CD32's Kickstart (40.60) the app asks only one more question
-after the Kickstart: which CD ("(none)" is the first line). The machine is
-then the CD32 (2 MB chip, no floppy or hard disk). To change the CD,
-choose again at the next start.
+   2 MB chip + 8 MB fast. The CD32: 2 MB chip, with a CD.
+2. Which Kickstart (only with more than one). It must fit the machine: the
+   A1200's ROMs (39.106, 40.68) only on the A1200, an A500's only on the
+   A500, the CD32's (40.60) only on the CD32. Kickstart 3.1.4 and 3.2 (45
+   and up) go on the A500 and the A1200. If it does not fit, the app says so
+   and asks again.
+3. On the CD32: which CD ("(none)" is the first line). No floppy or hard
+   disk. To change the CD, choose again at the next start.
+4. Which disk in DF0 ("(none)" is the last line).
+5. Which disk in DF1 ("(none)" is the first line).
+6. Which hard disk ("(none)" is the first line). Only when there is an
+   `.hdf` file in `/amiga`.
 
 Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
