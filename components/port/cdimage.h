@@ -16,11 +16,13 @@
 #define CD_MAX_TRACKS   99
 #define CD_DATA_BYTES   2048    // a data sector's user bytes
 #define CD_AUDIO_BYTES  2352    // an audio sector: 588 stereo 16-bit samples
+#define CD_MODE2_BYTES  2336    // a MODE2 sector after its header: 8 subheader bytes, 2328 more
 #define CD_SUB_BYTES    96      // a sector's subcode: a byte for each of its 96 symbols
 
 typedef struct {
     int  start;                 // LSN of its INDEX 01
     bool audio;
+    bool mode2;                 // a data track of MODE2 sectors
 } cd_track_t;
 
 // Open a .cue (or an .iso); false (and nothing open) if it can't be read
@@ -35,6 +37,10 @@ int               cd_track_of(int lsn);    // the track lsn is in (1 ..), 0 befo
 
 // A data sector's 2048 bytes; false outside a data track
 bool cd_read_data(int lsn, uint8_t* dst);
+// A MODE2 track's sector as on the disc, after its sync and header: 2336
+// bytes (a Video CD's picture and sound are in form 2 sectors, 2324 bytes
+// after the subheader); false outside a MODE2 track
+bool cd_read_mode2(int lsn, uint8_t* dst);
 // An audio sector's 2352 bytes, little-endian samples; silence where the
 // image has none (a pregap); false outside the disc
 bool cd_read_audio(int lsn, uint8_t* dst);

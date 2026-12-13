@@ -238,6 +238,12 @@ int main(int argc, char** argv) {
     CHECK(cd_track(2)->start == 30 && cd_leadout() == 50, "the MODE2 track at 30, the lead-out at 50");
     CHECK(cd_read_data(30 + 7, b) && b[0] == 0x47 && b[2047] == 0x47, "MODE2/2352: the user data after the subheader");
     CHECK(cd_read_data(9, b) && b[0] == 9, "the MODE1 track before it still reads");
+    CHECK(cd_track(2)->mode2 && !cd_track(1)->mode2, "the track's mode");
+    CHECK(cd_read_mode2(30 + 7, b) && b[0] == 0xEE && b[7] == 0xEE && b[8] == 0x47 && b[8 + 2323] == 0x47 &&
+              b[2335] == 0xEE,
+          "MODE2/2352: the sector after its header, 2336 bytes");
+    CHECK(!cd_read_mode2(9, b), "no MODE2 sector in a MODE1 track");
+    CHECK(cd_read_data(30 + 8, b) && b[0] == 0x48, "the next sector's user data after it");
     cd_close();
 
     snprintf(path, sizeof(path), "%s/t1.iso", dir);

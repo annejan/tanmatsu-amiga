@@ -75,6 +75,12 @@ typedef struct {
 bool port_is_cd32_ext(const char* path);
 void port_set_cd32_ext(const char* path);
 
+// Whether the file is the ROM of the CD32's FMV card (256 KB, an expansion
+// board's ROM): not a Kickstart to choose either. With one (the first found,
+// port_set_cd32_fmv()) the CD32 has the card: Video CDs and MPEG clips play.
+bool port_is_cd32_fmv(const char* path);
+void port_set_cd32_fmv(const char* path);
+
 // Loads the Kickstart and checks it. False with a message for the user
 // when it cannot be used.
 bool port_check_kickstart(const char* path, char* message, size_t len);

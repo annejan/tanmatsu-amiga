@@ -4,7 +4,8 @@
 // Runs esp32ami's core on the PC as the app sets it up (an A500, PAL, the
 // chosen memory, disks through the read-only guard) and writes:
 //   - a hash of each frame's picture and of its sound, and the 68000's PC
-//     (HT_HASH=<file>: "<frame> <picture> <sound> <pc>"), to compare builds
+//     (HT_HASH=<file>: "<frame> <picture> <sound> <pc>"), to compare builds;
+//     HT_PCM=<file>: the sound itself, 44100 Hz stereo, 16 bits, no header
 //     frame by frame;
 //   - the whole picture at chosen frames (HT_SHOTS=f1,f2,... HT_OUT=<prefix>:
 //     <prefix>-<frame>.ppm, 720 x 568);
@@ -24,6 +25,7 @@
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
+// HT_FMV=<cd32fmv.rom> (with HT_CD: the CD32's FMV card),
 // HT_CDSWAP=<frame>:<.cue> (another disc at that frame, as the menu's CD row; nothing after the colon: none),
 // HT_PAD=<frame>:<joy>:<cd32>[,...] (the pad in port 2: AMIGA_JOY_* and
 // AMIGA_CD32_* bits held for 5 frames from there; CD32 builds),
@@ -58,6 +60,7 @@
 #include "views.h"
 #ifdef HT_CD32
 #include "akiko.h"
+#include "fmv.h"
 #endif
 
 #define PIC_W 720
@@ -222,6 +225,7 @@ int main(int argc, char** argv) {
     const bool  views   = set("HT_VIEWS");
     const bool  overlay = set("HT_OVERLAY");
     FILE*       hashes  = getenv("HT_HASH") ? fopen(getenv("HT_HASH"), "w") : NULL;
+    FILE*       pcm     = getenv("HT_PCM") ? fopen(getenv("HT_PCM"), "wb") : NULL;
 
     amiga_config_t cfg = {0};
     cfg.model          = getenv("HT_MODEL") && atoi(getenv("HT_MODEL")) == 1200 ? AMIGA_A1200 : AMIGA_A500;
@@ -249,6 +253,16 @@ int main(int argc, char** argv) {
             return 1;
         }
         cfg.akiko = akiko_hooks();
+        // (HT_FMV=<cd32fmv.rom>: its FMV card)
+        if (set("HT_FMV")) {
+            uint32_t rom_size = 0;
+            uint8_t* rom      = load(getenv("HT_FMV"), &rom_size);
+            if (!rom || rom_size != 256 * 1024 || !fmv_start(rom)) {
+                fprintf(stderr, "HT_FMV: needs the card's ROM (256 KB)\n");
+                return 1;
+            }
+            cfg.fmv = fmv_hooks();
+        }
     }
 #endif
     int major = 0, minor = 0;
@@ -456,12 +470,19 @@ int main(int argc, char** argv) {
                 break;
             }
             sh = fnv(sh, snd, (size_t)n * 2 * sizeof(int16_t));
+            if (pcm) {
+                fwrite(snd, 2 * sizeof(int16_t), (size_t)n, pcm);
+            }
         }
         // The picture, as the presenter would take it
         amiga_screen_signature();
         const int w = amiga_screen_width(), h = amiga_screen_height();
         for (int y = 0; y < h; y++) {
+#ifdef HT_CD32
+            fmv_line(y, pic + (size_t)y * w);       // (the Amiga's line; with the FMV card's picture in)
+#else
             amiga_render_line_rgb565(y, pic + (size_t)y * w);
+#endif
         }
         uint64_t ph = fnv(0xcbf29ce484222325ull, pic, (size_t)w * h * sizeof(uint16_t));
 #ifdef HT_TUNED
@@ -574,6 +595,9 @@ int main(int argc, char** argv) {
     printf(" lores frames %lu, lines wrong %lu", lores_frames, lores_bad);
 #endif
     printf("\n");
+    if (pcm) {
+        fclose(pcm);
+    }
     if (hashes) {
         fclose(hashes);
     }

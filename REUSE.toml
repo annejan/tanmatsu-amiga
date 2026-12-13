@@ -165,3 +165,11 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = ["2024 Nicolai Electronics", "2026 Anne Jan Brouwer"]
 SPDX-License-Identifier = "CC0-1.0"
+
+# pl_mpeg, the MPEG-1 decoder of the CD32's FMV card (fmv.c), as its author
+# gives it; its own header names the licence but has no copyright tag.
+[[annotations]]
+path = "components/port/pl_mpeg.h"
+precedence = "override"
+SPDX-FileCopyrightText = "Dominic Szablewski"
+SPDX-License-Identifier = "MIT"

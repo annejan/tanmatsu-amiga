@@ -31,6 +31,7 @@ typedef struct {
     int  file;
     int  bytes, skip;           // a sector's bytes in the file, before its user data
     bool audio;
+    bool mode2;                 // (its sectors go to the Amiga whole: cd_read_mode2())
     int  pregap;                // PREGAP: sectors not in the file
     int  index0, index1;        // in the file (index0 -1: none)
     int  base;                  // LSN of the file's sector 0 for this track
@@ -253,6 +254,7 @@ static bool parse_cue(const char* cue) {
                             !strcasecmp(b, "MODE2/2336") ? 8 : 0;
                 ok        = t->audio || !strcasecmp(b, "MODE1/2048") || !strcasecmp(b, "MODE1/2352") ||
                             !strcasecmp(b, "MODE2/2352") || !strcasecmp(b, "MODE2/2336");
+                t->mode2  = !strncasecmp(b, "MODE2/", 6);
                 pregap    = 0;
             }
         } else if (!strcasecmp(cmd, "PREGAP") && s_ntracks) {
@@ -309,6 +311,7 @@ static bool layout(void) {
         }
         s_tracks[n].start = t->base + t->index1;
         s_tracks[n].audio = t->audio;
+        s_tracks[n].mode2 = t->mode2;
     }
     s_leadout = s_parsed[s_ntracks].base + s_files[s_parsed[s_ntracks].file].sectors;
     return true;
@@ -331,7 +334,7 @@ bool cd_open(const char* path) {
         ok = parse_cue(path);
     }
     ok = ok && layout();
-    s_data_cache.buf  = ok ? malloc(CACHE_SECS * CD_DATA_BYTES) : NULL;
+    s_data_cache.buf  = ok ? malloc(CACHE_SECS * CD_MODE2_BYTES) : NULL;
     s_audio_cache.buf = ok ? malloc(CACHE_SECS * CD_AUDIO_BYTES) : NULL;
     if (!ok || !s_data_cache.buf || !s_audio_cache.buf) {
         cd_close();
@@ -350,8 +353,9 @@ static int region_of(int lsn) {
     return 0;
 }
 
-// File sector lsn - base of track n's file through the cache: its bytes in the file
-static const uint8_t* cached(cd_cache_t* c, int n, int lsn, int user_bytes) {
+// File sector lsn - base of track n's file through the cache: user_bytes of
+// it from byte skip of the sector in the file
+static const uint8_t* cached(cd_cache_t* c, int n, int lsn, int user_bytes, int skip) {
     const cd_parsed_t* t   = &s_parsed[n];
     const cd_file_t*   cf  = &s_files[t->file];
     int                sec = lsn - t->base;
@@ -361,10 +365,11 @@ static const uint8_t* cached(cd_cache_t* c, int n, int lsn, int user_bytes) {
         if (count <= 0) {
             return NULL;
         }
-        // (a data cache keeps the user bytes only: CACHE_SECS x 2048)
+        // (a data cache keeps the user bytes only: CACHE_SECS x 2048, or a
+        // MODE2 track's sectors after their headers)
         int per = user_bytes;
         for (int i = 0; i < count; i++) {
-            long at = cf->offset + (long)(sec + i) * cf->bytes + t->skip;
+            long at = cf->offset + (long)(sec + i) * cf->bytes + skip;
             if ((i == 0 || per != cf->bytes) && fseek(cf->f, at, SEEK_SET) != 0) {
                 return NULL;
             }
@@ -391,11 +396,28 @@ bool cd_read_data(int lsn, uint8_t* dst) {
     if (!n || s_parsed[n].audio) {
         return false;
     }
-    const uint8_t* p = cached(&s_data_cache, n, lsn, CD_DATA_BYTES);
+    // (a MODE2 track's cache holds its sectors from their subheaders on:
+    // the same sectors for cd_read_mode2())
+    const cd_parsed_t* t = &s_parsed[n];
+    const uint8_t*     p = t->mode2 ? cached(&s_data_cache, n, lsn, CD_MODE2_BYTES, t->skip - 8)
+                                    : cached(&s_data_cache, n, lsn, CD_DATA_BYTES, t->skip);
     if (!p) {
         return false;
     }
-    memcpy(dst, p, CD_DATA_BYTES);
+    memcpy(dst, p + (t->mode2 ? 8 : 0), CD_DATA_BYTES);
+    return true;
+}
+
+bool cd_read_mode2(int lsn, uint8_t* dst) {
+    int n = region_of(lsn);
+    if (!n || !s_parsed[n].mode2) {
+        return false;
+    }
+    const uint8_t* p = cached(&s_data_cache, n, lsn, CD_MODE2_BYTES, s_parsed[n].skip - 8);
+    if (!p) {
+        return false;
+    }
+    memcpy(dst, p, CD_MODE2_BYTES);
     return true;
 }
 
@@ -408,7 +430,7 @@ bool cd_read_audio(int lsn, uint8_t* dst) {
         memset(dst, 0, CD_AUDIO_BYTES);     // (a pregap, or a data track: silence)
         return true;
     }
-    const uint8_t* p = cached(&s_audio_cache, n, lsn, CD_AUDIO_BYTES);
+    const uint8_t* p = cached(&s_audio_cache, n, lsn, CD_AUDIO_BYTES, s_parsed[n].skip);
     if (!p) {
         memset(dst, 0, CD_AUDIO_BYTES);
         return true;

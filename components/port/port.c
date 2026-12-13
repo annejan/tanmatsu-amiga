@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "akiko.h"
+#include "fmv.h"
 #include "amiga.h"
 #include "bsp/device.h"
 #include "bsp/input.h"
@@ -392,6 +393,141 @@ static bool load_cd32_ext(void) {
     return ok;
 }
 
+// ---- The CD32's FMV card ----
+//
+// With its ROM on the card (256 KB; main.c finds it) the CD32 has the card:
+// it plays Video CDs and the MPEG clips of CD32 discs. The decoder
+// (fmv_service()) runs on core 0, below the presenter. s_fmv_lock: not while
+// the card starts or stops.
+
+static char              s_fmv_path[112];
+static uint8_t*          s_fmv_rom;
+static SemaphoreHandle_t s_fmv_lock;
+
+bool port_is_cd32_fmv(const char* path) {
+    uint8_t h[4];
+    FILE*   f = fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    bool ok = fread(h, 1, sizeof(h), f) == sizeof(h) && fseek(f, 0, SEEK_END) == 0 && ftell(f) == 256 * 1024;
+    fclose(f);
+    // (a Zorro II board with a boot ROM and 1 MB: its type's two nibbles)
+    return ok && h[0] == 0xD0 && h[2] == 0x50;
+}
+
+void port_set_cd32_fmv(const char* path) {
+    snprintf(s_fmv_path, sizeof(s_fmv_path), "%s", path ? path : "");
+}
+
+static void fmv_task(void* arg) {
+#ifndef AMIGA_RELEASE
+    int64_t  log_at = esp_timer_get_time();
+    uint32_t n = 0, sum_us = 0, max_us = 0, was[8] = {0};
+#endif
+    while (!s_quit) {
+        xSemaphoreTake(s_fmv_lock, portMAX_DELAY);
+#ifndef AMIGA_RELEASE
+        const int64_t t0 = esp_timer_get_time();
+#endif
+        const int done = fmv_service();
+        xSemaphoreGive(s_fmv_lock);
+#ifndef AMIGA_RELEASE
+        // (debug builds) every 5 s with pictures: how long the decoder takes
+        const int64_t t1 = esp_timer_get_time();
+        if (done == 1) {
+            const uint32_t us  = (uint32_t)(t1 - t0);
+            n                 += 1;
+            sum_us            += us;
+            max_us             = us > max_us ? us : max_us;
+        }
+        if (t1 - log_at >= 5000000) {
+            uint32_t c[8];
+            fmv_counts(c);
+            if (n) {
+                ESP_LOGI(TAG,
+                         "FMV: %lu pictures decoded in 5 s, %lu us each, longest %lu; shown %lu, late %lu, B skipped %lu, "
+                         "dropped %lu, sound dry %lu; in the 5 s: sound decode %lu ms, colours %lu ms",
+                         (unsigned long)n, (unsigned long)(sum_us / n), (unsigned long)max_us,
+                         (unsigned long)(c[1] - was[1]), (unsigned long)(c[2] - was[2]), (unsigned long)(c[4] - was[4]),
+                         (unsigned long)(c[7] - was[7]), (unsigned long)(c[3] - was[3]),
+                         (unsigned long)((c[5] - was[5]) / 1000),
+                         (unsigned long)((c[6] - was[6]) / 1000));
+            }
+            memcpy(was, c, sizeof(was));
+            log_at = t1;
+            n = sum_us = max_us = 0;
+        }
+#endif
+        if (done == 0) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+    }
+    vTaskDelete(NULL);
+}
+
+// The sound's frames, as they come: before the pictures and the presenter
+// (a frame takes 3 ms to decode and lasts 26)
+static volatile bool s_fmv_tasks;
+
+static void fmv_sound_task(void* arg) {
+    while (!s_quit) {
+        if (s_fmv_tasks) {
+            fmv_sound_service();
+        }
+        vTaskDelay(pdMS_TO_TICKS(4));
+    }
+    vTaskDelete(NULL);
+}
+
+// The card for a CD32 (with its ROM on the card), none for another machine.
+// The hooks for the core, NULL for no card.
+static const amiga_fmv_t* fmv_card(bool cd32) {
+    static bool task;
+    if (s_fmv_lock == NULL) {
+        s_fmv_lock = xSemaphoreCreateMutex();
+    }
+    if (s_fmv_lock == NULL) {
+        return NULL;
+    }
+    if (cd32 && s_fmv_path[0] && s_fmv_rom == NULL) {
+        s_fmv_rom = heap_caps_malloc(256 * 1024, MALLOC_CAP_SPIRAM);
+        FILE* f   = s_fmv_rom ? fopen(s_fmv_path, "rb") : NULL;
+        bool  ok  = f && fread(s_fmv_rom, 1, 256 * 1024, f) == 256 * 1024;
+        if (f) {
+            fclose(f);
+        }
+        if (!ok) {
+            ESP_LOGE(TAG, "the CD32's FMV ROM: cannot read %s", s_fmv_path);
+            free(s_fmv_rom);
+            s_fmv_rom     = NULL;
+            s_fmv_path[0] = 0;
+        }
+    }
+    xSemaphoreTake(s_fmv_lock, portMAX_DELAY);
+    bool ok = false;
+    if (cd32 && s_fmv_rom) {
+        ok = fmv_start(s_fmv_rom);
+        if (!ok) {
+            ESP_LOGE(TAG, "no memory for the CD32's FMV card");
+        }
+    } else {
+        fmv_off();
+    }
+    xSemaphoreGive(s_fmv_lock);
+    if (ok && !task) {
+        // (both or none: without them the emulator's lines decode)
+        task = xTaskCreatePinnedToCore(fmv_sound_task, "ami-fmvs", 8192, NULL, 7, NULL, 0) == pdPASS &&
+               xTaskCreatePinnedToCore(fmv_task, "ami-fmv", 16384, NULL, 4, NULL, 0) == pdPASS;
+        s_fmv_tasks = task;
+        fmv_async(task);
+    }
+    if (ok) {
+        ESP_LOGI(TAG, "the CD32 has its FMV card (%s)", s_fmv_path);
+    }
+    return ok ? fmv_hooks() : NULL;
+}
+
 bool port_memory_fits(int memory, char* message, size_t len) {
     // The CD32's Kickstart (40.60) only on the CD32, which needs it and its extended ROM
     const bool cd32_rom = s_ks_major == 40 && s_ks_minor == 60;
@@ -594,6 +730,7 @@ static bool start_machine(int memory) {
     s_cfg.extension        = cd32 ? s_ext : NULL;
     s_cfg.ext_rom          = cd32 ? s_ext_rom : NULL;
     s_cfg.akiko            = cd32 ? akiko_hooks() : NULL;
+    s_cfg.fmv              = fmv_card(cd32);
     usb_hid_cd32(cd32);
     s_cfg.model            = m->model == 1200 || cd32 ? AMIGA_A1200 : AMIGA_A500;
     s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus (the A1200: AGA)
@@ -1209,7 +1346,9 @@ static void pres_task(void* arg) {
             continue;
         }
         drawn_built        = built;
-        const uint32_t sig = amiga_screen_signature();
+        // (the FMV card's picture is part of it: fmv_picture() is 0 without one)
+        const bool     fmv = fmv_shows();
+        const uint32_t sig = amiga_screen_signature() ^ (fmv_picture() * 0x9E3779B1u);
         if (sig == last_sig && !redraw) {
             portENTER_CRITICAL(&s_mux);
             s_cnt.same++;
@@ -1219,12 +1358,17 @@ static void pres_task(void* arg) {
         s_redraw                 = false;
         const view_t       view  = s_view;
         const bool         box   = s_box_shown;
-        const bool         lores = !box && view_info(view)->lores_ok && amiga_screen_lores();
+        // (lores also under a video that covers the view: half the pixels)
+        const view_info_t* vi    = view_info(view);
+        const bool         lores = !box && vi->lores_ok &&
+                                   (amiga_screen_lores() || (fmv && fmv_covers(vi->y0, vi->ystep, vi->lines)));
         view_layout_t      layout;
         view_layout(view, lores, &layout);
 
         const int64_t t0 = esp_timer_get_time();
-        view_render(view, lores, amiga_screen_width(), lores ? amiga_render_line_rgb565_lores : amiga_render_line_rgb565,
+        view_render(view, lores, amiga_screen_width(),
+                    fmv ? (lores ? fmv_line_lores : fmv_line)
+                        : (lores ? amiga_render_line_rgb565_lores : amiga_render_line_rgb565),
                     s_src, s_tmp);
         if (box && xSemaphoreTake(s_box_lock, pdMS_TO_TICKS(5)) == pdTRUE) {
             overlay_put(s_box, s_src, layout.src_w, layout.src_h, 8, 4);
@@ -1542,16 +1686,18 @@ static int  answer(void);
 #ifndef AMIGA_RELEASE
 // Debug builds: /sd/amiga/autorun runs the Amiga without keys, for tests on
 // the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
-// <frame>" and "leave <frame>" (slots 1-3; frames of this run), in order.
+// <frame>", "play <frame>" (the CD32 pad's play button, for 10 frames) and
+// "leave <frame>" (slots 1-3; frames of this run), in order.
 // The start (main.c) takes the last choices without asking.
 #define AUTORUN_STEPS 16
 static struct {
-    char     kind;  // 's', 'l', 'q'
+    char     kind;  // 's', 'l', 'q', 'p'
     int      slot;
     uint32_t frame;
 } s_auto[AUTORUN_STEPS];
 static int     s_auto_n, s_auto_at;
 static bool    s_auto_busy;
+static uint32_t s_auto_pad_until;
 static int64_t s_auto_t0;
 
 static void autorun_read(void) {
@@ -1566,8 +1712,10 @@ static void autorun_read(void) {
         unsigned frame = 0;
         if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && (word[0] == 's' || word[0] == 'l')) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){word[0], slot - 1, frame};
-        } else if (sscanf(line, "%7s %u", word, &frame) == 2 && word[0] == 'l' && strcmp(word, "leave") == 0) {
+        } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "leave") == 0) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){'q', 0, frame};
+        } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "play") == 0) {
+            s_auto[s_auto_n++] = (typeof(s_auto[0])){'p', 0, frame};
         }
     }
     fclose(f);
@@ -1597,7 +1745,18 @@ static bool autorun_step(void) {
         s_auto_at++;
         return false;
     }
+    if (s_auto_pad_until && s_frames >= s_auto_pad_until) {
+        s_auto_pad_until = 0;
+        amiga_cd32_pad(0);
+    }
     if (s_auto_at >= s_auto_n || s_frames < s_auto[s_auto_at].frame) {
+        return false;
+    }
+    if (s_auto[s_auto_at].kind == 'p') {
+        autorun_log("play");
+        amiga_cd32_pad(AMIGA_CD32_PLAY);
+        s_auto_pad_until = s_frames + 10;
+        s_auto_at++;
         return false;
     }
     if (s_auto[s_auto_at].kind == 'q') {
