@@ -797,11 +797,11 @@ static int      s_cd_index = -1;  // its index in the card's CD images, -1: none
 
 // A Video CD in the drive with the FMV card on: its player shows a black
 // screen until the pad's play button. A notice says so every 30 seconds
-// until the card shows a picture.
+// until the card decodes a picture.
 #define VCD_HINT_FRAMES 1500
 static volatile bool     s_vcd;
 static volatile uint32_t s_vcd_from;    // the frame of the last notice (or of the disc)
-static uint32_t          s_vcd_pictures;  // the card's pictures shown then
+static uint32_t          s_vcd_pictures;  // the card's pictures decoded then
 
 static void vcd_arm(void) {
     uint32_t c[8] = {0};
@@ -809,7 +809,7 @@ static void vcd_arm(void) {
     if (on) {
         fmv_counts(c);
     }
-    s_vcd_pictures = c[1];
+    s_vcd_pictures = c[0];
     s_vcd_from     = s_frames;
     s_vcd          = on;
 }
@@ -822,7 +822,7 @@ static void vcd_hint(void) {
     }
     uint32_t c[8];
     fmv_counts(c);
-    if (c[1] != s_vcd_pictures) {
+    if (c[0] != s_vcd_pictures) {
         s_vcd = false;  // a picture played: the player is known
         return;
     }
