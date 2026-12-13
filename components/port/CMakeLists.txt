@@ -4,7 +4,7 @@
 # The badge side of the app: esp32ami's Amiga (core/esp32ami/components/amiga,
 # patched from the submodule by tools/get-core.sh) on the Tanmatsu's panel,
 # codec, keyboard and USB host, with the in-game menu. stats.c, keys.c,
-# views.c, overlay.c, menu.c, settings.c, drawrate.c, rofiles.c, akiko.c and cdimage.c are
+# views.c, overlay.c, menu.c, settings.c, drawrate.c, rofiles.c, akiko.c, cdimage.c and fmv.c are
 # plain C and also built on the PC (hosttest/).
 idf_component_register(
     SRCS
@@ -26,6 +26,7 @@ idf_component_register(
         prof.c
         akiko.c
         cdimage.c
+        fmv.c
     INCLUDE_DIRS .
     REQUIRES amiga
     PRIV_REQUIRES
@@ -60,3 +61,7 @@ if(NOT AMIGA_RELEASE)
     # crashlog.c keeps the registers of a crash for the next run
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 endif()
+
+# The MPEG decoder (pl_mpeg, in fmv.c) is the badge's limit for a Video CD's
+# 25 pictures a second.
+set_source_files_properties(fmv.c PROPERTIES COMPILE_OPTIONS "-O3")

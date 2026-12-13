@@ -121,7 +121,8 @@ typedef struct {
     volatile int want;              // the next sector the emulator wants (-1: none)
 } ring_t;
 
-static ring_t s_data_ring  = {.bytes = CD_DATA_BYTES};
+static ring_t    s_data_ring  = {.bytes = CD_MODE2_BYTES};  // (a sector after its header)
+static unsigned  s_read_errors;                             // sectors in the disc that did not read
 static ring_t s_audio_ring = {.bytes = CD_AUDIO_BYTES + CD_SUB_BYTES};  // (its subcode after it)
 
 // The subcode of the sectors that started playing, for the lines to send.
@@ -177,6 +178,16 @@ static bool ring_take(ring_t* r, int lsn, uint8_t* dst) {
     return __atomic_load_n(&r->lsn[i], __ATOMIC_ACQUIRE) == lsn;
 }
 
+// A data sector after its header: a MODE2 sector as on the disc; a MODE1
+// sector's user data, with its EDC and ECC as zeros
+static bool read_data(int lsn, uint8_t* p) {
+    if (cd_read_mode2(lsn, p)) {
+        return true;
+    }
+    memset(p + CD_DATA_BYTES, 0, CD_MODE2_BYTES - CD_DATA_BYTES);
+    return cd_read_data(lsn, p);
+}
+
 // The reader: up to `most` sectors from want on into their slots
 static int ring_fill(ring_t* r, bool audio, int most) {
     int want = r->want, done = 0;
@@ -190,8 +201,11 @@ static int ring_fill(ring_t* r, bool audio, int most) {
         }
         __atomic_store_n(&r->lsn[i], -1, __ATOMIC_RELEASE);
         uint8_t* p  = r->buf + (size_t)i * (size_t)r->bytes;
-        bool     ok = audio ? cd_read_audio(lsn, p) : cd_read_data(lsn, p);
+        bool     ok = audio ? cd_read_audio(lsn, p) : read_data(lsn, p);
         if (!ok) {
+            if (lsn < cd_leadout()) {
+                s_read_errors++;                // (for the debug build's log: akiko_debug())
+            }
             break;                              // (past the end, or not data: nothing more ahead)
         }
         if (audio) {
@@ -204,6 +218,12 @@ static int ring_fill(ring_t* r, bool audio, int most) {
         }
     }
     return done;
+}
+
+void akiko_debug(int* data_want, int* audio_want, unsigned* errors) {
+    *data_want  = s_data_ring.want;
+    *audio_want = s_audio_ring.want;
+    *errors     = s_read_errors;
 }
 
 int akiko_service(void) {
@@ -726,14 +746,19 @@ static void read_sector(void) {
     if (!ring_take(&s_data_ring, lsn, raw + 16)) {
         return;                                 // (not read yet, or not a data sector: waits)
     }
-    // the raw sector: its header (sync bytes: a counter), its user data,
-    // EDC/ECC as zeros
+    // the raw sector: its header (sync bytes: a counter), then the sector
+    // as the reader gave it
+    int track = cd_track_of(lsn);
     memset(raw, 0, 16);
     raw[3] = (uint8_t)(ak.sector_counter & 31);
     lsn_msf(lsn, raw + 12, true);
-    raw[15] = 1;
-    memset(raw + 16 + CD_DATA_BYTES, 0, CD_AUDIO_BYTES - 16 - CD_DATA_BYTES);
+    raw[15] = track && cd_track(track)->mode2 ? 2 : 1;
     uint32_t at = ak.data_base + (uint32_t)slot * 4096;
+#ifdef AKIKO_DEBUG
+    fprintf(stderr, "akiko: [%ld] sector %d mode %d slot %d: %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x\n",
+            dbg_lines / 312, lsn, raw[15], slot, raw[16], raw[17], raw[18], raw[19], raw[20], raw[21], raw[22], raw[23],
+            raw[24], raw[25], raw[26], raw[27]);
+#endif
     amiga_dma_write(at, raw, CD_AUDIO_BYTES);
     static const uint8_t zeros[146];
     amiga_dma_write(at + 0xC00, zeros, sizeof(zeros));

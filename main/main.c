@@ -447,11 +447,21 @@ void app_main(void) {
     int       rom_count  = find_files(s_roms, rom_endings);
     const int cd_count   = drop_cue_tracks(&s_cds[1], find_files(&s_cds[1], cd_endings));
     strcpy(s_cds[0], "(none)");
-    // The CD32's extended ROM is not a Kickstart to choose: the first one is the CD32's
+    // The CD32's extended ROM and its FMV card's are not Kickstarts to choose:
+    // the first of each is the CD32's
     for (int i = 0; i < rom_count;) {
         char path[NAME_MAX_LEN + 16];
         snprintf(path, sizeof(path), PORT_DIR "/%.80s", s_roms[i]);
-        if (port_is_cd32_ext(path)) {
+        if (port_is_cd32_fmv(path)) {
+            static bool have_fmv;
+            if (!have_fmv) {
+                port_set_cd32_fmv(path);
+                have_fmv = true;
+                ESP_LOGI(TAG, "the CD32's FMV ROM: %s", path);
+            }
+            memmove(s_roms[i], s_roms[i + 1], (size_t)(rom_count - i - 1) * NAME_MAX_LEN);
+            rom_count--;
+        } else if (port_is_cd32_ext(path)) {
             static bool have_ext;
             if (!have_ext) {
                 port_set_cd32_ext(path);

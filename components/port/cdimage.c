@@ -11,6 +11,7 @@
 #include "cdimage.h"
 
 #include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -18,9 +19,14 @@
 #define MAX_FILES   CD_MAX_TRACKS
 #define CACHE_SECS  16
 
+// A track file is open only while it is read: the badge's SD card has 10
+// files open at most, and a CD has up to 99 tracks, each in a file of its
+// own. OPEN_MAX stay open, the one read longest ago closes for the next.
+#define OPEN_MAX    4
+
 typedef struct {
-    FILE* f;
-    FILE* cdg;                  // its CD+G packs (a .cdg beside it), or NULL
+    char* path;
+    char* cdg;                  // its CD+G packs (a .cdg beside it), or NULL
     long  offset;               // the first sector's byte (a .wav's data chunk)
     int   sectors;
     int   bytes;                // a sector's bytes in the file: 2048 or 2352
@@ -31,6 +37,7 @@ typedef struct {
     int  file;
     int  bytes, skip;           // a sector's bytes in the file, before its user data
     bool audio;
+    bool mode2;                 // (its sectors go to the Amiga whole: cd_read_mode2())
     int  pregap;                // PREGAP: sectors not in the file
     int  index0, index1;        // in the file (index0 -1: none)
     int  base;                  // LSN of the file's sector 0 for this track
@@ -51,6 +58,56 @@ typedef struct {
 static cd_cache_t s_data_cache, s_audio_cache;
 
 static void cdg_forget(void);
+
+static struct {
+    FILE*    f;
+    int      file;              // of s_files
+    bool     cdg;               // its .cdg
+    unsigned used;
+} s_open[OPEN_MAX];
+static unsigned s_open_clock;
+static int      s_errno;
+
+int cd_errno(void) {
+    return s_errno;
+}
+
+static void handles_close(void) {
+    for (int i = 0; i < OPEN_MAX; i++) {
+        if (s_open[i].f) {
+            fclose(s_open[i].f);
+        }
+    }
+    memset(s_open, 0, sizeof(s_open));
+}
+
+// File `file` (or its .cdg) open, or NULL
+static FILE* handle(int file, bool cdg) {
+    int at = 0;
+    for (int i = 0; i < OPEN_MAX; i++) {
+        if (s_open[i].f && s_open[i].file == file && s_open[i].cdg == cdg) {
+            s_open[i].used = ++s_open_clock;
+            return s_open[i].f;
+        }
+        if (!s_open[i].f || (s_open[at].f && s_open[i].used < s_open[at].used)) {
+            at = i;
+        }
+    }
+    const char* path = cdg ? s_files[file].cdg : s_files[file].path;
+    FILE*       f    = path ? fopen(path, "rb") : NULL;
+    if (!f) {
+        s_errno = path ? errno : s_errno;
+        return NULL;
+    }
+    if (s_open[at].f) {
+        fclose(s_open[at].f);
+    }
+    s_open[at].f    = f;
+    s_open[at].file = file;
+    s_open[at].cdg  = cdg;
+    s_open[at].used = ++s_open_clock;
+    return f;
+}
 
 bool cd_is_open(void) {
     return s_ntracks > 0;
@@ -79,13 +136,10 @@ int cd_track_of(int lsn) {
 }
 
 void cd_close(void) {
-    for (int i = 0; i < s_nfiles; i++) {
-        if (s_files[i].f) {
-            fclose(s_files[i].f);
-        }
-        if (s_files[i].cdg) {
-            fclose(s_files[i].cdg);
-        }
+    handles_close();
+    for (int i = 0; i < MAX_FILES; i++) {
+        free(s_files[i].path);
+        free(s_files[i].cdg);
     }
     memset(s_files, 0, sizeof(s_files));
     cdg_forget();
@@ -171,41 +225,47 @@ static const char* word(const char* s, char* out, size_t len) {
 }
 
 // A .cdg beside an audio file: the same name with .cdg (or .CDG) for its end
-static FILE* open_cdg(const char* path) {
+static char* find_cdg(const char* path) {
     char        name[512];
     const char* dot = strrchr(path, '.');
     size_t      n   = dot && !strchr(dot, '/') ? (size_t)(dot - path) : strlen(path);
     if (n > sizeof(name) - 5) {
         return NULL;
     }
-    FILE* f = NULL;
-    for (int i = 0; i < 2 && !f; i++) {
+    for (int i = 0; i < 2; i++) {
         snprintf(name, sizeof(name), "%.*s%s", (int)n, path, i ? ".CDG" : ".cdg");
-        f = fopen(name, "rb");
+        FILE* f = fopen(name, "rb");
+        if (f) {
+            fclose(f);
+            return strdup(name);
+        }
     }
-    return f;
+    return NULL;
 }
 
+// A track file's place and size (it is open again when a sector is read)
 static bool open_file(cd_file_t* cf, const char* path, const char* type) {
-    cf->f = fopen(path, "rb");
-    if (!cf->f) {
+    FILE* f = fopen(path, "rb");
+    if (!f) {
         return false;
     }
-    if (strcasecmp(type, "BINARY") != 0 || strlen(path) < 4 || strcasecmp(path + strlen(path) - 4, ".iso") != 0) {
-        cf->cdg = open_cdg(path);
-    }
     long size = 0;
+    bool ok   = true;
     if (!strcasecmp(type, "WAVE")) {
-        if (!wav_data(cf->f, &cf->offset, &size)) {
-            return false;
-        }
+        ok = wav_data(f, &cf->offset, &size);
     } else {
         cf->offset     = 0;
         cf->big_endian = !strcasecmp(type, "MOTOROLA");
-        if (fseek(cf->f, 0, SEEK_END) != 0) {
-            return false;
-        }
-        size = ftell(cf->f);
+        ok             = fseek(f, 0, SEEK_END) == 0;
+        size           = ok ? ftell(f) : 0;
+    }
+    fclose(f);
+    cf->path = ok ? strdup(path) : NULL;
+    if (!cf->path) {
+        return false;
+    }
+    if (strcasecmp(type, "BINARY") != 0 || strlen(path) < 4 || strcasecmp(path + strlen(path) - 4, ".iso") != 0) {
+        cf->cdg = find_cdg(path);
     }
     cf->sectors = (int)size;  // (bytes: in sectors once a track gives its size)
     return true;
@@ -253,6 +313,7 @@ static bool parse_cue(const char* cue) {
                             !strcasecmp(b, "MODE2/2336") ? 8 : 0;
                 ok        = t->audio || !strcasecmp(b, "MODE1/2048") || !strcasecmp(b, "MODE1/2352") ||
                             !strcasecmp(b, "MODE2/2352") || !strcasecmp(b, "MODE2/2336");
+                t->mode2  = !strncasecmp(b, "MODE2/", 6);
                 pregap    = 0;
             }
         } else if (!strcasecmp(cmd, "PREGAP") && s_ntracks) {
@@ -309,6 +370,7 @@ static bool layout(void) {
         }
         s_tracks[n].start = t->base + t->index1;
         s_tracks[n].audio = t->audio;
+        s_tracks[n].mode2 = t->mode2;
     }
     s_leadout = s_parsed[s_ntracks].base + s_files[s_parsed[s_ntracks].file].sectors;
     return true;
@@ -331,7 +393,7 @@ bool cd_open(const char* path) {
         ok = parse_cue(path);
     }
     ok = ok && layout();
-    s_data_cache.buf  = ok ? malloc(CACHE_SECS * CD_DATA_BYTES) : NULL;
+    s_data_cache.buf  = ok ? malloc(CACHE_SECS * CD_MODE2_BYTES) : NULL;
     s_audio_cache.buf = ok ? malloc(CACHE_SECS * CD_AUDIO_BYTES) : NULL;
     if (!ok || !s_data_cache.buf || !s_audio_cache.buf) {
         cd_close();
@@ -350,8 +412,9 @@ static int region_of(int lsn) {
     return 0;
 }
 
-// File sector lsn - base of track n's file through the cache: its bytes in the file
-static const uint8_t* cached(cd_cache_t* c, int n, int lsn, int user_bytes) {
+// File sector lsn - base of track n's file through the cache: user_bytes of
+// it from byte skip of the sector in the file
+static const uint8_t* cached(cd_cache_t* c, int n, int lsn, int user_bytes, int skip) {
     const cd_parsed_t* t   = &s_parsed[n];
     const cd_file_t*   cf  = &s_files[t->file];
     int                sec = lsn - t->base;
@@ -361,21 +424,26 @@ static const uint8_t* cached(cd_cache_t* c, int n, int lsn, int user_bytes) {
         if (count <= 0) {
             return NULL;
         }
-        // (a data cache keeps the user bytes only: CACHE_SECS x 2048)
-        int per = user_bytes;
+        // (a data cache keeps the user bytes only: CACHE_SECS x 2048, or a
+        // MODE2 track's sectors after their headers)
+        int   per = user_bytes;
+        FILE* f   = handle(t->file, false);
+        if (!f) {
+            return NULL;
+        }
         for (int i = 0; i < count; i++) {
-            long at = cf->offset + (long)(sec + i) * cf->bytes + t->skip;
-            if ((i == 0 || per != cf->bytes) && fseek(cf->f, at, SEEK_SET) != 0) {
+            long at = cf->offset + (long)(sec + i) * cf->bytes + skip;
+            if ((i == 0 || per != cf->bytes) && fseek(f, at, SEEK_SET) != 0) {
                 return NULL;
             }
             if (per == cf->bytes) {
                 // whole sectors in a row: the rest in one read
-                if (fread(c->buf, (size_t)cf->bytes, (size_t)count, cf->f) != (size_t)count) {
+                if (fread(c->buf, (size_t)cf->bytes, (size_t)count, f) != (size_t)count) {
                     return NULL;
                 }
                 break;
             }
-            if (fread(c->buf + i * per, 1, (size_t)per, cf->f) != (size_t)per) {
+            if (fread(c->buf + i * per, 1, (size_t)per, f) != (size_t)per) {
                 return NULL;
             }
         }
@@ -391,11 +459,28 @@ bool cd_read_data(int lsn, uint8_t* dst) {
     if (!n || s_parsed[n].audio) {
         return false;
     }
-    const uint8_t* p = cached(&s_data_cache, n, lsn, CD_DATA_BYTES);
+    // (a MODE2 track's cache holds its sectors from their subheaders on:
+    // the same sectors for cd_read_mode2())
+    const cd_parsed_t* t = &s_parsed[n];
+    const uint8_t*     p = t->mode2 ? cached(&s_data_cache, n, lsn, CD_MODE2_BYTES, t->skip - 8)
+                                    : cached(&s_data_cache, n, lsn, CD_DATA_BYTES, t->skip);
     if (!p) {
         return false;
     }
-    memcpy(dst, p, CD_DATA_BYTES);
+    memcpy(dst, p + (t->mode2 ? 8 : 0), CD_DATA_BYTES);
+    return true;
+}
+
+bool cd_read_mode2(int lsn, uint8_t* dst) {
+    int n = region_of(lsn);
+    if (!n || !s_parsed[n].mode2) {
+        return false;
+    }
+    const uint8_t* p = cached(&s_data_cache, n, lsn, CD_MODE2_BYTES, s_parsed[n].skip - 8);
+    if (!p) {
+        return false;
+    }
+    memcpy(dst, p, CD_MODE2_BYTES);
     return true;
 }
 
@@ -408,7 +493,7 @@ bool cd_read_audio(int lsn, uint8_t* dst) {
         memset(dst, 0, CD_AUDIO_BYTES);     // (a pregap, or a data track: silence)
         return true;
     }
-    const uint8_t* p = cached(&s_audio_cache, n, lsn, CD_AUDIO_BYTES);
+    const uint8_t* p = cached(&s_audio_cache, n, lsn, CD_AUDIO_BYTES, s_parsed[n].skip);
     if (!p) {
         memset(dst, 0, CD_AUDIO_BYTES);
         return true;
@@ -502,8 +587,9 @@ static const uint8_t* cdg_pack(int f, int pack) {
         s_cdg.file  = -1;
         s_cdg.from  = pack;
         s_cdg.count = 0;
-        if (fseek(s_files[f].cdg, (long)pack * CDG_PACK, SEEK_SET) == 0) {
-            s_cdg.count = (int)(fread(s_cdg.buf, CDG_PACK, CDG_CACHE_PACKS + CDG_DELAY, s_files[f].cdg));
+        FILE* packs = handle(f, true);
+        if (packs && fseek(packs, (long)pack * CDG_PACK, SEEK_SET) == 0) {
+            s_cdg.count = (int)(fread(s_cdg.buf, CDG_PACK, CDG_CACHE_PACKS + CDG_DELAY, packs));
         }
         for (int i = 0; i < s_cdg.count; i++) {
             cdg_parity(s_cdg.buf + i * CDG_PACK);

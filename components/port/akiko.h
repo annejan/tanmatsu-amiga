@@ -33,6 +33,10 @@ bool akiko_change(const char* path);
 int  akiko_service(void);
 void akiko_async(bool on);
 
+// For a debug log: the next data and audio sector the CD32 wants (-1: none)
+// and the sectors in the disc that did not read (cd_errno(): why)
+void akiko_debug(int* data_want, int* audio_want, unsigned* errors);
+
 // The NVRAM (24C08, 1 KB): its file, read now and written after each change
 // (NULL: kept in memory only)
 void akiko_nvram_file(const char* path);

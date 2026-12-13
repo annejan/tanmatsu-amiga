@@ -1,0 +1,402 @@
+# (port) the CD32's FMV card: a Zorro II board with its ROM and RAM as memory and its chips in the host (amiga_fmv_t), amiga_screen_line_colour0() for its picture
+diff -ruN -x .git a/esp32ami/components/amiga/amiga.c b/esp32ami/components/amiga/amiga.c
+--- a/esp32ami/components/amiga/amiga.c	2026-12-13 17:24:34.433925484 +0100
++++ b/esp32ami/components/amiga/amiga.c	2026-12-13 18:50:52.492009604 +0100
+@@ -111,6 +111,9 @@
+     if (ami.akiko) {
+         ami.akiko->reset();
+     }
++    if (ami.fmv) {
++        ami.fmv->reset();
++    }
+ }
+ 
+ /* ---- The debugger (emudbg.h) ---- */
+@@ -228,6 +231,10 @@
+     }
+     ami.ext = config->extension && config->ext_rom ? config->ext_rom : NULL;
+     ami.akiko = config->akiko;
++    ami.fmv = config->fmv;
++    if (!mem_fmv_rom(ami.fmv ? ami.fmv->rom : NULL)) {
++        return false;
++    }
+     for (uint32_t i = 0; ami.ext && i < EXT_ROM_SIZE; i += 2) {
+         *(uint16_t *)(ami.ext + i) = (uint16_t)((config->extension[i] << 8) | config->extension[i + 1]);
+     }
+@@ -305,6 +312,9 @@
+     if (ami.akiko) {
+         ami.akiko->reset();
+     }
++    if (ami.fmv) {
++        ami.fmv->reset();
++    }
+     m68k_set_irq(0);
+     mem_cpu_reset();
+     m68k_pulse_reset();
+@@ -333,6 +343,9 @@
+     if (ami.akiko) {
+         ami.akiko->reset();
+     }
++    if (ami.fmv) {
++        ami.fmv->reset();
++    }
+     m68k_set_irq(0);
+     mem_cpu_reset();
+     m68k_pulse_reset();
+@@ -509,6 +522,9 @@
+         if (ami.akiko) {
+             ami.akiko->line();
+         }
++        if (ami.fmv) {
++            ami.fmv->line();
++        }
+     }
+ 
+     /* everything that keeps a time moves back by the frame */
+diff -ruN -x .git a/esp32ami/components/amiga/amiga_internal.h b/esp32ami/components/amiga/amiga_internal.h
+--- a/esp32ami/components/amiga/amiga_internal.h	2026-12-13 17:24:34.421391397 +0100
++++ b/esp32ami/components/amiga/amiga_internal.h	2026-12-13 18:50:52.491937608 +0100
+@@ -119,6 +119,8 @@
+     uint32_t rom_size;
+     uint8_t *ext;                   /* the extension ROM at $E00000 (512 KB), or NULL */
+     const struct amiga_akiko *akiko; /* the CD32's Akiko, or NULL */
++    const struct amiga_fmv *fmv;    /* the CD32's FMV card, or NULL */
++    uint32_t fmv_base;              /* where autoconfig put it (0: not yet) */
+     bool ovl;                       /* the ROM over chip RAM (reads) after reset */
+ 
+     /* Time */
+@@ -475,6 +477,8 @@
+ uint32_t st_hash(const void *p, size_t n, uint32_t h);
+ void amiga_state(ami_state_t *st);      /* amiga.c */
+ void autoconf_state(ami_state_t *st);
++void autoconf_no_fmv(void);
++bool mem_fmv_rom(const uint8_t *rom);   /* mem.c: a copy of the FMV card's ROM (NULL: none) */
+ void cpu_state(ami_state_t *st);        /* cpu_unit.c: Musashi's, then mem_state() */
+ void mem_state(ami_state_t *st);
+ void cia_state(ami_state_t *st);
+diff -ruN -x .git a/esp32ami/components/amiga/audio.c b/esp32ami/components/amiga/audio.c
+--- a/esp32ami/components/amiga/audio.c	2026-12-13 17:24:34.411113632 +0100
++++ b/esp32ami/components/amiga/audio.c	2026-12-13 18:50:52.472803707 +0100
+@@ -251,6 +251,12 @@
+     if (ami.akiko) {
+         ami.akiko->audio(&cd_l, &cd_r);     /* (the CD32's CD sound) */
+     }
++    if (ami.fmv) {
++        int32_t l2 = 0, r2 = 0;
++        ami.fmv->audio(&l2, &r2);           /* (its FMV card's) */
++        cd_l += l2;
++        cd_r += r2;
++    }
+     if (!au.enabled || !s_ring || s_write - s_read >= RING) {
+         return;
+     }
+diff -ruN -x .git a/esp32ami/components/amiga/autoconf.c b/esp32ami/components/amiga/autoconf.c
+--- a/esp32ami/components/amiga/autoconf.c	2026-12-13 17:24:34.386127765 +0100
++++ b/esp32ami/components/amiga/autoconf.c	2026-12-13 18:50:52.472872116 +0100
+@@ -12,7 +12,8 @@
+  * our hard disk board (256 KB with a boot ROM, hdboard.c: there only while
+  * a hard disk is in and the Kickstart has no IDE driver, decided as the
+  * chain gets to it). Commodore's ID for prototypes ($07DB) as the
+- * manufacturer.
++ * manufacturer. Before them the CD32's FMV card (amiga_fmv_t), with the
++ * configuration its ROM begins with: 1 MB, Commodore's own IDs.
+  */
+ #include <string.h>
+ #include "amiga_internal.h"
+@@ -29,6 +30,7 @@
+ 
+ static board_t s_boards[3];
+ static int s_count, s_current;
++static int s_fmv;                   /* the FMV card's place in s_boards (-1: none) */
+ 
+ /* er_Type's size bits for a power of two from 64 KB to 8 MB */
+ static uint8_t size_code(uint32_t size)
+@@ -51,6 +53,18 @@
+     s_count = 0;
+     s_current = 0;
+     ami.fast_base = 0;
++    ami.fmv_base = 0;
++    s_fmv = -1;
++    if (ami.fmv) {
++        /* (the ROM holds the nibbles as the board gives them: logical
++         * byte r's at 4r and 4r + 2, all but byte 0 inverted) */
++        board_t *b = &s_boards[s_count];
++        for (int r = 0; r < 16; r++) {
++            uint8_t v = (uint8_t)((ami.fmv->rom[4 * r] & 0xF0) | ami.fmv->rom[4 * r + 2] >> 4);
++            b->rom[r] = r ? (uint8_t)~v : v;
++        }
++        s_fmv = s_count++;
++    }
+     if (ami.fast_size) {
+         board_t *b = &s_boards[s_count++];
+         b->rom[0] = 0xC0 | 0x20 | size_code(ami.fast_size);    /* Zorro II, into the memory list */
+@@ -71,7 +85,8 @@
+ /* The next board there is (the hard disk board only when wanted) */
+ static void skip_absent(void)
+ {
+-    while (s_current < s_count && s_boards[s_current].rom[1] == PRODUCT_HD && !hdboard_wanted()) {
++    while (s_current < s_count && s_current != s_fmv && s_boards[s_current].rom[1] == PRODUCT_HD &&
++           !hdboard_wanted()) {
+         s_current++;
+     }
+ }
+@@ -98,7 +113,10 @@
+ 
+ static void configured(const board_t *b, uint32_t base)
+ {
+-    if (b->rom[1] == PRODUCT_FAST) {
++    if (b == &s_boards[s_fmv] && s_fmv >= 0) {
++        ami.fmv_base = base;
++        mem_update_map();
++    } else if (b->rom[1] == PRODUCT_FAST) {
+         ami.fast_base = base;
+         mem_update_map();
+     } else if (b->rom[1] == PRODUCT_HD) {
+@@ -141,3 +159,12 @@
+     ST(st, s_count);
+     ST(st, s_current);
+ }
++
++/* (state.c) A state without the FMV card, in a machine with one: no such
++ * board until the next reset
++ */
++void autoconf_no_fmv(void)
++{
++    s_fmv = -1;
++    ami.fmv_base = 0;
++}
+diff -ruN -x .git a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c	2026-12-13 17:24:34.403506649 +0100
++++ b/esp32ami/components/amiga/display.c	2026-12-13 18:51:13.283682078 +0100
+@@ -2389,6 +2389,19 @@
+     return buffer(f, (int)pinned)[row].key;
+ }
+ 
++/* Colour 0 of line y as render() draws it: the colour the line began with */
++uint16_t amiga_screen_line_colour0(int y)
++{
++    int row = y >> 1;
++    if (s.rows == NULL || row < 0 || row >= PIC_LINES) {
++        return 0;
++    }
++    int f = s_weave ? y & 1 : 0;
++    uint32_t pinned = PINNED(__atomic_load_n(&s.state[f], __ATOMIC_ACQUIRE));
++    const row_t *r = &buffer(f, (int)pinned)[row];
++    return r->key && r->pal ? to565(r->pal[0]) : 0;
++}
++
+ /* The debugger's picture, from its task (on the board below the presenter,
+  * on the same core: the presenter may draw in the middle of the debugger's
+  * line, never the other way round). The presenter's frame, or the latest
+diff -ruN -x .git a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-13 17:24:34.428250070 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-13 18:51:13.283370631 +0100
+@@ -68,6 +68,8 @@
+      * above) holds the CD32's own code.
+      */
+     const struct amiga_akiko *akiko;
++    /* The CD32's FMV card (NULL: none) */
++    const struct amiga_fmv *fmv;
+ } amiga_config_t;
+ 
+ /* Akiko's registers and work, in the host (the CD drive, the NVRAM, the
+@@ -94,6 +96,28 @@
+     bool (*state_load)(const uint8_t *buf, size_t len);
+ } amiga_akiko_t;
+ 
++/* The CD32's FMV card (the MPEG module in the expansion bay), in the host:
++ * a Zorro II board of 1 MB. Its ROM (256 KB, the board's first: the
++ * configuration is its first 128 bytes, as the board gives them at
++ * $E80000) and its RAM (512 KB, the board's upper half) are memory here;
++ * the chips between them ($40000-$7FFFF from the board's start: the
++ * control register, the L64111, the CL450) are the host's. Each called on
++ * the emulator's task. Its interrupt is Akiko's (amiga_akiko_interrupt()).
++ */
++typedef struct amiga_fmv {
++    const uint8_t *rom;                     /* 256 KB, as dumped */
++    uint8_t *ram;                           /* 512 KB: its words in the host's order */
++    uint16_t (*read16)(uint32_t offset);    /* from the board's start, even */
++    void (*write16)(uint32_t offset, uint16_t v);
++    void (*line)(void);                     /* at each line's end */
++    void (*audio)(int32_t *l, int32_t *r);  /* its sound, as Akiko's */
++    void (*reset)(void);                    /* a cold or a warm reset */
++    /* For save states, as Akiko's (NULL: the machine can't be saved) */
++    size_t (*state_size)(void);
++    void (*state_save)(uint8_t *buf);
++    bool (*state_load)(const uint8_t *buf, size_t len);
++} amiga_fmv_t;
++
+ /* For Akiko's work: its interrupt (level 2, INTREQ's PORTS bit; set while
+  * it asks), and its DMA to and from memory (chip or fast RAM; elsewhere
+  * nothing). On the emulator's task only.
+@@ -139,6 +163,11 @@
+  * black, nothing recorded)
+  */
+ uint32_t amiga_screen_line_key(int y);
++/* Colour 0 of line y as amiga_render_line_rgb565() draws it (the colour
++ * the line began with): where a genlock shows its own picture, as the
++ * CD32's FMV card does
++ */
++uint16_t amiga_screen_line_colour0(int y);
+ /* (tune) After amiga_screen_signature(): true when every line of the frame
+  * is lores. amiga_render_line_rgb565_lores() then gives a line
+  * AMIGA_SCREEN_WIDTH / 2 pixels wide, each lores pixel once (the other
+diff -ruN -x .git a/esp32ami/components/amiga/mem.c b/esp32ami/components/amiga/mem.c
+--- a/esp32ami/components/amiga/mem.c	2026-12-13 17:24:34.412176435 +0100
++++ b/esp32ami/components/amiga/mem.c	2026-12-13 18:51:18.459836656 +0100
+@@ -364,6 +364,25 @@
+ 
+ static void ic_map_changed(void);
+ 
++/* The FMV card's ROM as memory here keeps it: words in the host's order,
++ * as the Kickstart's working copy (mem_fmv_rom(): from amiga_init())
++ */
++static uint8_t *s_fmv_rom;
++
++bool mem_fmv_rom(const uint8_t *rom)
++{
++    free(s_fmv_rom);
++    s_fmv_rom = NULL;
++    if (!rom) {
++        return true;
++    }
++    s_fmv_rom = ami_malloc(0x40000);
++    for (uint32_t i = 0; s_fmv_rom && i < 0x40000; i += 2) {
++        *(uint16_t *)(s_fmv_rom + i) = (uint16_t)((rom[i] << 8) | rom[i + 1]);
++    }
++    return s_fmv_rom != NULL;
++}
++
+ void mem_update_map(void)
+ {
+     JIT_FLUSH();                        /* (the blocks hold the banks' host pointers) */
+@@ -401,6 +420,13 @@
+     for (uint32_t b = 0; ami.fast_base && b < (ami.fast_size >> 16); b++) {
+         s_m.rmap[(ami.fast_base >> 16) + b] = s_m.wmap[(ami.fast_base >> 16) + b] = ami.fast + (b << 16);
+     }
++    /* (the FMV card: its ROM, the chips' banks through the slow path, its RAM) */
++    for (uint32_t b = 0; ami.fmv && ami.fmv_base && b < 4; b++) {
++        s_m.rmap[(ami.fmv_base >> 16) + b] = s_fmv_rom + (b << 16);
++    }
++    for (uint32_t b = 8; ami.fmv && ami.fmv_base && b < 16; b++) {
++        s_m.rmap[(ami.fmv_base >> 16) + b] = s_m.wmap[(ami.fmv_base >> 16) + b] = ami.fmv->ram + ((b - 8) << 16);
++    }
+     for (uint32_t b = 0; ami.ext && b < (EXT_ROM_SIZE >> 16); b++) {
+         s_m.rmap[0xE0 + b] = ami.ext + (b << 16);
+     }
+@@ -463,6 +489,12 @@
+     return ami.akiko && a >= 0xB80000 && a < 0xB90000;
+ }
+ 
++/* The FMV card's chips: $40000-$7FFFF from its start */
++static inline bool is_fmv(uint32_t a)
++{
++    return ami.fmv_base && a - ami.fmv_base - 0x40000 < 0x40000;
++}
++
+ static inline bool is_rtc(uint32_t a)
+ {
+     return a >= 0xDC0000 && a < 0xDD0000;
+@@ -492,6 +524,9 @@
+     if (is_akiko(a)) {
+         return ami.akiko->read16(a);
+     }
++    if (is_fmv(a)) {
++        return ami.fmv->read16(a - ami.fmv_base);
++    }
+     if (is_custom(a)) {
+         return custom_read(a & 0x1FE);
+     }
+@@ -522,6 +557,10 @@
+     if (is_akiko(a)) {
+         return ami.akiko->read8(a);
+     }
++    if (is_fmv(a)) {
++        uint16_t w = ami.fmv->read16((a - ami.fmv_base) & ~1u);
++        return (a & 1) ? (w & 0xFF) : (w >> 8);
++    }
+     if (is_custom(a)) {
+         uint16_t w = custom_read_addr(a);
+         return (a & 1) ? (w & 0xFF) : (w >> 8);
+@@ -546,6 +585,8 @@
+     io_wait(a);
+     if (is_akiko(a)) {
+         ami.akiko->write16(a, v);
++    } else if (is_fmv(a)) {
++        ami.fmv->write16(a - ami.fmv_base, v);
+     } else if (is_custom(a)) {
+         custom_write(a & 0x1FE, v, ami_now(), false);
+     } else if (is_cia(a)) {
+@@ -570,6 +611,9 @@
+     io_wait(a);
+     if (is_akiko(a)) {
+         ami.akiko->write8(a, v);
++    } else if (is_fmv(a)) {
++        /* (the byte on both halves of the bus) */
++        ami.fmv->write16((a - ami.fmv_base) & ~1u, (uint16_t)((v << 8) | v));
+     } else if (is_custom(a)) {
+         /* the byte on both halves of the bus: a word to the chips */
+         custom_write(a & 0x1FE, (v << 8) | v, ami_now(), false);
+diff -ruN -x .git a/esp32ami/components/amiga/state.c b/esp32ami/components/amiga/state.c
+--- a/esp32ami/components/amiga/state.c	2026-12-13 17:24:34.424957146 +0100
++++ b/esp32ami/components/amiga/state.c	2026-12-13 18:51:13.283455712 +0100
+@@ -192,6 +192,39 @@
+     st->at += n;
+ }
+ 
++/* The FMV card: where autoconfig put it, then its host's state as Akiko's.
++ * A state from a machine without the card has no such section: the card
++ * is then not there until the next reset.
++ */
++static void fmv_state(ami_state_t *st)
++{
++    if (st->load && (st->at + 4 > st->cap || memcmp(st->buf + st->at, "FMVC", 4) != 0)) {
++        autoconf_no_fmv();
++        ami.fmv->reset();
++        return;
++    }
++    st_begin(st, "FMVC");
++    ST(st, ami.fmv_base);
++    uint32_t n = (uint32_t)ami.fmv->state_size();
++    const uint32_t want = n;
++    ST(st, n);
++    if (!st->bad && st->load) {
++        if (n != want || n > st->cap - st->at || !ami.fmv->state_load(st->buf + st->at, n)) {
++            st->bad = true;
++        }
++    } else if (!st->bad && st->buf) {
++        if (n > st->cap - st->at) {
++            st->bad = true;
++        } else {
++            ami.fmv->state_save(st->buf + st->at);
++        }
++    }
++    if (!st->bad) {
++        st->at += n;
++    }
++    st_end(st);
++}
++
+ /* Every unit, in the order a load needs: the memory map's inputs (ami,
+  * the boards, the memory) before the CPU's section rebuilds the map. In
+  * version 3 the RAM is not in a section: a "RAM " tag and its length end
+@@ -200,6 +233,9 @@
+ {
+     st_begin(st, "AMIG"); amiga_state(st); st_end(st);
+     st_begin(st, "ACON"); autoconf_state(st); st_end(st);
++    if (ami.fmv) {
++        fmv_state(st);
++    }
+     if (version == 2) {
+         st_begin(st, "MEMS"); memory_state(st); st_end(st);
+     }
+@@ -245,7 +281,8 @@
+     }
+     /* (the CD32's Akiko: its host has to save it) */
+     return !ami.cpu_running && !hdboard_wanted() &&
+-           (!ami.akiko || (ami.akiko->state_size && ami.akiko->state_save && ami.akiko->state_load));
++           (!ami.akiko || (ami.akiko->state_size && ami.akiko->state_save && ami.akiko->state_load)) &&
++           (!ami.fmv || (ami.fmv->state_size && ami.fmv->state_save && ami.fmv->state_load));
+ }
+ 
+ /* The head into buf (NULL: only counted); with a buf, the header's
