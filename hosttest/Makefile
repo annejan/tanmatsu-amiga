@@ -18,7 +18,8 @@
 #   fix    upstream + ref/hang-fix-original.diff (the hang fixes as written)
 #   pre40  the app's patches before 40 (10, 11, 20, 30, 31), the app's flags
 #   app    core/ with the 68000 fixed (the app up to 0.5.0): patches 10, 11, 20, 30, 31, 40
-#   a12    core/ with the CPU chosen at run time (the app from 0.6.0; HT_MODEL=1200: the A1200)
+#   a12    core/ with the CPU chosen at run time (the app from 0.6.0; HT_MODEL=1200: the A1200;
+#          HT_CD=: the CD32, with the app's akiko.c)
 # The front end (hosttest.c) links the port's views.c, overlay.c, stats.c
 # and rofiles.c (the read-only guard) and PAX for the overlay's text.
 # menutest draws the menu's pages with PAX into build/out.
@@ -64,7 +65,9 @@ $(1)_AMI  := $(2)/esp32ami/components/amiga
 $(1)_M68K := $(2)/esp32emu/components/musashi
 $(1)_INC  := -I$$($(1)_AMI)/include -I$$($(1)_AMI) -I$$($(1)_M68K) -I$$($(1)_M68K)/musashi -I$$($(1)_M68K)/generated -I$(2)/esp32emu/components/emudbg/include
 $(1)_DEFS := $(BASE) $(4)
-$(B)/ht-$(1): $(B)/.trees $$(wildcard $$($(1)_AMI)/*.[ch] $$($(1)_AMI)/include/*.h $$($(1)_M68K)/*.[ch] $$($(1)_M68K)/musashi/*.[ch] $$($(1)_M68K)/generated/*.[ch]) $(HERE)hosttest.c $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(PAX_LIB)
+# (HT_CD32: the app's Akiko and CD reader too)
+$(1)_CD32 := $(if $(findstring HT_CD32,$(4)),$(PORT)/akiko.c $(PORT)/cdimage.c)
+$(B)/ht-$(1): $(B)/.trees $$(wildcard $$($(1)_AMI)/*.[ch] $$($(1)_AMI)/include/*.h $$($(1)_M68K)/*.[ch] $$($(1)_M68K)/musashi/*.[ch] $$($(1)_M68K)/generated/*.[ch]) $(HERE)hosttest.c $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(PAX_LIB) $$($(1)_CD32)
 	mkdir -p $(B)/obj-$(1)
 	set -e; cd $(B)/obj-$(1); \
 	srcs="$$$$(ls $$($(1)_AMI)/*.c | grep -v -e '/jit.c$$$$' -e '/jit_rv.c$$$$' -e '/cpu_unit.c$$$$' $(if $(filter 1,$(3)),-e '/mem.c$$$$'))"; \
@@ -73,7 +76,7 @@ $(B)/ht-$(1): $(B)/.trees $$(wildcard $$($(1)_AMI)/*.[ch] $$($(1)_AMI)/include/*
 	case "$(4)" in *M68K_NO_FPU*) ;; *) srcs="$$$$srcs $$($(1)_M68K)/musashi/softfloat/softfloat.c";; esac; \
 	for s in $$$$srcs $$($(1)_M68K)/musashi/m68kdasm.c $$($(1)_M68K)/m68k_dbg.c $(2)/esp32emu/components/emudbg/emudbg.c; do $(CC) $$($(1)_DEFS) -w $$($(1)_INC) -c $$$$s -o $$$$(basename $$$$s .c).o & done; wait
 	$(CC) $$($(1)_DEFS) $(WARN) -Werror $$($(1)_INC) -I$(PORT) $(PAX_INC) -o $$@ $(HERE)hosttest.c \
-	    $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(B)/obj-$(1)/*.o $(PAX_LIB) \
+	    $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $$($(1)_CD32) $(B)/obj-$(1)/*.o $(PAX_LIB) \
 	    -Wl,--wrap=fopen -Wl,--wrap=remove -Wl,--wrap=rename -lm -lpthread -lz
 endef
 
@@ -83,7 +86,7 @@ $(eval $(call core,fix,$(B)/src-fix,0,))
 $(eval $(call core,pre40,$(B)/src-pre40,1,$(APPDEFS)))
 $(eval $(call core,app,$(PROJ)/core,1,$(APPDEFS) -DHT_STATES))
 # The app's core with the CPU chosen at run time (68000 or the A1200's 68EC020)
-$(eval $(call core,a12,$(PROJ)/core,1,-DM68K_RUNTIME -DHT_STATES))
+$(eval $(call core,a12,$(PROJ)/core,1,-DM68K_RUNTIME -DHT_STATES -DHT_CD32))
 
 $(B)/keystest: $(HERE)keystest.c $(PORT)/keys.c $(PORT)/keys.h
 	mkdir -p $(B)

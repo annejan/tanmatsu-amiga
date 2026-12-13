@@ -1,0 +1,75 @@
+# (port) save states on the CD32: Akiko's state from the host's hooks (state_size, state_save, state_load in amiga_akiko_t) in an AKIK section; a CD32 without them is refused
+diff -ruN -x .git a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-12 22:46:40.811858235 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-13 10:10:04.202465004 +0100
+@@ -85,6 +85,13 @@
+      */
+     void (*audio)(int32_t *l, int32_t *r);
+     void (*reset)(void);                    /* a cold or a warm reset */
++    /* For save states (NULL: the machine can't be saved): the length of
++     * Akiko's state, the state into buf (that long), and a state back from
++     * buf (false: not one of these, the Amiga is then reset)
++     */
++    size_t (*state_size)(void);
++    void (*state_save)(uint8_t *buf);
++    bool (*state_load)(const uint8_t *buf, size_t len);
+ } amiga_akiko_t;
+ 
+ /* For Akiko's work: its interrupt (level 2, INTREQ's PORTS bit; set while
+diff -ruN -x .git a/esp32ami/components/amiga/state.c b/esp32ami/components/amiga/state.c
+--- a/esp32ami/components/amiga/state.c	2026-12-12 22:46:40.812020912 +0100
++++ b/esp32ami/components/amiga/state.c	2026-12-13 10:10:08.588391451 +0100
+@@ -168,6 +168,30 @@
+     return (size_t)ami.chip_size + ami.slow_size + ami.fast_size;
+ }
+ 
++/* Akiko's state (the host's hooks): its length, then its bytes */
++static void akiko_state(ami_state_t *st)
++{
++    uint32_t n = (uint32_t)ami.akiko->state_size();
++    const uint32_t want = n;
++    ST(st, n);
++    if (st->bad) {
++        return;
++    }
++    if (st->load) {
++        if (n != want || n > st->cap - st->at || !ami.akiko->state_load(st->buf + st->at, n)) {
++            st->bad = true;
++            return;
++        }
++    } else if (st->buf) {
++        if (n > st->cap - st->at) {
++            st->bad = true;
++            return;
++        }
++        ami.akiko->state_save(st->buf + st->at);
++    }
++    st->at += n;
++}
++
+ /* Every unit, in the order a load needs: the memory map's inputs (ami,
+  * the boards, the memory) before the CPU's section rebuilds the map. In
+  * version 3 the RAM is not in a section: a "RAM " tag and its length end
+@@ -190,6 +214,10 @@
+     st_begin(st, "INPT"); input_state(st); st_end(st);
+     st_begin(st, "RTC "); rtc_state(st); st_end(st);
+     st_begin(st, "WAIT"); wait_state(st); st_end(st);
++    if (ami.akiko) {
++        /* (the CD32's: Akiko in the host, as a block of its own length) */
++        st_begin(st, "AKIK"); akiko_state(st); st_end(st);
++    }
+     if (gayle_present()) {
+         /* (the A600's and the A1200's: the machine says it, the same on
+          * the load; the A500's states have no such section) */
+@@ -215,8 +243,9 @@
+             return false;
+         }
+     }
+-    /* (the CD32's Akiko and its CD drive: no state yet) */
+-    return !ami.cpu_running && !hdboard_wanted() && !ami.akiko;
++    /* (the CD32's Akiko: its host has to save it) */
++    return !ami.cpu_running && !hdboard_wanted() &&
++           (!ami.akiko || (ami.akiko->state_size && ami.akiko->state_save && ami.akiko->state_load));
+ }
+ 
+ /* The head into buf (NULL: only counted); with a buf, the header's

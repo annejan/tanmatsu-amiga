@@ -542,7 +542,7 @@ static bool start_machine(int memory) {
 // when the state needs another Kickstart or memory.
 
 #define STATE_MAGIC   "A500STAT"
-#define STATE_VERSION 2   // (1: the core's state of version 2 in one piece; still loaded)
+#define STATE_VERSION 3   // (1: the core's state of version 2 in one piece; 2: no cd; both still loaded)
 #define STATE_RAM_ALIGN 4096
 
 typedef struct {
@@ -556,10 +556,14 @@ typedef struct {
     // ram_at (a multiple of STATE_RAM_ALIGN), then the RAM (amiga_state_ram()),
     // written from and read into the Amiga's memory: no buffer for it
     uint32_t ram_at;
+    // Version 3: the CD32's disc ("": none, or not a CD32)
+    char cd[256];
 } port_state_t;
 #define STATE_HEADER_V1 offsetof(port_state_t, ram_at)
+#define STATE_HEADER_V2 offsetof(port_state_t, cd)
 
 static uint8_t* s_state;  // the file's bytes (PSRAM, kept)
+static char     s_cd[256]; // the CD32's disc in the drive ("": none)
 static size_t   s_state_cap;
 
 // Aligned to PSRAM's cache line (128 bytes: the P4's L2 line is 64 or
@@ -593,11 +597,14 @@ static bool file_io(int fd, uint8_t* buf, size_t n, bool out) {
     return true;
 }
 
-// The file of slot `slot` for the disk now in DF0:
+// The file of slot `slot` for the disk now in DF0 (the CD32: its CD):
 static void state_path(int slot, char* path, size_t len) {
     char        name[64];
     const char* disk = s_df[0] >= 0 ? disk_name(s_df[0]) : "no-disk";
-    snprintf(name, sizeof(name), "%s", disk);
+    if (port_memory[s_memory].model == 32) {
+        disk = s_cd[0] ? base_name(s_cd) : "no-cd";
+    }
+    snprintf(name, sizeof(name), "%.63s", disk);
     char* dot = strrchr(name, '.');
     if (dot != NULL && dot != name) {
         *dot = '\0';
@@ -633,6 +640,9 @@ static bool save_state(int slot, char* why, size_t len) {
     snprintf(h.kick, sizeof(h.kick), "%s", s_conf->kicks[s_kick_index]);
     for (int d = 0; d < 2; d++) {
         snprintf(h.df[d], sizeof(h.df[d]), "%s", amiga_floppy_path(d) ? amiga_floppy_path(d) : "");
+    }
+    if (port_memory[s_memory].model == 32) {
+        snprintf(h.cd, sizeof(h.cd), "%s", s_cd);
     }
     const size_t head = amiga_state_save(s_state + sizeof(h), s_state_cap - sizeof(h) - STATE_RAM_ALIGN);
     if (head == 0) {
@@ -705,10 +715,11 @@ static bool load_state(int slot, char* why, size_t len) {
     if (ok && h.version == 1) {
         ok   = h.core_len == n - at;
         head = n;
-    } else if (ok && h.version == STATE_VERSION) {
-        ok   = file_io(fd, (uint8_t*)&h + at, sizeof(h) - at, false) && h.ram_at >= sizeof(h) && h.ram_at <= n &&
+    } else if (ok && (h.version == 2 || h.version == STATE_VERSION)) {
+        const size_t hl = h.version == 2 ? STATE_HEADER_V2 : sizeof(h);
+        ok   = file_io(fd, (uint8_t*)&h + at, hl - at, false) && h.ram_at >= hl && h.ram_at <= n &&
              h.core_len >= n - h.ram_at;
-        at   = sizeof(h);
+        at   = hl;
         head = h.ram_at;
     } else {
         ok = false;
@@ -725,7 +736,7 @@ static bool load_state(int slot, char* why, size_t len) {
     // (version 2: the core's head and its length; the RAM is read later)
     const uint8_t* core     = s_state + at;
     size_t         core_len = h.version == 1 ? h.core_len : 0;
-    if (ok && h.version == STATE_VERSION) {
+    if (ok && h.version >= 2) {
         core_len = amiga_state_head(core, head - at, h.core_len);
         ok       = core_len > 0 && core_len <= head - at && h.core_len - core_len == n - h.ram_at;
     }
@@ -734,8 +745,9 @@ static bool load_state(int slot, char* why, size_t len) {
         snprintf(why, len, "Slot %d: not a state of this version.", slot + 1);
         return false;
     }
-    // The machine it needs, and its disks, before anything changes
-    const int memory = port_memory_find(m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
+    // The machine it needs, and its disks, before anything changes (the
+    // CD32: the A1200 with the extended ROM)
+    const int memory = port_memory_find(m.ext ? 32 : m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
                                         (int)(m.slow_size / 1024), (int)(m.fast_size / 1024));
     int       kick   = -1;
     for (int i = 0; i < s_conf->kick_count; i++) {
@@ -754,6 +766,12 @@ static bool load_state(int slot, char* why, size_t len) {
             snprintf(why, len, "DF%d: %.24s is not on the card.", d, base_name(h.df[d]));
             return false;
         }
+    }
+    // The CD32's disc: the one in its drive now (this run's)
+    h.cd[sizeof(h.cd) - 1] = '\0';
+    if (m.ext && strcmp(h.cd, s_cd) != 0) {
+        snprintf(why, len, "It needs the CD %.36s.", h.cd[0] ? base_name(h.cd) : "(none)");
+        return false;
     }
     if (kick != s_kick_index || memory != s_memory) {
         char msg[160];
@@ -1593,7 +1611,6 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
-    m->cd32   = port_memory[s_memory].model == 32;
     m->view    = s_view;
     m->crt     = s_crt;
     m->draw    = s_draw;
@@ -1689,7 +1706,6 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 if (got == ANSWER_OK) {
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->cd32  = port_memory[s_memory].model == 32;
                     make_header();
                     notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
                     open = false;
@@ -1779,7 +1795,6 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                         m->df[1]  = s_df[1];
                         m->kick   = s_kick_index;
                         m->memory = s_memory;
-                        m->cd32  = port_memory[s_memory].model == 32;
                         make_header();
                     }
                     notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
@@ -1789,7 +1804,6 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     // (a load may have started the Amiga again before it failed)
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->cd32  = port_memory[s_memory].model == 32;
                 } else {
                     menu_note(m, "The Amiga does not answer.");
                 }
@@ -1869,6 +1883,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     if (c->cd && !akiko_insert(c->cd)) {
         ESP_LOGW(TAG, "CD: cannot use %s", c->cd);
     } else if (c->cd) {
+        snprintf(s_cd, sizeof(s_cd), "%s", c->cd);
         akiko_async(true);
         if (xTaskCreatePinnedToCore(cd_task, "ami-cd", 4096, NULL, 6, NULL, 0) != pdPASS) {
             akiko_async(false);
