@@ -46,7 +46,7 @@ void rofiles_adf_writable(bool on) {
 }
 
 static bool guarded(const char* path) {
-    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".rp9", ".rom", ".zip", ".a500", ".cue", ".iso", ".wav"};
+    static const char* const endings[] = {".adf", ".adz", ".dms", ".ipf", ".rp9", ".rom", ".zip", ".a500", ".cue", ".iso", ".wav", ".cdg"};
     if (path == NULL) {
         return false;
     }
