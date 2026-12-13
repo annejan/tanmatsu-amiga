@@ -92,6 +92,15 @@ Kickstart that fits it, then the CD or the disks. On the PC the frames
 after a load are the same as without the save, on the A500 and on the
 A1200 with 0, 4 and 8 MB of fast RAM (Workbench 3.1 and four AGA demos).
 
+Version 0.11.0 has save states on the CD32 (patch 51). A state holds
+Akiko, the CD drive and where its music plays; the NVRAM is not in it, so
+the games' saves stay as they are. The slots are those of the CD, and a
+state loads only with the same CD in the drive. On the PC, Pinball
+Fantasies saved every 250 frames (35 states, most with its CD music
+playing) gives the same picture and sound after each load as without
+it. On the badge a state is 2.5 MB: it saves in 0.7 to 1.9 seconds and
+loads in 0.33 seconds.
+
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
 45), and the wait loops' check reads the registers directly (patch 46).
