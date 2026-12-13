@@ -82,6 +82,16 @@ or `.adz` now puts that disk back in an empty drive. On the badge (debug
 build) the same two boot blocks pass: the sector lands in the `.adf` on
 the SD card, and the Amiga reads right and fire in port 1 from the keys.
 
+Version 0.10.0 has save states on the A1200 (patch 50), with its 68EC020's
+cache, the AGA registers and up to 8 MB of fast RAM. The RAM goes straight
+from memory to the file and back, so a big state needs no buffer: on the
+badge an A1200 with 8 MB of fast RAM saves in 3.4 seconds (10.6 MB) and
+loads in 1.1 seconds. States of 0.9.0 and before still load. The CD32 has
+no save states yet. The start now asks for the machine first, then a
+Kickstart that fits it, then the CD or the disks. On the PC the frames
+after a load are the same as without the save, on the A500 and on the
+A1200 with 0, 4 and 8 MB of fast RAM (Workbench 3.1 and four AGA demos).
+
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
 45), and the wait loops' check reads the registers directly (patch 46).
