@@ -124,10 +124,35 @@ typedef struct {
 static ring_t s_data_ring  = {.bytes = CD_DATA_BYTES};
 static ring_t s_audio_ring = {.bytes = CD_AUDIO_BYTES + CD_SUB_BYTES};  // (its subcode after it)
 
-// The subcode of the sector that started playing, for the next line to
-// send (not in a save state: a load misses one sector's subcode at most)
-static uint8_t s_sub[CD_SUB_BYTES];
-static int     s_sub_lsn = -1;
+// The subcode of the sectors that started playing, for the lines to send.
+// They wait here while the music plays but the program has not turned the
+// subcode DMA on yet: the CD32's player does that just after the first
+// sector, which holds the first CD+G packs of a track. The player also
+// drops the first 8 packs it gets, so where the music starts (or jumps),
+// SUB_LEAD sectors without CD+G go first: a real drive reads from a little
+// before the place too. (Not in a save state: a load misses these few
+// sectors' subcode at most.)
+#define SUB_QUEUE 8
+#define SUB_LEAD  3
+#define SUB_GAP   32                // lines between two sectors' subcode
+static uint8_t s_sub[SUB_QUEUE][CD_SUB_BYTES];
+static int     s_sub_lsn[SUB_QUEUE];
+static int     s_sub_first, s_sub_count, s_sub_wait;
+static int     s_sub_next = -1;     // the sector after the last one queued
+
+static void queue_subcode(int lsn, const uint8_t* rw) {
+    if (s_sub_count == SUB_QUEUE) {             // (the oldest goes)
+        s_sub_first = (s_sub_first + 1) % SUB_QUEUE;
+        s_sub_count--;
+    }
+    int at = (s_sub_first + s_sub_count++) % SUB_QUEUE;
+    if (rw) {
+        memcpy(s_sub[at], rw, CD_SUB_BYTES);
+    } else {
+        memset(s_sub[at], 0, CD_SUB_BYTES);
+    }
+    s_sub_lsn[at] = lsn;
+}
 static bool   s_async;              // akiko_service() runs on its own
 
 static bool ring_alloc(ring_t* r) {
@@ -943,7 +968,7 @@ static void akiko_write16(uint32_t a, uint16_t v) {
 // A sector's subcode into the double buffer at base + $100 (as WinUAE: the
 // 96 symbols, then $FFFF0000; the offset register says which half): R-W
 // from the .cdg, Q made here (the track, index 1, the times, its CRC)
-static void send_subcode(int lsn) {
+static void send_subcode(int lsn, const uint8_t* rw) {
     uint8_t q[12], out[CD_SUB_BYTES + 4];
     int     track = cd_track_of(lsn);
     q[0]          = 0x01;                       // audio, ADR 1: the position
@@ -962,7 +987,7 @@ static void send_subcode(int lsn) {
     q[10] = (uint8_t)(~crc >> 8);
     q[11] = (uint8_t)~crc;
     for (int i = 0; i < CD_SUB_BYTES; i++) {
-        out[i] = (uint8_t)((s_sub[i] & 0x3F) | ((q[i / 8] >> (7 - i % 8)) & 1) << 6);
+        out[i] = (uint8_t)((rw[i] & 0x3F) | ((q[i / 8] >> (7 - i % 8)) & 1) << 6);
     }
     out[96] = out[97] = 0xFF;
     out[98] = out[99] = 0x00;
@@ -973,11 +998,17 @@ static void send_subcode(int lsn) {
 }
 
 static void akiko_line(void) {
-    if (s_sub_lsn >= 0) {
-        if ((ak.flags & FLAG_SUBCODE) && ak.playing) {
-            send_subcode(s_sub_lsn);
-        }
-        s_sub_lsn = -1;
+    if (s_sub_wait > 0) {
+        s_sub_wait--;
+    }
+    if (!ak.playing) {
+        s_sub_count = 0;
+        s_sub_next  = -1;
+    } else if (s_sub_count && !s_sub_wait && (ak.flags & FLAG_SUBCODE)) {
+        send_subcode(s_sub_lsn[s_sub_first], s_sub[s_sub_first]);
+        s_sub_first = (s_sub_first + 1) % SUB_QUEUE;
+        s_sub_count--;
+        s_sub_wait = SUB_GAP;
     }
     bool tick = false;
     ak.sector_acc += 75 * (ak.speed ? ak.speed : 1);
@@ -1021,8 +1052,14 @@ static void akiko_audio(int32_t* l, int32_t* r) {
             memset(sector, 0, sizeof(sector));  // (not read in time: silence)
         }
         memcpy(ak.audio_buf, sector, CD_AUDIO_BYTES);
-        memcpy(s_sub, sector + CD_AUDIO_BYTES, CD_SUB_BYTES);
-        s_sub_lsn        = ak.play_at;          // (sent at the next line)
+        // its subcode: sent by the next lines
+        if (ak.play_at != s_sub_next) {
+            for (int i = SUB_LEAD; i > 0; i--) {
+                queue_subcode(ak.play_at - i, NULL);
+            }
+        }
+        queue_subcode(ak.play_at, sector + CD_AUDIO_BYTES);
+        s_sub_next       = ak.play_at + 1;
         ak.audio_buf_lsn = ak.play_at;
     }
     const uint8_t* p = ak.audio_buf + ak.sample * 4;
@@ -1050,7 +1087,8 @@ static void akiko_reset(void) {
     s_c2p_write              = 0;
     s_c2p_read               = -1;
     s_data_ring.want = s_audio_ring.want = -1;
-    s_sub_lsn                            = -1;
+    s_sub_count = s_sub_wait = 0;
+    s_sub_next                           = -1;
 }
 
 // ---- Save states ----
