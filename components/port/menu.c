@@ -363,7 +363,7 @@ static const char* help(const menu_t* m, int item) {
         case MENU_ITEM_BACK: return "The Amiga goes on where it stopped.";
         case MENU_ITEM_DF0: return "Enter: another disk, or eject. logo+N: next.";
         case MENU_ITEM_DF1: return "Enter: another disk, or eject.";
-        case MENU_ITEM_FD_WRITE: return "On: .adf and .adz are written. Keep a copy!";
+        case MENU_ITEM_FD_WRITE: return "On: disk images are written. Keep a copy!";
         case MENU_ITEM_HD: return "Written at once: keep a copy of the .hdf!";
         case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";

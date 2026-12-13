@@ -448,10 +448,10 @@ static volatile bool s_ports_changed;
 // With "FD writes" off the image goes in only when the drive reports it
 // write protected: the link's guard (rofiles.c) refuses to open an image
 // for writing, so esp32ami opens it read-only and protects the disk.
-// Anything else is taken out again. With it on, an .adf or .adz opens
+// Anything else is taken out again. With it on, an .adf, .adz or .dms opens
 // writable; esp32ami keeps the written tracks in memory, and
-// flush_floppies() and an eject write them to the file (a .adz packed
-// again as a whole, patch 52). A .dms stays protected.
+// flush_floppies() and an eject write them to the file (a .adz or .dms
+// packed again as a whole, patches 52 and 53).
 static bool insert_disk(int drive, const char* path) {
     if (!amiga_floppy_insert(drive, path)) {
         ESP_LOGW(TAG, "DF%d: cannot use %s", drive, path);
@@ -467,7 +467,7 @@ static bool insert_disk(int drive, const char* path) {
     return true;
 }
 
-// ---- .adz disks: packed again in a task of their own (patch 52) ----
+// ---- .adz and .dms disks: packed again in a task of their own (patches 52, 53) ----
 //
 // Packing a whole .adz again takes about 1.4 s; in the emulation task the
 // Amiga stood still for that long. The flush now gives adz_writer() a copy

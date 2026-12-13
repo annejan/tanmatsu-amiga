@@ -1,0 +1,253 @@
+# (port) a written .dms goes back to its file: dms_pack() writes the old file's header (new sizes, mode, CRC) and its banner and FILE_ID.DIZ as they were, then the 80 tracks packed with RLE (the simple mode; a track RLE does not make smaller stored), through the .new file as a .adz; a .dms opens writable when the file does
+diff -ruN -x .git a/esp32ami/components/amiga/dms.c b/esp32ami/components/amiga/dms.c
+--- a/esp32ami/components/amiga/dms.c	2026-12-13 14:39:48.755994496 +0100
++++ b/esp32ami/components/amiga/dms.c	2026-12-13 15:22:38.031546100 +0100
+@@ -1012,3 +1012,128 @@
+     text = NULL;
+     return ok && tracks > 0;
+ }
++
++
++/* ---- (port) packing a written disk again: RLE ("simple") ---- */
++
++static void put16(UCHAR *p, USHORT v)
++{
++    p[0] = (UCHAR)(v >> 8);
++    p[1] = (UCHAR)v;
++}
++
++static void put32(UCHAR *p, ULONG v)
++{
++    p[0] = (UCHAR)(v >> 24);
++    p[1] = (UCHAR)(v >> 16);
++    p[2] = (UCHAR)(v >> 8);
++    p[3] = (UCHAR)v;
++}
++
++/* The opposite of Unpack_RLE(): a run of 4 or more (of 0x90: 2 or more)
++ * becomes 0x90 n byte (n up to 254), or 0x90 0xff byte n16; a single
++ * 0x90 becomes 0x90 0x00. out needs 2 * len bytes. */
++static ULONG pack_rle(const UCHAR *in, ULONG len, UCHAR *out)
++{
++    ULONG o = 0;
++    for (ULONG i = 0; i < len;) {
++        UCHAR a = in[i];
++        ULONG n = 1;
++        while (i + n < len && in[i + n] == a && n < 0xffff) {
++            n++;
++        }
++        if (n >= 4 || (a == 0x90 && n >= 2)) {
++            out[o++] = 0x90;
++            if (n < 255) {
++                out[o++] = (UCHAR)n;
++                out[o++] = a;
++            } else {
++                out[o++] = 0xff;
++                out[o++] = a;
++                out[o++] = (UCHAR)(n >> 8);
++                out[o++] = (UCHAR)n;
++            }
++        } else {
++            for (ULONG k = 0; k < n; k++) {
++                out[o++] = a;
++                if (a == 0x90) {
++                    out[o++] = 0;
++                }
++            }
++        }
++        i += n;
++    }
++    return o;
++}
++
++static bool put_track(FILE *f, USHORT number, const UCHAR *data, USHORT unpklen, UCHAR *buf, ULONG *packed)
++{
++    UCHAR h[THLEN] = { 'T', 'R' };
++    ULONG n = pack_rle(data, unpklen, buf);
++    UCHAR cmode = 1;
++    if (n >= unpklen) {
++        memcpy(buf, data, unpklen);     /* stored: RLE did not help */
++        n = unpklen;
++        cmode = 0;
++    }
++    put16(h + 2, number);
++    put16(h + 6, (USHORT)n);
++    put16(h + 8, (USHORT)n);
++    put16(h + 10, unpklen);
++    h[12] = 0;
++    h[13] = cmode;
++    put16(h + 14, Calc_CheckSum((UCHAR *)data, unpklen));
++    put16(h + 16, CreateCRC(buf, n));
++    put16(h + 18, CreateCRC(h, THLEN - 2));
++    *packed += n;
++    return fwrite(h, 1, THLEN, f) == THLEN && fwrite(buf, 1, n, f) == n;
++}
++
++bool dms_pack(const uint8_t *old, uint32_t old_len, const uint8_t *image, uint32_t size, FILE *f)
++{
++    if (dms_disk_size(old, old_len) != size) {
++        return false;
++    }
++    const USHORT tracklen = (USHORT)(size / 80);
++    UCHAR head[HEADLEN];
++    memcpy(head, old, HEADLEN);
++    UCHAR *buf = malloc(2 * (ULONG)tracklen + 16);
++    if (!buf || fwrite(head, 1, HEADLEN, f) != HEADLEN) {
++        free(buf);
++        return false;
++    }
++    ULONG packed = 0;
++    bool ok = true;
++    /* The old file's banner, FILE_ID.DIZ and fake boot blocks, as they
++     * were (dms_unpack() skips them), then the disk's 80 tracks */
++    for (uint32_t pos = HEADLEN; ok && pos + THLEN <= old_len;) {
++        const UCHAR *h = old + pos;
++        if (h[0] != 'T' || h[1] != 'R') {
++            break;
++        }
++        USHORT number = be16(h + 2), pklen1 = be16(h + 6), unpklen = be16(h + 10);
++        if (pklen1 > old_len - pos - THLEN) {
++            break;
++        }
++        if (number >= 80 || unpklen <= 2048) {
++            ok = fwrite(h, 1, THLEN + (size_t)pklen1, f) == THLEN + (size_t)pklen1;
++            packed += pklen1;
++        }
++        pos += THLEN + pklen1;
++    }
++    for (USHORT t = 0; ok && t < 80; t++) {
++        ok = put_track(f, t, image + (ULONG)t * tracklen, tracklen, buf, &packed);
++    }
++    free(buf);
++    if (!ok) {
++        return false;
++    }
++    /* The header: tracks 0 to 79, the sizes, the mode, its CRC */
++    put16(head + 16, 0);
++    put16(head + 18, 79);
++    put32(head + 20, packed);
++    put32(head + 24, size);
++    put16(head + 52, 1);
++    put16(head + HEADLEN - 2, CreateCRC(head + 4, HEADLEN - 6));
++    return fseek(f, 0, SEEK_SET) == 0 && fwrite(head, 1, HEADLEN, f) == HEADLEN;
++}
+diff -ruN -x .git a/esp32ami/components/amiga/dms.h b/esp32ami/components/amiga/dms.h
+--- a/esp32ami/components/amiga/dms.h	2026-12-13 14:39:48.756312636 +0100
++++ b/esp32ami/components/amiga/dms.h	2026-12-13 15:22:38.031416646 +0100
+@@ -6,6 +6,7 @@
+ 
+ #include <stdbool.h>
+ #include <stdint.h>
++#include <stdio.h>
+ 
+ /* The size of the disk a DMS file in memory holds (901120, or 1802240
+  * for a high density disk); 0: not a DMS file, or one this cannot unpack
+@@ -15,3 +16,11 @@
+ /* Unpacks the DMS file in[len] into out (dms_disk_size() bytes, cleared
+  * first: a track the file does not hold stays zero). False: a broken file. */
+ bool dms_unpack(const uint8_t *in, uint32_t len, uint8_t *out);
++
++/* (port) A written disk back into a DMS file: the header of the old file
++ * old[old_len] (with the new sizes, mode and CRC), its banner and
++ * FILE_ID.DIZ as they were, and the disk's tracks from image[size] packed
++ * with RLE (the "simple" mode; a track that RLE does not make smaller is
++ * stored). Written to f. False: old is not a DMS file this can unpack, or
++ * f did not take it. */
++bool dms_pack(const uint8_t *old, uint32_t old_len, const uint8_t *image, uint32_t size, FILE *f);
+diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
+--- a/esp32ami/components/amiga/floppy.c	2026-12-13 14:39:48.772486284 +0100
++++ b/esp32ami/components/amiga/floppy.c	2026-12-13 15:22:38.031800389 +0100
+@@ -96,7 +96,7 @@
+     int rp9_disk, rp9_disks;
+     bool fast;                      /* turning 8x as fast (amiga_floppy_insert()) */
+     bool protect;
+-    bool gz;                        /* (port) a .adz: written back packed (write_adz()) */
++    bool gz;                        /* (port) a .adz or .dms: written back packed (amiga_adz_write()) */
+     uint8_t dirty[(EXT_TRACKS + 7) / 8];
+     bool any_dirty;
+ 
+@@ -1041,6 +1041,25 @@
+ #endif
+ }
+ 
++/* (port) A written .dms: the old file read again for its header and
++ * extras (dms_pack()), the new one into o->f */
++static bool dms_write(const char *path, const uint8_t *image, uint32_t size, FILE *out)
++{
++    FILE *f = fopen(path, "rb");
++    if (!f) {
++        return false;
++    }
++    fseek(f, 0, SEEK_END);
++    long len = ftell(f);
++    fseek(f, 0, SEEK_SET);
++    uint8_t *old = len > 0 && len <= EXT_MAX ? ami_malloc_big((size_t)len) : NULL;
++    bool ok = old && fread(old, 1, (size_t)len, f) == (size_t)len;
++    fclose(f);
++    ok = ok && dms_pack(old, (uint32_t)len, image, size, out);
++    free(old);
++    return ok;
++}
++
+ bool amiga_adz_write(const char *path, const uint8_t *image, uint32_t size)
+ {
+     char tmp[300], old[300];
+@@ -1050,6 +1069,15 @@
+     if (!o.f) {
+         return false;
+     }
++    if (has_ext(path, ".dms")) {
++        bool ok = dms_write(path, image, size, o.f);
++        ok = fclose(o.f) == 0 && ok;
++        if (!ok) {
++            remove(tmp);
++            return false;
++        }
++        goto swap;
++    }
+ #ifdef ESP_PLATFORM
+     uint32_t crc = esp_rom_crc32_le(0, image, size);
+ #else
+@@ -1066,6 +1094,7 @@
+         remove(tmp);
+         return false;
+     }
++swap:
+     remove(old);
+     if (rename(path, old) != 0) {
+         remove(tmp);
+@@ -1080,19 +1109,16 @@
+ }
+ 
+ /* (port) A packed disk image, .adz (a gzipped ADF) or .dms, unpacked into
+- * the drive's buffer. A .dms is always write protected (nothing packs it
+- * again); a .adz is written when the file opens for writing, as an ADF,
+- * and a flush packs it again (write_adz()). */
++ * the drive's buffer. It is written when the file opens for writing, as an
++ * ADF, and a flush packs it again (amiga_adz_write(): a .dms with RLE). */
+ static bool load_packed(int drive, const char *path, bool dms)
+ {
+     drive_t *d = &s_drive[drive];
+     bool ro = true;
+-    if (!dms) {
+-        FILE *w = fopen(path, "r+b");
+-        if (w) {
+-            fclose(w);
+-            ro = false;
+-        }
++    FILE *w = fopen(path, "r+b");
++    if (w) {
++        fclose(w);
++        ro = false;
+     }
+     FILE *f = fopen(path, "rb");
+     if (!f) {
+@@ -1130,7 +1156,7 @@
+     if (!take(drive, path, ro)) {
+         return false;
+     }
+-    d->gz = !dms;
++    d->gz = true;
+     return true;
+ }
+ 
