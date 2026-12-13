@@ -16,7 +16,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies seventeen patches to copies of them
+unchanged git submodules. The build applies eighteen patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -218,7 +218,7 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
-Not there: writing to `.adz` and `.dms` images, CD+G and the CD32's video CDs (the FMV card).
+Not there: writing to `.dms` images, CD+G and the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
 ## What you need
@@ -241,10 +241,12 @@ A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 The floppy disks are read only unless the menu's "FD writes" is on (it is
 off at first). Off, the app opens no floppy image for writing, and a
 program that saves to a floppy tells you that the disk is write protected.
-On, the Amiga writes to `.adf` images: the written tracks go to the file
-2 seconds after the last write, when the menu opens, when the disk goes
-out and when you leave. Keep a copy of a disk you write to. `.adz` and
-`.dms` images stay write protected: the app does not pack them again.
+On, the Amiga writes to `.adf` and `.adz` images: the written tracks go to
+the file 2 seconds after the last write, when the menu opens, when the
+disk goes out and when you leave. Keep a copy of a disk you write to. An
+`.adz` is packed again as a whole: the app writes `<disk>.adz.new`, then
+puts it in the old file's place. `.dms` images stay write protected: the
+app does not pack them again.
 Hard disk images are different: the Amiga writes to them unless "HD
 writes" is off.
 
@@ -462,7 +464,7 @@ After the menu closes, the next press opens the menu again.
 |---|---|
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
-| FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf` images (Left and Right). The disks in the drives go in again, writable or protected. |
+| FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf` and `.adz` images (Left and Right). The disks in the drives go in again, writable or protected. |
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
@@ -678,10 +680,11 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `45-display-no-picture-frames.diff` | `amiga_build_picture()`: a frame without a picture takes the planes' pointers only (no words, no hash) and writes no line records; the presenter keeps the last picture. Not with interlace, and not while a program reads CLXDAT (then a collision fetches the words it needs late). The choice holds from line 0 of the next frame. The app makes a picture only in the frames it shows (every 2nd or 4th with the draw rate). | In the race of OutrunAGA core 1 spent about 8 % on the pictures of frames never shown. With `HT_NOPIC=4` the sound and the 68000 are the same in every frame (Desert Dream, A500 and A1200), and each picture made is the same. |
 | `46-wait-registers-direct.diff` | `wait.c` (the wait loops' check) reads the 68k's registers from Musashi's state directly, not through `m68k_get_reg()`'s switch. | About 2 % of core 1 in the A1200's race. The PC checks give the same hashes on every frame. |
 | `47-cd32-akiko.diff` | The CD32: `amiga_config_t.akiko`, the hooks of Akiko at $B80000 (the app's `components/port/akiko.c`: registers, each line, each sample of sound, reset); `amiga_dma_write()`, `amiga_dma_read()` and `amiga_akiko_interrupt()` for its DMA and level 2 interrupt; the CD's sound added to Paula's; no Gayle with Akiko; the CD32 pad (`amiga_cd32_pad()`: pin 5 low, fire as the clock, the buttons on pin 9); `AMI_CD=` and `AMI_NVRAM=` in the PC's host program, with a host program linked with `hosttest/akikohost.c`. | The CD32. Without Akiko the machine is as before: on the PC an A500 and an A1200 run give the same pictures and sound with and without the patch. |
-| `48-floppy-adz-dms.diff` | Floppy images packed as `.adz` (gzip: the ROM's inflater on the badge, zlib on the PC) or `.dms` (`dms.c`: the decoders of xDMS 1.3.2, public domain), unpacked into the drive's buffer when the disk goes in. Such a disk is always write protected. `rp9_inflate_raw()` is the RP9 code's inflater, for `.adz` too. A save state that puts such a disk back in a drive unpacks it too. | `.adz` and `.dms` files without unpacking them on a PC first. An `.adf` loads as before. |
+| `48-floppy-adz-dms.diff` | Floppy images packed as `.adz` (gzip: the ROM's inflater on the badge, zlib on the PC) or `.dms` (`dms.c`: the decoders of xDMS 1.3.2, public domain), unpacked into the drive's buffer when the disk goes in. Such a disk is always write protected (from patch 52 an `.adz` is not). `rp9_inflate_raw()` is the RP9 code's inflater, for `.adz` too. A save state that puts such a disk back in a drive unpacks it too. | `.adz` and `.dms` files without unpacking them on a PC first. An `.adf` loads as before. |
 | `49-port1-joystick.diff` | A joystick in port 1 in place of the mouse (`amiga_port1_joystick()`, `amiga_joystick1()`): JOY0DAT's directions, fire on CIA-A PRA bit 6, the second button on POTGO's DATLY. Not in save states: the app sets it. | The menu's "Port 1": two players, or games that read port 1. With the mouse in port 1 the output is as before. |
 | `50-states-a1200.diff` | Save states on the A1200: Gayle's registers in a section of their own (`gayle_state()`), only when Gayle is there. The CD32 (Akiko, its CD drive) is refused. State version 3: the RAM (chip, slow, fast) comes after the head and is written from and read into the Amiga's memory in place (`amiga_state_ram()`, `amiga_state_head()`, `amiga_state_load()` with a reader), so no buffer holds it. Version 2 states still load. | The menu's States on the A1200, also with 4 or 8 MB fast RAM: with the RAM in a buffer, the badge had no room for those. On the PC, Desert Dream, 9 Fingers, State of the Art and Workbench 3.1 give the same frames after a load as without one, with 0, 4 and 8 MB fast RAM; version 2 states of the A500 and the A1200 load and give the same frames. |
 | `51-states-cd32.diff` | Save states on the CD32: three hooks more in `amiga_akiko_t` (`state_size`, `state_save`, `state_load`), and Akiko's state from them in an `AKIK` section. A CD32 whose host has no such hooks is refused. The app's `akiko.c` saves its registers, the CD drive (the command and result rings, the sector being read, the music being played and the sector in play), the NVRAM's I2C lines, the chunky-to-planar register and where the CD's reader reads ahead; not the NVRAM's bytes. | The menu's States on the CD32. On the PC (`ht-a12` with `HT_CD=`), Pinball Fantasies saved every 250 frames from 250 to 8750, with its CD music playing from frame 1029, gives the same picture and sound in the 300 frames after each of the 35 loads as without the load; the A1200's states load as before. |
+| `52-floppy-adz-write.diff` | A written `.adz` goes back to its file: the image packed again as gzip (deflate with one probe and greedy parsing; the ROM's `tdefl` on the badge, zlib on the PC) into `<disk>.adz.new`, which then takes the old file's place. An `.adz` opens writable when the file does: the app's guard (`rofiles.c`) decides, as for an `.adf`. A `.dms` stays write protected. | The menu's "FD writes" for `.adz` disks. On the PC, a boot block that writes a sector gives the same image from an `.adz` (unpacked after the run) as from an `.adf`; the `.adz` passes `gzip -t` and boots again. With "FD writes" off the `.adz` stays as it was, and a `.dms` stays protected with it on. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41

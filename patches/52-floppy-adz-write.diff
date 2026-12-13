@@ -1,0 +1,183 @@
+# (port) a written .adz goes back to its file: the image packed again (gzip, deflate with one probe; the ROM's tdefl on the board, zlib on the host) into <file>.new, which then takes the old file's place. A .adz opens writable when the file does (the port's guard decides, as for an ADF); a .dms stays write protected
+diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
+--- a/esp32ami/components/amiga/floppy.c	2026-12-13 10:26:21.406229831 +0100
++++ b/esp32ami/components/amiga/floppy.c	2026-12-13 14:11:09.050460246 +0100
+@@ -37,6 +37,12 @@
+ #include "jit.h"
+ #include "rp9.h"
+ #include "dms.h"
++#ifdef ESP_PLATFORM
++#include "miniz.h"
++#include "esp_rom_crc.h"
++#else
++#include <zlib.h>
++#endif
+ 
+ #define DRIVES          4
+ #define CYLINDERS       80
+@@ -90,6 +96,7 @@
+     int rp9_disk, rp9_disks;
+     bool fast;                      /* turning 8x as fast (amiga_floppy_insert()) */
+     bool protect;
++    bool gz;                        /* (port) a .adz: written back packed (write_adz()) */
+     uint8_t dirty[(EXT_TRACKS + 7) / 8];
+     bool any_dirty;
+ 
+@@ -776,11 +783,23 @@
+ /* The written tracks back to the file (an extended ADF laid out again:
+  * all of it; it only grows)
+  */
++static bool write_adz(const drive_t *d);
++
+ static void flush_drive(drive_t *d)
+ {
+     if (!d->data || !d->any_dirty || d->protect || !d->path[0]) {
+         return;
+     }
++    if (d->gz) {
++        /* (port) a .adz has no place for a track: the whole image again */
++        if (!write_adz(d)) {
++            AMI_LOGW("%s: cannot write it", d->path);
++        }
++        d->ext_moved = false;
++        memset(d->dirty, 0, sizeof(d->dirty));
++        d->any_dirty = false;
++        return;
++    }
+     FILE *f = fopen(d->path, "r+b");
+     if (f && d->ext && d->ext_moved) {
+         fwrite(d->data, 1, d->size, f);
+@@ -887,6 +906,7 @@
+     snprintf(d->path, sizeof(d->path), "%s", file);
+     snprintf(d->shown, sizeof(d->shown), "%s", file);
+     d->rp9_disks = 0;
++    d->gz = false;
+     d->fast = !d->ext && dos_filesystem(d->data, d->sectors);
+     return true;
+ }
+@@ -960,11 +980,111 @@
+     return true;
+ }
+ 
++/* (port) A written .adz back to the card: the image packed again into a
++ * gzip file (deflate with one probe and greedy parsing: fast, as the
++ * emulation waits for it), as "<file>.new"; then the old file goes to
++ * "<file>.old", the new one to its place, and the old one away. A failure
++ * before the last step leaves the old file as it was. */
++typedef struct {
++    FILE *f;
++    bool ok;
++} adz_out_t;
++
++#ifdef ESP_PLATFORM
++static mz_bool adz_put(const void *buf, int len, void *user)
++{
++    adz_out_t *o = user;
++    o->ok = o->ok && fwrite(buf, 1, (size_t)len, o->f) == (size_t)len;
++    return o->ok;
++}
++#endif
++
++static bool adz_deflate(const uint8_t *data, uint32_t size, adz_out_t *o)
++{
++#ifdef ESP_PLATFORM
++    tdefl_compressor *c = ami_malloc_big(sizeof(tdefl_compressor));
++    if (!c) {
++        return false;
++    }
++    bool ok = tdefl_init(c, adz_put, o, 1 | TDEFL_GREEDY_PARSING_FLAG) == TDEFL_STATUS_OKAY &&
++              tdefl_compress_buffer(c, data, size, TDEFL_FINISH) == TDEFL_STATUS_DONE;
++    free(c);
++    return ok && o->ok;
++#else
++    z_stream z = {0};
++    if (deflateInit2(&z, 1, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
++        return false;
++    }
++    static uint8_t out[16384];
++    z.next_in = (Bytef *)data;
++    z.avail_in = size;
++    int st;
++    do {
++        z.next_out = out;
++        z.avail_out = sizeof(out);
++        st = deflate(&z, Z_FINISH);
++        size_t n = sizeof(out) - z.avail_out;
++        o->ok = o->ok && st != Z_STREAM_ERROR && fwrite(out, 1, n, o->f) == n;
++    } while (o->ok && st != Z_STREAM_END);
++    deflateEnd(&z);
++    return o->ok;
++#endif
++}
++
++static bool write_adz(const drive_t *d)
++{
++    char tmp[sizeof(d->path) + 4], old[sizeof(d->path) + 4];
++    snprintf(tmp, sizeof(tmp), "%s.new", d->path);
++    snprintf(old, sizeof(old), "%s.old", d->path);
++    adz_out_t o = { fopen(tmp, "wb"), true };
++    if (!o.f) {
++        return false;
++    }
++#ifdef ESP_PLATFORM
++    uint32_t crc = esp_rom_crc32_le(0, d->data, d->size);
++#else
++    uint32_t crc = (uint32_t)crc32(0, d->data, d->size);
++#endif
++    /* gzip: no name, no time, deflate, from a Unix system */
++    static const uint8_t head[10] = { 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3 };
++    const uint8_t tail[8] = { (uint8_t)crc, (uint8_t)(crc >> 8), (uint8_t)(crc >> 16), (uint8_t)(crc >> 24),
++                              (uint8_t)d->size, (uint8_t)(d->size >> 8), (uint8_t)(d->size >> 16),
++                              (uint8_t)(d->size >> 24) };
++    o.ok = fwrite(head, 1, sizeof(head), o.f) == sizeof(head);
++    bool ok = o.ok && adz_deflate(d->data, d->size, &o) && fwrite(tail, 1, sizeof(tail), o.f) == sizeof(tail);
++    ok = fclose(o.f) == 0 && ok;
++    if (!ok) {
++        remove(tmp);
++        return false;
++    }
++    remove(old);
++    if (rename(d->path, old) != 0) {
++        remove(tmp);
++        return false;
++    }
++    if (rename(tmp, d->path) != 0) {
++        rename(old, d->path);
++        return false;
++    }
++    remove(old);
++    return true;
++}
++
+ /* (port) A packed disk image, .adz (a gzipped ADF) or .dms, unpacked into
+- * the drive's buffer. Always write protected: nothing packs it again. */
++ * the drive's buffer. A .dms is always write protected (nothing packs it
++ * again); a .adz is written when the file opens for writing, as an ADF,
++ * and a flush packs it again (write_adz()). */
+ static bool load_packed(int drive, const char *path, bool dms)
+ {
+     drive_t *d = &s_drive[drive];
++    bool ro = true;
++    if (!dms) {
++        FILE *w = fopen(path, "r+b");
++        if (w) {
++            fclose(w);
++            ro = false;
++        }
++    }
+     FILE *f = fopen(path, "rb");
+     if (!f) {
+         return false;
+@@ -998,7 +1118,11 @@
+         return false;
+     }
+     d->size = size;
+-    return take(drive, path, true);
++    if (!take(drive, path, ro)) {
++        return false;
++    }
++    d->gz = !dms;
++    return true;
+ }
+ 
+ /* (port) A disk image file of any kind but RP9 into the drive */

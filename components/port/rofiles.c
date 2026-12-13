@@ -8,8 +8,10 @@
 // marks the disk write protected, so it never flushes tracks to it
 // (floppy.c: fopen "r+b", then "rb"). Plain C: the host test links it too.
 //
-// Floppy images (.adf only) may be written while the menu's "FD writes" is
-// on (rofiles_adf_writable()); packed ones (.adz, .dms) never are.
+// Floppy images (.adf and .adz) may be written while the menu's "FD writes"
+// is on (rofiles_adf_writable()): esp32ami packs a written .adz again into
+// "<name>.adz.new" and puts it in the old one's place (patch 52). A .dms
+// never is: nothing packs it again.
 //
 // Hard disk images (.hdf) are guarded only while the menu's "Hard disk
 // writes" is off (rofiles_hdf_writable()): esp32ami then opens the image
@@ -49,7 +51,7 @@ static bool guarded(const char* path) {
         return false;
     }
     const size_t n = strlen(path);
-    if (s_adf_writable && n >= 4 && strcasecmp(path + n - 4, ".adf") == 0) {
+    if (s_adf_writable && n >= 4 && (strcasecmp(path + n - 4, ".adf") == 0 || strcasecmp(path + n - 4, ".adz") == 0)) {
         return false;
     }
     for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
