@@ -99,7 +99,10 @@ state loads only with the same CD in the drive. On the PC, Pinball
 Fantasies saved every 250 frames (35 states, most with its CD music
 playing) gives the same picture and sound after each load as without
 it. On the badge a state is 2.5 MB: it saves in 0.7 to 1.9 seconds and
-loads in 0.33 seconds.
+loads in 0.33 seconds. With the 0.11.0 release build on the badge, a CD32
+game played on correctly after each load, with its picture, its score and
+its CD music, also after a load in a second slot and after a restart of
+the app.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
