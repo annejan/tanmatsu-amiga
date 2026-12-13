@@ -24,6 +24,7 @@
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
+// HT_CDSWAP=<frame>:<.cue> (another disc at that frame, as the menu's CD row; nothing after the colon: none),
 // HT_PAD=<frame>:<joy>:<cd32>[,...] (the pad in port 2: AMIGA_JOY_* and
 // AMIGA_CD32_* bits held for 5 frames from there; CD32 builds),
 // AMI_TIME (the clock's start, for runs that must match),
@@ -430,6 +431,13 @@ int main(int argc, char** argv) {
         if (pad_left > 0 && --pad_left == 0) {
             amiga_joystick(0);
             amiga_cd32_pad(0);
+        }
+        // HT_CDSWAP=<frame>:<.cue>: another disc at that frame, as the menu does
+        const char* swap = getenv("HT_CDSWAP");
+        if (swap && (unsigned)f == (unsigned)strtoul(swap, NULL, 10) && strchr(swap, ':')) {
+            const char* path = strchr(swap, ':') + 1;
+            const bool  ok   = akiko_change(*path ? path : NULL);
+            printf("frame %d: CD %s%s\n", f, *path ? path : "(none)", ok ? "" : ": cannot use it");
         }
 #endif
         if (want(lmb, (unsigned)f)) {

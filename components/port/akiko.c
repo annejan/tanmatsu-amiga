@@ -751,7 +751,24 @@ static void read_sector(void) {
 // the disc came late.
 static bool s_status_told;
 
+// Another disc while the CD32 runs (akiko_change()): the lid is open for
+// CHANGE_LINES, then the disc that waits is in. The drive tells of both, to
+// a cd.device that runs; one that is starting asks by itself.
+#define CHANGE_LINES (312 * 50)
+static int  s_change_wait;          // lines until the lid closes (0: it is closed)
+static bool s_change_disc;          // a disc waits (false: the drive stays empty)
+static bool s_status_due;           // the drive must tell of its disc, or of none
+
+static void lid_tick(void) {
+    if (s_change_wait > 0 && --s_change_wait == 0) {
+        ak.disc = s_change_disc;
+        make_toc();
+        s_status_due = ak.disc && ak.initialized == 2;
+    }
+}
+
 static void handler(bool sector_tick) {
+    lid_tick();
     if (ak.result_len) {
         return;
     }
@@ -767,6 +784,13 @@ static void handler(bool sector_tick) {
         return;
     }
     if (ak.initialized < 2) {
+        return;
+    }
+    if (s_status_due) {
+        ak.result[0] = 0x0A;
+        ak.result[1] = ak.disc ? 0x01 : 0x00;
+        start_return(2);
+        s_status_due = false;
         return;
     }
     if (ak.audio_timeout > 1) {
@@ -1119,6 +1143,7 @@ static void akiko_reset(void) {
     s_data_ring.want = s_audio_ring.want = -1;
     s_sub_count = s_sub_wait = 0;
     s_sub_next                           = -1;
+    s_status_due                         = false;   // (cd.device starts again and asks)
 }
 
 // ---- Save states ----
@@ -1222,12 +1247,33 @@ static bool akiko_state_load(const uint8_t* buf, size_t len) {
     return true;
 }
 
-bool akiko_insert(const char* path) {
+static bool open_disc(const char* path) {
     s_data_ring.want = s_audio_ring.want = -1;
     cd_close();
-    ak.disc = path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
+    return path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
+}
+
+bool akiko_insert(const char* path) {
+    ak.disc       = open_disc(path);
     s_status_told = false;
+    s_change_wait = 0;
+    s_status_due  = false;
     return ak.disc;
+}
+
+bool akiko_change(const char* path) {
+    audio_stop();
+    ak.audio_timeout = 0;
+    ak.toc_counter   = -1;
+    ak.toc_points    = 0;
+    ak.data_at       = -1;
+    s_sub_count      = 0;
+    s_sub_next       = -1;
+    ak.disc          = false;
+    s_change_disc    = open_disc(path);
+    s_change_wait    = s_change_disc ? CHANGE_LINES : 0;
+    s_status_due     = ak.initialized == 2;
+    return !path || s_change_disc;
 }
 
 const amiga_akiko_t* akiko_hooks(void) {

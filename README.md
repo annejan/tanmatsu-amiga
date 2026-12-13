@@ -252,6 +252,11 @@ Akiko sends a played sector's 96 subcode bytes with the subcode interrupt.
 On the PC two karaoke tracks show the same pictures at the same times as
 ffmpeg's CD+G decoder. On the badge the lyrics show.
 
+The menu's CD row changes the disc while the CD32 runs (`akiko_change()`):
+Akiko's drive tells of no disc, and a second later of the new one. On the
+PC, with a karaoke disc in the CD player, another karaoke disc plays with
+its graphics, and Pinball Fantasies put in boots.
+
 Not there: the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
@@ -500,6 +505,7 @@ After the menu closes, the next press opens the menu again.
 |---|---|
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
+| CD (the CD32, in the place of DF0) | Enter shows the CD images and "(none)". The disc changes as through the lid: the drive is empty for a second, then the new disc is in. The CD32's CD player goes on with the new disc; a CD32 that booted from its CD restarts, and a CD32 without a disc boots the one put in. The save states are those of the new CD. |
 | FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf`, `.adz` and `.dms` images (Left and Right). The disks in the drives go in again, writable or protected. |
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |

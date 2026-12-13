@@ -54,7 +54,7 @@ static char s_disk_paths[MAX_FILES][NAME_MAX_LEN + 16];
 static char s_hds[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)"
 static char s_hd_paths[MAX_FILES][NAME_MAX_LEN + 16];
 static char s_cds[MAX_FILES + 1][NAME_MAX_LEN];  // [0]: "(none)"
-static char s_cd_path[NAME_MAX_LEN + 16];
+static char s_cd_paths[MAX_FILES][NAME_MAX_LEN + 16];
 static char s_memory[PORT_MEMORY_COUNT][NAME_MAX_LEN];
 static char s_start[2][NAME_MAX_LEN];
 static char s_message[600];
@@ -490,6 +490,7 @@ void app_main(void) {
     static const char* rom_ptrs[MAX_FILES];
     static const char* disk_ptrs[MAX_FILES];
     static const char* hd_ptrs[MAX_FILES];
+    static const char* cd_ptrs[MAX_FILES];
     for (int i = 0; i < rom_count; i++) {
         snprintf(s_rom_paths[i], sizeof(s_rom_paths[i]), PORT_DIR "/%.80s", s_roms[i]);
         rom_ptrs[i] = s_rom_paths[i];
@@ -685,13 +686,14 @@ void app_main(void) {
     const bool on_cd32 = port_memory[mem].model == 32;
     if (on_cd32) {
         df0 = df1 = hd = -1;
-        if (cd >= 0) {
-            snprintf(s_cd_path, sizeof(s_cd_path), PORT_DIR "/%.80s", s_cds[cd + 1]);
-        }
+    }
+    for (int i = 0; i < cd_count; i++) {
+        snprintf(s_cd_paths[i], sizeof(s_cd_paths[i]), PORT_DIR "/%.80s", s_cds[i + 1]);
+        cd_ptrs[i] = s_cd_paths[i];
     }
     ESP_LOGI(TAG, "starting: %s, DF0 %s, DF1 %s, DH0 %s, CD %s, %s", s_rom_paths[rom],
              df0 >= 0 ? s_disk_paths[df0] : "-", df1 >= 0 ? s_disk_paths[df1] : "-", hd >= 0 ? s_hd_paths[hd] : "-",
-             on_cd32 && cd >= 0 ? s_cd_path : "-", port_memory[mem].name);
+             on_cd32 && cd >= 0 ? s_cd_paths[cd] : "-", port_memory[mem].name);
 #ifndef AMIGA_RELEASE
     sdlog_flush();
 #endif
@@ -709,7 +711,9 @@ void app_main(void) {
         .hd_write   = last.hd_write,
         .fd_write   = last.fd_write,
         .port1_joy  = last.port1_joy,
-        .cd         = on_cd32 && cd >= 0 ? s_cd_path : NULL,
+        .cds        = cd_ptrs,
+        .cd_count   = cd_count,
+        .cd         = on_cd32 ? cd : -1,
         .memory     = mem,
         .view       = find_view(last.view),
         .crt        = last.crt,

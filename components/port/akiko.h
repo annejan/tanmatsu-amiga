@@ -19,6 +19,13 @@ const amiga_akiko_t* akiko_hooks(void);
 // emulator's task waits.
 bool akiko_insert(const char* path);
 
+// Another disc (NULL: none) while the CD32 runs, as through the lid: the
+// drive tells of no disc at once and of the new one a second later. A CD32
+// that booted from its disc restarts itself for that; its CD player goes on
+// with the new disc. False when the image cannot be used: the drive is
+// empty then. Not while akiko_service() runs on another task.
+bool akiko_change(const char* path);
+
 // The CD's reader: reads ahead what the drive will want (a few sectors a
 // call); the sectors read. With akiko_async(true) it is up to the host to
 // call it often (a task of its own: the SD card's time off the emulator's);

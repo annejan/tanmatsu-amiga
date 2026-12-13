@@ -26,6 +26,7 @@ static int page_rows(const menu_t* m) {
         case MENU_PAGE_MEMORY: return m->memory_count;
         case MENU_PAGE_HDS: return 1 + m->hd_count + MENU_NEW_HDS;  // "(none)", the disks, the new ones
         case MENU_PAGE_STATES: return 2 * MENU_SLOTS;  // save in slot 1-3, load from slot 1-3
+        case MENU_PAGE_CDS: return 1 + m->cd_count;  // "(none)", then the CDs
         default: return 0;
     }
 }
@@ -141,6 +142,10 @@ static menu_action_t key_main(menu_t* m, menu_key_t key) {
         case MENU_ITEM_BACK: return act(MENU_DO_CLOSE);
         case MENU_ITEM_DF0:
         case MENU_ITEM_DF1:
+            if (m->cd32 && m->sel == MENU_ITEM_DF0) {
+                to_page(m, MENU_PAGE_CDS, m->cd + 1);
+                return act(MENU_DO_NOTHING);
+            }
             m->drive = m->sel == MENU_ITEM_DF0 ? 0 : 1;
             to_page(m, MENU_PAGE_DISKS, m->df[m->drive] + 1);
             return act(MENU_DO_NOTHING);
@@ -193,6 +198,24 @@ menu_action_t menu_key(menu_t* m, menu_key_t key) {
             if (row == 0 && m->df[drive] < 0) {
                 return act(MENU_DO_NOTHING);  // empty already
             }
+            return a;
+        }
+
+        case MENU_PAGE_CDS: {
+            if (key == MENU_KEY_ESC || key == MENU_KEY_LEFT) {
+                to_page(m, MENU_PAGE_MAIN, MENU_ITEM_DF0);
+                return act(MENU_DO_NOTHING);
+            }
+            if (key != MENU_KEY_ENTER) {
+                return act(MENU_DO_NOTHING);
+            }
+            const int row = m->sel;
+            to_page(m, MENU_PAGE_MAIN, MENU_ITEM_DF0);
+            if (row - 1 == m->cd) {
+                return act(MENU_DO_NOTHING);  // in the drive already
+            }
+            menu_action_t a = act(MENU_DO_CD);
+            a.index         = row - 1;
             return a;
         }
 
@@ -321,6 +344,11 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
     switch ((menu_item_t)item) {
         case MENU_ITEM_DF0:
         case MENU_ITEM_DF1:
+            if (m->cd32 && item == MENU_ITEM_DF0) {
+                *label = "CD:";
+                snprintf(value, len, "%s", name_of(m->cds, m->cd_count, m->cd, "(none)"));
+                break;
+            }
             snprintf(value, len, "%s", name_of(m->disks, m->disk_count, m->df[item - MENU_ITEM_DF0], "(empty)"));
             break;
         case MENU_ITEM_HD: snprintf(value, len, "%s", name_of(m->hds, m->hd_count, m->hd, "(none)")); break;
@@ -361,7 +389,8 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
 static const char* help(const menu_t* m, int item) {
     switch ((menu_item_t)item) {
         case MENU_ITEM_BACK: return "The Amiga goes on where it stopped.";
-        case MENU_ITEM_DF0: return "Enter: another disk, or eject. logo+N: next.";
+        case MENU_ITEM_DF0:
+            return m->cd32 ? "Enter: another CD, or none, as through the lid." : "Enter: another disk, or eject. logo+N: next.";
         case MENU_ITEM_DF1: return "Enter: another disk, or eject.";
         case MENU_ITEM_FD_WRITE: return "On: disk images are written. Keep a copy!";
         case MENU_ITEM_HD: return "Written at once: keep a copy of the .hdf!";
@@ -398,6 +427,7 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         case MENU_PAGE_HDS: snprintf(title, sizeof(title), "Amiga - hard disk"); break;
         case MENU_PAGE_CONFIRM: snprintf(title, sizeof(title), "Amiga - restart?"); break;
         case MENU_PAGE_STATES: snprintf(title, sizeof(title), "Amiga - save states"); break;
+        case MENU_PAGE_CDS: snprintf(title, sizeof(title), "Amiga - CD in the drive"); break;
         default: snprintf(title, sizeof(title), "Amiga - the Amiga waits"); break;
     }
     text(&b, BLUE, LEFT, 9, title, 48);
@@ -444,6 +474,9 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
         } else if (m->page == MENU_PAGE_DISKS) {
             name = i == 0 ? "Eject (no disk)" : m->disks[i - 1];
             now  = i == m->df[m->drive] + 1;
+        } else if (m->page == MENU_PAGE_CDS) {
+            name = i == 0 ? "(none)" : m->cds[i - 1];
+            now  = i == m->cd + 1;
         } else if (m->page == MENU_PAGE_KICKS) {
             name = m->kicks[i];
             now  = i == m->kick;
@@ -501,6 +534,7 @@ void menu_draw(const menu_t* m, uint16_t* pic) {
                        : m->page == MENU_PAGE_HDS    ? hd_line
                        : m->page == MENU_PAGE_STATES ? (m->sel < MENU_SLOTS ? "Saves the Amiga as it is now (over it)."
                                                                             : "The Amiga as saved, its disks back in.")
+                       : m->page == MENU_PAGE_CDS    ? "A CD32 that booted from its CD restarts."
                                                      : "";
     text(&b, m->note[0] ? ORANGE : WHITE, LEFT, NOTE_Y, line, rows > MENU_ROWS ? 36 : 48);
 

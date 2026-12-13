@@ -10,6 +10,9 @@
 //   Back to the Amiga
 //   DF0: <disk>        Enter: a list of the disks, and "Eject"
 //   DF1: <disk>
+//                      (the CD32: "CD: <disc>" in the place of DF0:, with a
+//                      list of the CD images and "(none)": the disc changes
+//                      as through the lid)
 //   Hard disk: <hdf>   Enter: a list of the .hdf files, "(none)" and new
 //                      blank disks; then a question: the Amiga restarts
 //   Hard disk writes   Left and Right: on, or off (the disk is write protected)
@@ -66,6 +69,7 @@ typedef enum {
     MENU_PAGE_HDS,      // "(none)", the hard disks, then a new one of each size
     MENU_PAGE_CONFIRM,  // "the Amiga restarts": Enter or Esc
     MENU_PAGE_STATES,   // "Save state" in slot 1-3, then "Load state" from slot 1-3
+    MENU_PAGE_CDS,      // the CD32: "(none)", then the CD images
 } menu_page_t;
 
 typedef enum {
@@ -96,11 +100,12 @@ typedef enum {
     MENU_DO_FIGURES,  // m->figures changed
     MENU_DO_SAVE,     // save the Amiga in slot `index`
     MENU_DO_LOAD,     // load the Amiga from slot `index`
+    MENU_DO_CD,       // the CD32: CD `index` into the drive (-1: none)
 } menu_do_t;
 
 typedef struct {
     menu_do_t what;
-    int       drive, index;  // MENU_DO_INSERT, MENU_DO_EJECT; MENU_DO_SAVE, MENU_DO_LOAD: the slot
+    int       drive, index;  // MENU_DO_INSERT, MENU_DO_EJECT; MENU_DO_SAVE, MENU_DO_LOAD: the slot; MENU_DO_CD
     int       kick, memory;  // MENU_DO_RESTART
     int       new_mb;        // MENU_DO_HD: a new blank disk of this size (0: index)
 } menu_action_t;
@@ -117,6 +122,8 @@ typedef struct {
     int                memory_count;
     const char* const* views;
     int                view_count;
+    const char* const* cds;  // the CD images (the CD32)
+    int                cd_count;
 
     // How the Amiga is set up now. The menu changes view, draw, volume and
     // figures itself; the caller sets df[], kick and memory when the
@@ -134,6 +141,8 @@ typedef struct {
     int  volume;  // 0 to 100
     bool crt;     // the colours: as a PAL monitor shows them (true) or direct
     bool figures;
+    bool cd32;    // the machine is the CD32: the DF0: row is its CD
+    int  cd;      // index into cds, -1: none
     // The save state slots of the disk in DF0: what each holds ("": empty)
     char slot[MENU_SLOTS][32];
 

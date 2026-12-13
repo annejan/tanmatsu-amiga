@@ -58,7 +58,9 @@ typedef struct {
     int                hd_count;
     int                hd;        // index into hds, -1: none
     bool               hd_write;  // the Amiga may write to it (rofiles_hdf_writable())
-    const char*        cd;        // the CD32's disc (.cue or .iso), or NULL: none
+    const char* const* cds;       // paths of the CD images (.cue or .iso) on the card
+    int                cd_count;
+    int                cd;        // the CD32's disc: index into cds, -1: none
     int                memory;    // index into port_memory
     int                view;      // view_t (views.h)
     bool               crt;       // the colours as a PAL monitor shows them (amiga_set_crt_colours())
