@@ -9,14 +9,15 @@ have PAL, sound, two floppy drives, a hard disk, fast RAM, a joystick on
 the arrow keys and the badge's keyboard as the Amiga's keyboard. The A500,
 the A1200 and the CD32 also have save states. The CD32 is an A1200 with Akiko and a CD drive: it
 plays CD images (`.cue` with `.iso` and `.wav` files, or an `.iso`), with
-their CD music, and has the CD32's pad. The app was called Amiga 500 Plus from 0.3.1 to
+their CD music, and has the CD32's pad. With the ROM of the CD32's FMV card
+it also plays Video CDs and the MPEG clips of CD32 discs. The app was called Amiga 500 Plus from 0.3.1 to
 0.5.0, and Amiga emulator from 0.6.0.
 
 The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies twenty patches to copies of them
+unchanged git submodules. The build applies 21 patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -131,6 +132,15 @@ Gamer cover discs: the CD32 restarts once for them, patch 54), and CD
 images with MODE2 tracks open. On the PC 21 of 23 CD32 discs reach their
 menu or title. On the badge a person changed karaoke discs in the CD
 player, put Pinball Fantasies in (it boots) and took the disc out.
+
+Version 0.15.0 adds the CD32's FMV card (patch 55): with the card's ROM
+on the SD card the CD32 plays Video CDs and the MPEG clips of CD32 discs
+(the demonstration disc's music videos, for example). The app decodes
+the MPEG-1 video and sound itself, on the badge's other core; the P4's
+PPA makes the colours. On the badge a Video CD plays at 25 pictures a
+second with its sound. A CD with 10 or more track files now opens on the
+badge (before, the SD card ran out of open files: Jetstrike, Techno
+Nation, Amiga CD32 Magazine).
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
@@ -269,7 +279,23 @@ one karaoke disc after the other in the CD player (the title of the track
 shows from its first seconds), then Pinball Fantasies, which boots, and
 "(none)", for which the CD32 restarts.
 
-Not there: the CD32's video CDs (the FMV card).
+The FMV card (patch 55, `fmv.c`), after WinUAE's description of it: a
+Zorro II board with its ROM, 512 KB of RAM, the CL450 (MPEG-1 video) and
+the L64111 (MPEG sound). The ROM's driver gives the CL450 the video
+packets and the L64111 the whole stream; the app finds the sound's frames
+in it byte by byte. [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (MIT,
+changed to skip B pictures) decodes both. A picture shows where the
+Amiga's picture has colour 0. On the badge a task on core 0 decodes the
+pictures and a second one the sound. When the decoder is behind, it
+skips B pictures, so the sound keeps its time; under a video that covers
+the view the PPA gets the decoder's YUV picture and makes the colours.
+On the PC a Video CD's picture is right, its sound matches ffmpeg's
+decode of the track with no frame lost, and a state saved during the
+video loads. On the badge (debug build) two Smurfen Video CDs play at 25
+pictures a second with no sound gaps (one drops to 18 to 22 a second for
+some 15 seconds of heavy scenes), and Jetstrike runs from its start into
+the game with its music. The Video CD player shows a black screen until
+the pad's play button (Return): then the film starts.
 Kickstarts for the A3000 and the A4000 are refused.
 
 ## What you need
@@ -284,7 +310,8 @@ folder `/amiga`:
 | `*.adf`, `*.adz`, `*.dms` | Disk images: ADF, ADF packed with gzip (`.adz`) or DMS. The app unpacks `.adz` and `.dms` into memory when the disk goes in. A DMS file with a password does not go in. At most 64 files of each kind. |
 | `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
 | CD32: Kickstart and extended ROM | The CD32's Kickstart 3.1 (40.60), for example `kick-cd32.rom`, and its extended ROM (512 KB, for example `cd32-ext.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. |
-| `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`, and MODE2/2352 or MODE2/2336 tracks as `.bin`: a disc with video tracks opens, but the video does not play), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
+| `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`, and MODE2/2352 or MODE2/2336 tracks as `.bin`: the video of those tracks plays with the FMV card's ROM), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
+| CD32: the FMV card's ROM | The ROM of the CD32's FMV card (256 KB, for example `cd32fmv.rom`), `.rom`: the CD32 then has the card, for Video CDs and the MPEG clips of CD32 discs. The app finds it by its contents and does not list it as a Kickstart. |
 | `*.cdg` | CD+G graphics (karaoke) for an audio track: next to the track's file, with the same name (`song.wav` and `song.cdg`). The CD32's CD player shows them when the track plays. |
 
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
@@ -741,6 +768,7 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `52-floppy-adz-write.diff` | A written `.adz` goes back to its file: the image packed again as gzip (deflate with one probe and greedy parsing; the ROM's `tdefl` on the badge, zlib on the PC) into `<disk>.adz.new`, which then takes the old file's place. The flush does it at once, or gives a copy of the image to the host's writer (`amiga_floppy_adz_writer()`): the app packs it in its task `ami-adz` while the Amiga runs on. An `.adz` opens writable when the file does: the app's guard (`rofiles.c`) decides, as for an `.adf`. A `.dms` stays write protected (until patch 53). | The menu's "FD writes" for `.adz` disks. On the PC, a boot block that writes a sector gives the same image from an `.adz` (unpacked after the run) as from an `.adf`; the `.adz` passes `gzip -t` and boots again. With "FD writes" off the `.adz` stays as it was, and a `.dms` stays protected with it on. |
 | `53-floppy-dms-write.diff` | A written `.dms` goes back to its file, as an `.adz` does (patch 52): `dms_pack()` reads the old file again and writes its header (with the new sizes, mode and CRC), its banner and `FILE_ID.DIZ` as they were, and the disk's 80 tracks packed with RLE (DMS's "simple" mode; a track that RLE does not make smaller is stored). A `.dms` opens writable when the file does. | The menu's "FD writes" for `.dms` disks. On the PC, eight DMS files (packed with the heavy modes, some with a banner) unpack to the same disk after they are packed again; a boot block that writes a sector gives the same image from a `.dms` as from an `.adf`, and with "FD writes" off the `.dms` stays as it was. |
 | `54-reset-akiko.diff` | The CPU's RESET instruction resets Akiko too, as the reset line of a CD32 does. Before, a CD32 that restarted itself (exec's `ColdReboot()`) sent its first drive command to an Akiko whose place in the command ring was still the old one: the drive answered no more. | A CD32 program that restarts the machine gets its CD drive back. On the PC, Pinball Fantasies gives the same 3000 frames and sound. |
+| `55-cd32-fmv.diff` | The CD32's FMV card: `amiga_fmv_t` (its ROM, RAM and registers through the host's hooks, each line, its sound) and `amiga_config_t.fmv`; the board first in the autoconfig chain; its interrupt on level 2 with Akiko's; its sound added to the CD's; an optional "FMVC" section in a save state; `amiga_screen_line_colour0()` for the host's picture. | Video CDs and the MPEG clips of CD32 discs. Without the card the CD32 is as before: Pinball Fantasies gives the same 3000 frames and sound. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
