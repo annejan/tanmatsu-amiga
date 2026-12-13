@@ -1,0 +1,199 @@
+# Changes
+
+The versions of the Amiga emulator for Tanmatsu, the newest first.
+The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
+emulator from 0.6.0.
+
+## 0.15.0
+
+Version 0.15.0 adds the CD32's FMV card (patch 55): with the card's ROM
+on the SD card the CD32 plays Video CDs and the MPEG clips of CD32 discs
+(the demonstration disc's music videos, for example). The app decodes
+the MPEG-1 video and sound itself, on the badge's other core; the P4's
+PPA makes the colours. On the badge a Video CD plays at 25 pictures a
+second with its sound. A CD with 10 or more track files now opens on the
+badge (before, the SD card ran out of open files: Jetstrike, Techno
+Nation, Amiga CD32 Magazine).
+
+## 0.14.0
+
+Version 0.14.0 is for the CD32. A `.cdg` file beside an audio track gives
+the CD32's CD player its CD+G graphics (karaoke). On the CD32 the menu has
+a "CD" row in the place of DF0: it changes the disc while the CD32 runs,
+as through the lid. Discs with the CDTV trademark file boot (most CD32
+Gamer cover discs: the CD32 restarts once for them, patch 54), and CD
+images with MODE2 tracks open. On the PC 21 of 23 CD32 discs reach their
+menu or title. On the badge a person changed karaoke discs in the CD
+player, put Pinball Fantasies in (it boots) and took the disc out.
+
+## 0.13.0
+
+Version 0.13.0 writes to `.dms` disks with "FD writes" on (patch 53), in
+the same way as to `.adz` disks. The app packs a written `.dms` again with
+RLE only, so the file gets bigger (often nearly as big as an `.adf`); its
+banner and `FILE_ID.DIZ` stay as they were. On the badge the packing took
+1.37 seconds in the background task, at 50 frames a second.
+
+## 0.12.0
+
+Version 0.12.0 writes to `.adz` disks with "FD writes" on (patch 52): the
+app packs the written image again and puts it in the old file's place. A
+task of its own on the other core packs it (1.45 seconds on the badge),
+so the Amiga runs on. `.dms` disks stay write protected. In the menu the
+Machine line comes before the Kickstart, as at the start; a machine that
+the Kickstart in use does not fit takes the first Kickstart on the card
+that fits it. The debug build's log no longer runs its long lines
+together. On the badge with the 0.12.0 release build, a person wrote a
+file to a Workbench 3.1 disk as `.adz` and read it back after a restart
+of the app; the start order (machine first) and the menu's Machine line
+(A500 to A1200 and back, each with a Kickstart that fits) worked as
+described.
+
+## 0.11.0
+
+Version 0.11.0 has save states on the CD32 (patch 51). A state holds
+Akiko, the CD drive and where its music plays; the NVRAM is not in it, so
+the games' saves stay as they are. The slots are those of the CD, and a
+state loads only with the same CD in the drive. On the PC, Pinball
+Fantasies saved every 250 frames (35 states, most with its CD music
+playing) gives the same picture and sound after each load as without
+it. On the badge a state is 2.5 MB: it saves in 0.7 to 1.9 seconds and
+loads in 0.33 seconds. With the 0.11.0 release build on the badge, a CD32
+game played on correctly after each load, with its picture, its score and
+its CD music, also after a load in a second slot and after a restart of
+the app.
+
+## 0.10.0
+
+Version 0.10.0 has save states on the A1200 (patch 50), with its 68EC020's
+cache, the AGA registers and up to 8 MB of fast RAM. The RAM goes straight
+from memory to the file and back, so a big state needs no buffer: on the
+badge an A1200 with 8 MB of fast RAM saves in 3.4 seconds (10.6 MB) and
+loads in 1.1 seconds. States of 0.9.0 and before still load. The CD32 has
+no save states in 0.10.0. The start now asks for the machine first, then a
+Kickstart that fits it, then the CD or the disks. On the PC the frames
+after a load are the same as without the save, on the A500 and on the
+A1200 with 0, 4 and 8 MB of fast RAM (Workbench 3.1 and four AGA demos).
+
+## 0.9.0
+
+Version 0.9.0 writes to floppy disks, and puts a joystick in port 1 if you
+want. The menu's "FD writes" (off at first) lets the Amiga write to `.adf`
+images; the written tracks go to the file 2 seconds after the last write,
+when the menu opens, when the disk goes out and when you leave. "Port 1"
+puts a joystick on the badge's keys in port 1 in place of the mouse
+(patch 49), with the USB gamepad in port 2: two players. On the PC a boot
+block writes a sector to the `.adf` with "FD writes" on, and nothing
+changes with it off or on an `.adz`. The Amiga reads the keys' joystick
+in port 1 (JOY0DAT, fire, the second button). A save state with a `.dms`
+or `.adz` now puts that disk back in an empty drive. On the badge (debug
+build) the same two boot blocks pass: the sector lands in the `.adf` on
+the SD card, and the Amiga reads right and fire in port 1 from the keys.
+
+## 0.8.0
+
+Version 0.8.0 reads packed floppy images: `.adz` (an ADF packed with
+gzip) and `.dms` (Disk Masher). The core unpacks them into the drive's
+memory when the disk goes in (patch 48), with no copy on the SD card. The
+DMS decoders are those of xDMS 1.3.2 (public domain). On the PC, 8 demo
+disks from Aminet unpack with correct track checksums, with each of the
+seven DMS modes. A demo gives the same 1500 frames from its `.adf`, `.adz`
+and `.dms`. On the badge (debug build) three demos go in as `.dms` and
+`.adz`, unpack, and run with their picture and sound.
+
+## 0.7.0
+
+Version 0.7.0 adds the **CD32** (experimental). It needs the CD32's
+Kickstart 3.1 (40.60) and its extended ROM (512 KB each). The app's
+Akiko (`components/port/akiko.c`) is the CD drive (commands, the data
+sectors by DMA, the CD music mixed into Paula's sound), the 1 KB NVRAM
+(kept in `/amiga/cd32.nvr`) and the chunky-to-planar register. The CD
+image comes from a `.cue` sheet (`components/port/cdimage.c`), read ahead
+on core 0. The core gets the CD32's pad (seven buttons) and a hook for
+Akiko (patch 47). On the PC the CD32 boots Pinball Fantasies from its
+`.cue`, loads it, plays its CD music and takes the pad's buttons. On the
+badge (debug build) it boots, loads, plays the CD music and runs at
+50 frames a second. The A3000's and A4000's Kickstarts are refused
+now: they have the A1200's version numbers, and the app took them for
+the A1200's. Kickstart 1.2, 2.04 and 2.05 start on the A500 (PC checks).
+
+## 0.6.1
+
+Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
+the draw rate every 2nd or 4th frame) no longer builds a picture (patch
+45), and the wait loops' check reads the registers directly (patch 46).
+The race of OutrunAGA went from 74-89 % to 84-97 %. The pictures, the
+sound and the 68000 are the same as before.
+
+## 0.6.0
+
+Version 0.6.0 adds the Amiga 1200: the 68EC020 at 14 MHz with
+esp32ami's translator (68EC020 code to RISC-V code), the AGA chipset, 2 MB
+of chip RAM and 0, 4 or 8 MB of fast RAM. It needs the A1200's own
+Kickstart: 3.0 (39.106) or 3.1 (40.68). The A1200 is **experimental**:
+on the badge Workbench 3.1 and the title of OutrunAGA (WHDLoad, from the
+hard disk) run at full speed, but its race runs at 86 to 98 % with sound
+gaps. Andromeda's Nexus 7 (AGA) and the WHDLoad demos run on the PC; their
+speed on the badge is not measured yet. See [the status](docs/status.md). The A500 is as before: the build now chooses the CPU
+at the start instead of at compile time, and the A500's speed stayed the
+same on the badge. The memory question is now "Which Amiga, and how much
+memory?", and the menu line Memory is now Machine. The start menu draws
+only the lines that change: a move takes about 100 ms instead of 200 to
+700 ms. The app is bigger (2.0 MB, the debug build 2.1 MB): the build's
+partition table has one app slot of 3200 KB instead of two of 2048 KB, as
+the launcher loads at most 3200 KB (found by tanmatsu-scummvm).
+
+## 0.5.0
+
+Version 0.5.0 adds a hard disk: an `.hdf` image as DH0:, chosen at the
+start or in the menu, and new blank disks of 40, 100 or 500 MB made by
+the menu. The Amiga writes to the image at once, as to a real hard disk:
+keep a copy of it. Save states are not possible while a hard disk is in.
+See [Hard disks](README.md#hard-disks). It also fixes the 2 MB chip choice of
+0.4.0, which the app did not remember for the next start.
+
+## 0.4.0
+
+Version 0.4.0 adds 2 MB of chip RAM to the memory choices, as an A500
+Plus with its A501+ trapdoor card has: 2 MB chip alone, or with 4 MB of
+fast RAM. Kickstart 1.3 and 3.1 both find all of it (PC checks: 1989 KB
+and 1967 KB of chip RAM free). The app now takes 2 MB of PSRAM for the
+chip RAM, 1 MB more than before. A save state with 2 MB chip is about
+2.2 MB.
+
+## 0.3.3
+
+Version 0.3.3 keeps `figures.txt` open instead of opening it for each
+line. On the badge (Desert Dream, debug build) a line took a median of
+24.5 ms and up to 169 ms before, and 11.9 ms and up to 40.6 ms after.
+Each line is still flushed and synced, so a crash keeps it.
+
+## 0.3.2
+
+Version 0.3.2 drops the largest free block (`intbig`) from the figures.
+`heap_caps_get_largest_free_block()` walks the whole heap with interrupts
+off; in another Tanmatsu port that took 15 to 27 ms and made the panel's
+refresh interrupt late (blue blinks).
+
+## 0.3.1
+
+Version 0.3.1 flips the panel on its refresh signal instead of after a
+fixed 16.8 ms (`components/port/panel_refresh.c`, from tanmatsu-devilutionx).
+The panel now shows up to 50 pictures a second, and the wait for the
+flip went from up to 13.3 ms to at most 0.9 ms a picture (debug build,
+Desert Dream and Everyway with 1 MB chip + 512 KB slow + 4 MB fast).
+The Konsool build is gone.
+
+## 0.3.0
+
+Version 0.3.0 adds save states, fast RAM in the memory choices (2 MB or
+4 MB), the colours of a PAL monitor (menu line Colours) and the side
+sprites of Phenomena's megademo.
+
+## 0.1.0
+
+Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
+to 14 pictures a second. Version 0.2.0 uses esp32ami. It keeps the
+emulation at 50 frames a second, and the panel shows up to 44 pictures a
+second. esp32ami also has the second drive, 512 KB of slow RAM and fast
+RAM (an autoconfig board, as an A500 with a memory expansion on its side).

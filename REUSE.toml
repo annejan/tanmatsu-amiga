@@ -18,6 +18,8 @@ path = [
     "tools/**",
     "hosttest/**",
     "README.md",
+    "CHANGELOG.md",
+    "docs/**",
     "REUSE.toml",
     ".gitmodules",
     ".github/**",

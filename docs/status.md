@@ -1,0 +1,123 @@
+# Status
+
+The measured speed of the A500, the A1200 and the CD32 on the badge,
+and what is tested and what is not. The short version is in the
+[README](../README.md#status).
+
+Measured on a Tanmatsu with the debug build, view `pal`. Everyway and State
+of the Art: the same port before the menu was added, a picture every frame.
+Desert Dream: version 0.2.0 with the draw rate `auto`.
+
+| Kickstart, disk, memory | Speed | Core 1 busy | Pictures a second |
+|---|---|---|---|
+| 3.1, Everyway, 1 MB chip | 100 % | 25 to 83 % | up to 44 |
+| 1.3, State of the Art, 512 KB chip + 512 KB slow | 100 % | 27 to 68 % | up to 27 |
+| 3.1, Desert Dream (two disks), 512 KB chip + 512 KB slow, draw `auto` | 99 to 100 % in all 80 five-second periods after the start | up to 95 % | up to 44 |
+
+The figures come from the lines of `figures.txt` after the first line of
+each run.
+
+- After the start there are no sound gaps (`short=0`). The first line of
+  figures has some gaps: the Kickstart and the disk load then.
+- Desert Dream with a picture every frame (before 0.2.0 had `auto`) fell
+  to 88 to 96 % in its heaviest parts, and the sound had gaps there. With
+  `auto` the app draws every 2nd or 4th frame in those parts, and the
+  speed and the sound stay at real time.
+- In view `pal` most frames took less than 20 ms (a frame is 20 ms). The
+  longest frame was 19.4 ms in Everyway with 1 MB chip and 19.8 ms with
+  1 MB chip + 512 KB slow. State of the Art had frames up to 22.7 ms, and
+  Desert Dream up to 23.1 ms. The sound buffer takes up such frames: the
+  sound stayed without gaps.
+- In the views `overscan` and `lace` (Everyway, 1 MB chip + 512 KB slow)
+  some frames took up to 30 ms. Core 1 was busy up to 85 %. The sound
+  stayed without gaps.
+- About 267 KB of internal RAM stays free.
+- The panel showed at most about 44 pictures a second up to 0.3.0: the
+  app waited a fixed 16.8 ms after each flip. From 0.3.1 it waits for the
+  panel's refresh signal and shows up to 50. With every frame drawn,
+  Desert Dream's heaviest scene then had sound gaps in two 5-second
+  periods (with 4 MB fast RAM), until the draw rate `auto` went to every
+  2nd frame.
+
+Not tested on a badge yet:
+
+- The release build. The figures above are from the debug build.
+- A USB keyboard and a USB gamepad. A USB mouse worked with 0.1.0.
+- The speed figures with fast RAM. Fast RAM itself works on the badge
+  (0.3.0 debug build, 4 MB).
+
+Tested on the badge with the 0.3.0 debug build: the demos with the colours
+`monitor` and `direct`, 4 MB of fast RAM, Phenomena's side sprites, and
+save states. With 1 MB chip + 512 KB slow + 4 MB fast (a state of about
+5.7 MB) a save took 1.5 seconds and a load 0.9 seconds. The menu's notice
+gives the time.
+
+The A1200 (0.6.0, debug build, Kickstart 40.68, 2 MB chip + 8 MB fast,
+hard disk with WHDLoad):
+
+| What | Speed | Core 1 busy | Pictures a second |
+|---|---|---|---|
+| Workbench 3.1, the title of OutrunAGA | 99 to 100 % | 18 to 50 % | up to 28 |
+| The race of OutrunAGA | 86 to 98 % | 100 % | about 12 |
+
+- In the race the sound has gaps (about 230 short periods every 5
+  seconds). The 68EC020's translator works there as it should: hardly any
+  new translations and no flushes. The time goes to the game's code and
+  the chipset.
+- Once (with the first 0.6.0 test build) the race stood still after its
+  start, with the music going on, right after a USB gamepad came back.
+  This did not happen again on the badge, and not on the PC.
+- Without the translator (a debug test) the race runs at 72 to 74 %.
+- Not measured on the badge yet: Nexus 7 and other AGA demos. On the PC
+  (no speed figures) Nexus 7 runs 12000 frames from the hard disk.
+- Pinball Fantasies (the CD32 version through WHDLoad, from the hard disk,
+  0.6.1 debug build): 100 % in every 5-second period while a table plays,
+  no sound gaps, core 1 75 to 82 % busy, 25 to 36 pictures a second.
+
+The CD32 (0.7.0): on the PC Pinball Fantasies boots from its `.cue`,
+loads, plays its CD music (track 2) and takes the pad's buttons. On the
+badge (debug build) it boots, loads and plays the CD music at a steady
+50 frames a second. The pad's buttons work in play, the NVRAM keeps its
+settings over a restart, and logo+R resets the CD32.
+
+A disc with the CDTV trademark file (most CD32 Gamer cover discs) starts
+the CD32 twice, as on a CD32: the CD32 restarts itself when it sees such a
+disc after its animation began. After that restart the drive does not tell
+of its disc again, so cd.device has the disc's TOC when it has started, and
+the disc boots. On the PC, 21 of 23 CD32 discs tried reach their menu or
+title, with those of MODE2 tracks; two show a blank screen (Amiga CD32
+Magazine Spring 1994, Amiga Power Techno Nation).
+
+CD+G (karaoke): a `.cdg` file beside an audio track's file, with the same
+name, gives the CD32's own CD player its graphics. `cdimage.c` gives each
+sector the file's 4 packs with their parity, interleaved as on a disc, and
+Akiko sends a played sector's 96 subcode bytes with the subcode interrupt.
+On the PC two karaoke tracks show the same pictures at the same times as
+ffmpeg's CD+G decoder. On the badge the title and the lyrics show.
+
+The menu's CD row changes the disc while the CD32 runs (`akiko_change()`):
+Akiko's drive tells of no disc, and a second later of the new one. On the
+PC, with a karaoke disc in the CD player, another karaoke disc plays with
+its graphics, and Pinball Fantasies put in boots. On the badge the same:
+one karaoke disc after the other in the CD player (the title of the track
+shows from its first seconds), then Pinball Fantasies, which boots, and
+"(none)", for which the CD32 restarts.
+
+The FMV card (patch 55, `fmv.c`), after WinUAE's description of it: a
+Zorro II board with its ROM, 512 KB of RAM, the CL450 (MPEG-1 video) and
+the L64111 (MPEG sound). The ROM's driver gives the CL450 the video
+packets and the L64111 the whole stream; the app finds the sound's frames
+in it byte by byte. [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (MIT,
+changed to skip B pictures) decodes both. A picture shows where the
+Amiga's picture has colour 0. On the badge a task on core 0 decodes the
+pictures and a second one the sound. When the decoder is behind, it
+skips B pictures, so the sound keeps its time; under a video that covers
+the view the PPA gets the decoder's YUV picture and makes the colours.
+On the PC a Video CD's picture is right, its sound matches ffmpeg's
+decode of the track with no frame lost, and a state saved during the
+video loads. On the badge (debug build) two Smurfen Video CDs play at 25
+pictures a second with no sound gaps (one drops to 18 to 22 a second for
+some 15 seconds of heavy scenes), and Jetstrike runs from its start into
+the game with its music. The Video CD player shows a black screen until
+the pad's play button (Return): then the film starts.
+Kickstarts for the A3000 and the A4000 are refused.
