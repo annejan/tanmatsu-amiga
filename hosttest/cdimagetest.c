@@ -217,6 +217,29 @@ int main(int argc, char** argv) {
     CHECK(cd_read_audio(20, b) && sample0(b) == 0x3412, "BINARY audio: little-endian");
     cd_close();
 
+    // a MODE1/2352 data track and a MODE2/2352 track in a file of its own (a
+    // Video CD's, or the MPEG tracks of a CD32 disc): its user data after
+    // the 16 header and the 8 subheader bytes
+    snprintf(path, sizeof(path), "%s/m2.bin", dir);
+    f = fopen(path, "wb");
+    for (int s = 0; s < 20; s++) {
+        unsigned char r[CD_AUDIO_BYTES];
+        memset(r, 0xEE, sizeof(r));
+        memset(r + 24, 0x40 + s, 2324);
+        fwrite(r, 1, sizeof(r), f);
+    }
+    fclose(f);
+    snprintf(path, sizeof(path), "%s/m2.cue", dir);
+    f = fopen(path, "w");
+    fprintf(f, "FILE \"one.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+               "FILE \"m2.bin\" BINARY\n  TRACK 02 MODE2/2352\n    INDEX 01 00:00:00\n");
+    fclose(f);
+    CHECK(cd_open(path) && cd_tracks() == 2 && !cd_track(2)->audio, "a .cue with a MODE2/2352 track opens");
+    CHECK(cd_track(2)->start == 30 && cd_leadout() == 50, "the MODE2 track at 30, the lead-out at 50");
+    CHECK(cd_read_data(30 + 7, b) && b[0] == 0x47 && b[2047] == 0x47, "MODE2/2352: the user data after the subheader");
+    CHECK(cd_read_data(9, b) && b[0] == 9, "the MODE1 track before it still reads");
+    cd_close();
+
     snprintf(path, sizeof(path), "%s/t1.iso", dir);
     CHECK(cd_open(path) && cd_tracks() == 1 && cd_leadout() == 100 && cd_read_data(99, b) && b[1] == 99,
           "a bare .iso: one data track");

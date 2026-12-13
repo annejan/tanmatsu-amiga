@@ -3,7 +3,7 @@
 //
 // A CD image for the CD32 (see cdimage.h). The .cue's FILE lines name the
 // files (next to the .cue), its TRACK lines the modes (MODE1/2048, MODE1/2352,
-// AUDIO), PREGAP the silence that is not in the files and INDEX 00/01 where
+// MODE2/2352, MODE2/2336, AUDIO), PREGAP the silence that is not in the files and INDEX 00/01 where
 // each track's pregap and start are in its file. A track's sectors come from
 // its file from its first INDEX on, up to the next track's in the same file
 // (or the file's end). The sectors are read 16 at a time.
@@ -246,9 +246,13 @@ static bool parse_cue(const char* cue) {
                 t->file   = s_nfiles - 1;
                 t->index0 = t->index1 = -1;
                 t->audio  = !strcasecmp(b, "AUDIO");
-                t->bytes  = !strcasecmp(b, "MODE1/2048") ? 2048 : 2352;
-                t->skip   = !strcasecmp(b, "MODE1/2352") ? 16 : 0;
-                ok        = t->audio || !strcasecmp(b, "MODE1/2048") || !strcasecmp(b, "MODE1/2352");
+                // (MODE2: a Video CD's or CD-ROM XA track; its user data comes
+                // after the 8 subheader bytes, 2048 of them for a form 1 sector)
+                t->bytes  = !strcasecmp(b, "MODE1/2048") ? 2048 : !strcasecmp(b, "MODE2/2336") ? 2336 : 2352;
+                t->skip   = !strcasecmp(b, "MODE1/2352") ? 16 : !strcasecmp(b, "MODE2/2352") ? 24 :
+                            !strcasecmp(b, "MODE2/2336") ? 8 : 0;
+                ok        = t->audio || !strcasecmp(b, "MODE1/2048") || !strcasecmp(b, "MODE1/2352") ||
+                            !strcasecmp(b, "MODE2/2352") || !strcasecmp(b, "MODE2/2336");
                 pregap    = 0;
             }
         } else if (!strcasecmp(cmd, "PREGAP") && s_ntracks) {

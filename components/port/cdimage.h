@@ -3,7 +3,8 @@
 //
 // A CD image for the CD32: a .cue sheet with its files (a data track as
 // .iso or .bin, audio tracks as .wav or .bin), or a bare .iso (one data
-// track). An audio file may have CD+G graphics beside it: a .cdg file with
+// track). MODE2 tracks (Video CD, CD-ROM XA) are data tracks: a sector's
+// first 2048 user bytes. An audio file may have CD+G graphics beside it: a .cdg file with
 // the same name (karaoke), 4 packs of 24 bytes for each of its sectors. Sectors by their logical number (LSN: 0 is the first track's
 // start, MSF 00:02:00). Plain C: the host test links it too.
 
