@@ -17,7 +17,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies 21 patches to copies of them
+unchanged git submodules. The build applies 22 patches to copies of them
 (see [The emulator and the patches](docs/development.md#the-emulator-and-the-patches)).
 
 ## Status
@@ -29,11 +29,10 @@ unchanged git submodules. The build applies 21 patches to copies of them
   runs at 86 to 98 %, with sound gaps.
 - **CD32:** discs boot from `.cue` images, with their CD music, CD+G
   (karaoke), save states and the menu's CD row. With the FMV card's ROM,
-  Video CDs play at 25 pictures a second. On the PC 21 of 23 CD32 discs
-  tried reach their menu or title.
-- **Not working:** Amiga Power Techno Nation and Amiga CD32 Magazine
-  Spring 1994 (a blank screen). Kickstarts for the A3000 and the A4000 are
-  refused.
+  Video CDs play at 25 pictures a second; the Video CD player waits for
+  the pad's play button (Return). On the PC all 23 CD32 discs tried reach
+  their menu or title.
+- **Not there:** Kickstarts for the A3000 and the A4000 are refused.
 
 The figures and the full test status: [docs/status.md](docs/status.md).
 What changed in each version: [CHANGELOG.md](CHANGELOG.md). How the app is

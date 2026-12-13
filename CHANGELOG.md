@@ -4,6 +4,16 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.15.1
+
+Version 0.15.1 fixes the display window when its horizontal stop comes
+before its start (patch 56): the window then runs to the line's end, as on
+the real chips. Amiga Power Techno Nation and Amiga CD32 Magazine Spring
+1994 showed a blank screen; now they show their pictures, and all 23 CD32
+discs tried on the PC reach their menu or title. With the FMV card on and
+a Video CD in the drive, a notice says "Video CD: press play (Return)"
+every 30 seconds until the film plays.
+
 ## 0.15.0
 
 Version 0.15.0 adds the CD32's FMV card (patch 55): with the card's ROM
