@@ -111,7 +111,11 @@ so the Amiga runs on. `.dms` disks stay write protected. In the menu the
 Machine line comes before the Kickstart, as at the start; a machine that
 the Kickstart in use does not fit takes the first Kickstart on the card
 that fits it. The debug build's log no longer runs its long lines
-together.
+together. On the badge with the 0.12.0 release build, a person wrote a
+file to a Workbench 3.1 disk as `.adz` and read it back after a restart
+of the app; the start order (machine first) and the menu's Machine line
+(A500 to A1200 and back, each with a Kickstart that fits) worked as
+described.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
