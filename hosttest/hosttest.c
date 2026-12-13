@@ -24,6 +24,9 @@
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
+// HT_CDSWAP=<frame>:<.cue> (another disc at that frame, as the menu's CD row; nothing after the colon: none),
+// HT_PAD=<frame>:<joy>:<cd32>[,...] (the pad in port 2: AMIGA_JOY_* and
+// AMIGA_CD32_* bits held for 5 frames from there; CD32 builds),
 // AMI_TIME (the clock's start, for runs that must match),
 // HT_RESTART=<frame>:<kickstart.rom>:<chip KB>:<slow KB>[:<fast KB>] (before that frame,
 // the machine set up again as the menu's restart does it: amiga_init() with
@@ -413,6 +416,30 @@ int main(int argc, char** argv) {
             printf("restart at frame %d: %s, %u KB chip, %u KB slow, %u KB fast\n", f, restart_rom, restart_chip,
                    restart_slow, restart_fast);
         }
+#ifdef HT_CD32
+        static int pad_left;
+        for (const char* p = getenv("HT_PAD"); p && *p;) {
+            unsigned at = 0, joy = 0, cd = 0;
+            if (sscanf(p, "%u:%i:%i", &at, &joy, &cd) == 3 && at == (unsigned)f) {
+                amiga_joystick((uint8_t)joy);
+                amiga_cd32_pad((uint8_t)cd);
+                pad_left = 5;
+            }
+            p = strchr(p, ',');
+            p = p ? p + 1 : NULL;
+        }
+        if (pad_left > 0 && --pad_left == 0) {
+            amiga_joystick(0);
+            amiga_cd32_pad(0);
+        }
+        // HT_CDSWAP=<frame>:<.cue>: another disc at that frame, as the menu does
+        const char* swap = getenv("HT_CDSWAP");
+        if (swap && (unsigned)f == (unsigned)strtoul(swap, NULL, 10) && strchr(swap, ':')) {
+            const char* path = strchr(swap, ':') + 1;
+            const bool  ok   = akiko_change(*path ? path : NULL);
+            printf("frame %d: CD %s%s\n", f, *path ? path : "(none)", ok ? "" : ": cannot use it");
+        }
+#endif
         if (want(lmb, (unsigned)f)) {
             lmb_left = 5;
             amiga_mouse(0, 0, 1);

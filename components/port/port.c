@@ -170,7 +170,7 @@ static volatile bool s_hold, s_held;
 // reads the new one into the same buffer), and a restart replaces the
 // whole machine. The caller's task fills in the request and sets s_req;
 // the emulation task does it, sets s_answer and clears s_req.
-typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD, REQ_HD, REQ_FD_WRITE } req_t;
+typedef enum { REQ_NONE, REQ_INSERT, REQ_EJECT, REQ_RESET, REQ_RESTART, REQ_SAVE, REQ_LOAD, REQ_HD, REQ_FD_WRITE, REQ_CD } req_t;
 enum { ANSWER_NONE, ANSWER_OK, ANSWER_FAILED };
 static int  s_req = REQ_NONE;
 static int  s_answer;
@@ -652,6 +652,7 @@ typedef struct {
 
 static uint8_t* s_state;  // the file's bytes (PSRAM, kept)
 static char     s_cd[256]; // the CD32's disc in the drive ("": none)
+static int      s_cd_index = -1;  // its index in the card's CD images, -1: none
 static size_t   s_state_cap;
 
 // Aligned to PSRAM's cache line (128 bytes: the P4's L2 line is 64 or
@@ -894,6 +895,68 @@ static bool load_state(int slot, char* why, size_t len) {
     return true;
 }
 
+// ---- The CD32's disc ----
+
+// The CD's reader (akiko_service()) on core 0: what the drive will want,
+// ahead, so the SD card's time is not the emulator's. s_cd_lock: not while
+// the disc changes.
+static SemaphoreHandle_t s_cd_lock;
+
+static void cd_task(void* arg) {
+    while (!s_quit) {
+        xSemaphoreTake(s_cd_lock, portMAX_DELAY);
+        const int read = akiko_service();
+        xSemaphoreGive(s_cd_lock);
+        if (read == 0) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
+    vTaskDelete(NULL);
+}
+
+// Once, with the first disc: without the task the emulator's lines read
+static void cd_reader_start(void) {
+    static bool started;
+    if (started) {
+        return;
+    }
+    started   = true;
+    s_cd_lock = xSemaphoreCreateMutex();
+    if (s_cd_lock == NULL) {
+        return;
+    }
+    akiko_async(true);
+    if (xTaskCreatePinnedToCore(cd_task, "ami-cd", 4096, NULL, 6, NULL, 0) != pdPASS) {
+        akiko_async(false);
+    }
+}
+
+// Disc `index` of the card's CD images into the CD32's drive (-1: none),
+// while it runs (akiko_change())
+static bool change_cd(int index) {
+    const char* path = index >= 0 && index < s_conf->cd_count ? s_conf->cds[index] : NULL;
+    if (path != NULL) {
+        cd_reader_start();
+    }
+    if (s_cd_lock != NULL) {
+        xSemaphoreTake(s_cd_lock, portMAX_DELAY);
+    }
+    const bool ok = akiko_change(path);
+    if (s_cd_lock != NULL) {
+        xSemaphoreGive(s_cd_lock);
+    }
+    s_cd_index = ok && path != NULL ? index : -1;
+    snprintf(s_cd, sizeof(s_cd), "%s", s_cd_index >= 0 ? path : "");
+    if (s_cd_index >= 0) {
+        ESP_LOGI(TAG, "CD: %s", path);
+    } else if (path != NULL) {
+        ESP_LOGW(TAG, "CD: cannot use %s", path);
+    } else {
+        ESP_LOGI(TAG, "CD: none");
+    }
+    return ok;
+}
+
 // What the keys and the menu asked (emulation task, between two frames).
 // True when it did something.
 static bool serve(void) {
@@ -917,6 +980,9 @@ static bool serve(void) {
             break;
         case REQ_RESET:
             amiga_reset();
+            break;
+        case REQ_CD:
+            ok = change_cd(s_req_index);
             break;
         case REQ_RESTART: {
             // The menu shows the short reason (s_kick_why); the long one goes to the log
@@ -1430,7 +1496,7 @@ static void save_settings(void) {
     s.hd_write = s_hd_write;
     s.fd_write = s_fd_write;
     s.port1_joy = s_port1_joy;
-    snprintf(s.cd, sizeof(s.cd), "%s", s_conf->cd ? base_name(s_conf->cd) : "");
+    snprintf(s.cd, sizeof(s.cd), "%.80s", s_cd[0] ? base_name(s_cd) : "");
     s.model   = port_memory[s_memory].model;
     s.chip_kb = (int)port_memory[s_memory].chip_kb;
     s.slow_kb = (int)port_memory[s_memory].slow_kb;
@@ -1583,6 +1649,7 @@ static int wait_answer(void) {
 
 static menu_t       s_menu;
 static const char*  s_disk_names[PORT_MAX_FILES];
+static const char*  s_cd_names[PORT_MAX_FILES];
 static const char*  s_kick_names[PORT_MAX_FILES];
 static const char*  s_memory_names[PORT_MEMORY_COUNT];
 static const char*  s_view_names[VIEW_COUNT];
@@ -1713,6 +1780,8 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->draw_now = s_auto_now;  // shown when the menu chooses auto
     m->volume  = speaker_get_volume();
     m->figures = s_stats_on;
+    m->cd32    = port_memory[s_memory].model == 32;
+    m->cd      = s_cd_index;
     slot_notes(m);
     menu_open(m);
     menu_show();
@@ -1792,6 +1861,24 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     menu_note(m, "DF%d: cannot use %.30s", a.drive, disk_name(a.index));
                 } else {
                     menu_note(m, "The Amiga does not answer.");
+                }
+                break;
+            }
+            case MENU_DO_CD: {
+                const int got = ask(REQ_CD, 0, a.index, 0, 0) ? wait_answer() : ANSWER_NONE;
+                if (got == ANSWER_NONE) {
+                    menu_note(m, "The Amiga does not answer.");
+                    break;
+                }
+                m->cd = s_cd_index;
+                slot_notes(m);  // (the states are the CD's)
+                make_header();
+                if (got == ANSWER_OK) {
+                    save_settings();
+                    notice("CD: %.36s", s_cd_index >= 0 ? base_name(s_cd) : "none");
+                    open = false;
+                } else {
+                    menu_note(m, "CD: cannot use %.34s", base_name(s_conf->cds[a.index]));
                 }
                 break;
             }
@@ -1955,15 +2042,6 @@ static void* psram_alloc(size_t n) {
     return heap_caps_aligned_calloc(128, 1, n, MALLOC_CAP_SPIRAM);
 }
 
-// The CD's reader (akiko_service()): what the drive will want, ahead
-static void cd_task(void* arg) {
-    while (!s_quit) {
-        if (akiko_service() == 0) {
-            vTaskDelay(pdMS_TO_TICKS(5));
-        }
-    }
-    vTaskDelete(NULL);
-}
 
 void port_run(const port_config_t* c, char* message, size_t len) {
     s_conf       = c;
@@ -1976,14 +2054,13 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     // The CD32's NVRAM and disc (kept over its restarts); the CD's reader
     // on core 0, so the SD card's time is not the emulator's
     akiko_nvram_file(PORT_CD32_NVRAM);
-    if (c->cd && !akiko_insert(c->cd)) {
-        ESP_LOGW(TAG, "CD: cannot use %s", c->cd);
-    } else if (c->cd) {
-        snprintf(s_cd, sizeof(s_cd), "%s", c->cd);
-        akiko_async(true);
-        if (xTaskCreatePinnedToCore(cd_task, "ami-cd", 4096, NULL, 6, NULL, 0) != pdPASS) {
-            akiko_async(false);
-        }
+    const char* cd = c->cd >= 0 && c->cd < c->cd_count ? c->cds[c->cd] : NULL;
+    if (cd != NULL && !akiko_insert(cd)) {
+        ESP_LOGW(TAG, "CD: cannot use %s", cd);
+    } else if (cd != NULL) {
+        snprintf(s_cd, sizeof(s_cd), "%s", cd);
+        s_cd_index = c->cd;
+        cd_reader_start();
     }
     // The most memory of each kind once: a restart from the menu takes
     // what it needs of it (start_machine())
@@ -2059,6 +2136,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     for (int i = 0; i < c->kick_count && i < PORT_MAX_FILES; i++) {
         s_kick_names[i] = base_name(c->kicks[i]);
     }
+    for (int i = 0; i < c->cd_count && i < PORT_MAX_FILES; i++) {
+        s_cd_names[i] = base_name(c->cds[i]);
+    }
     for (int i = 0; i < PORT_MEMORY_COUNT; i++) {
         s_memory_names[i] = port_memory[i].name;
     }
@@ -2073,6 +2153,8 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     s_menu.kick_count   = c->kick_count < PORT_MAX_FILES ? c->kick_count : PORT_MAX_FILES;
     s_menu.memories     = s_memory_names;
     s_menu.memory_count = PORT_MEMORY_COUNT;
+    s_menu.cds          = s_cd_names;
+    s_menu.cd_count     = c->cd_count < PORT_MAX_FILES ? c->cd_count : PORT_MAX_FILES;
     s_menu.views        = s_view_names;
     s_menu.view_count   = VIEW_COUNT;
 

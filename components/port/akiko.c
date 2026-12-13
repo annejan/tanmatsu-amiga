@@ -16,7 +16,11 @@
 // The drive takes command bytes from the ring at base + $200 (TX DMA) and
 // puts its answers in the ring at base (RX DMA), each with a checksum. Data
 // sectors go to the slots, 75 or 150 a second; audio plays into Paula's
-// sound (the audio hook), at 75 sectors a second.
+// sound (the audio hook), at 75 sectors a second. While music plays with
+// subcode DMA on, each sector's subcode (96 bytes: P, Q and the R-W symbols
+// of CD+G, from a .cdg beside the track) goes to the double buffer at
+// base + $100, with the subcode interrupt: the CD32's CD player draws
+// karaoke graphics from it.
 //
 // What the registers and the drive's commands do follows WinUAE's akiko.cpp
 // (Toni Wilen), as described there; the code here is written for esp32ami.
@@ -118,7 +122,37 @@ typedef struct {
 } ring_t;
 
 static ring_t s_data_ring  = {.bytes = CD_DATA_BYTES};
-static ring_t s_audio_ring = {.bytes = CD_AUDIO_BYTES};
+static ring_t s_audio_ring = {.bytes = CD_AUDIO_BYTES + CD_SUB_BYTES};  // (its subcode after it)
+
+// The subcode of the sectors that started playing, for the lines to send.
+// They wait here while the music plays but the program has not turned the
+// subcode DMA on yet: the CD32's player does that just after the first
+// sector, which holds the first CD+G packs of a track. The player also
+// drops the first 8 packs it gets, so where the music starts (or jumps),
+// SUB_LEAD sectors without CD+G go first: a real drive reads from a little
+// before the place too. (Not in a save state: a load misses these few
+// sectors' subcode at most.)
+#define SUB_QUEUE 8
+#define SUB_LEAD  3
+#define SUB_GAP   32                // lines between two sectors' subcode
+static uint8_t s_sub[SUB_QUEUE][CD_SUB_BYTES];
+static int     s_sub_lsn[SUB_QUEUE];
+static int     s_sub_first, s_sub_count, s_sub_wait;
+static int     s_sub_next = -1;     // the sector after the last one queued
+
+static void queue_subcode(int lsn, const uint8_t* rw) {
+    if (s_sub_count == SUB_QUEUE) {             // (the oldest goes)
+        s_sub_first = (s_sub_first + 1) % SUB_QUEUE;
+        s_sub_count--;
+    }
+    int at = (s_sub_first + s_sub_count++) % SUB_QUEUE;
+    if (rw) {
+        memcpy(s_sub[at], rw, CD_SUB_BYTES);
+    } else {
+        memset(s_sub[at], 0, CD_SUB_BYTES);
+    }
+    s_sub_lsn[at] = lsn;
+}
 static bool   s_async;              // akiko_service() runs on its own
 
 static bool ring_alloc(ring_t* r) {
@@ -159,6 +193,9 @@ static int ring_fill(ring_t* r, bool audio, int most) {
         bool     ok = audio ? cd_read_audio(lsn, p) : cd_read_data(lsn, p);
         if (!ok) {
             break;                              // (past the end, or not data: nothing more ahead)
+        }
+        if (audio) {
+            cd_read_subcode(lsn, p + CD_AUDIO_BYTES);   // (zeros without a .cdg)
         }
         __atomic_store_n(&r->lsn[i], lsn, __ATOMIC_RELEASE);
         done++;
@@ -236,6 +273,9 @@ static bool ee_byte(uint8_t b) {
         ee.st   = EE_WRITE;
         return true;
     case EE_WRITE:
+#ifdef AKIKO_DEBUG
+        fprintf(stderr, "akiko: nvram[%03x] = %02x (was %02x)\n", ee.addr, b, ee.mem[ee.addr]);
+#endif
         ee.mem[ee.addr] = b;
         ee.addr         = (uint16_t)((ee.addr & 0x3F0) | ((ee.addr + 1) & 0x0F));  // (a 16-byte page)
         ee.dirty        = true;
@@ -400,6 +440,10 @@ static bool can_return(void) {
 }
 
 // The answer in result[0 .. len): its checksum after it, then to the RX ring
+#ifdef AKIKO_DEBUG
+static long dbg_lines;
+#endif
+
 static void start_return(int len) {
     if (!can_return() || len <= 0) {
         return;
@@ -409,6 +453,13 @@ static void start_return(int len) {
         sum -= ak.result[i];
     }
     ak.result[len++] = sum;
+#ifdef AKIKO_DEBUG
+    fprintf(stderr, "akiko: [%ld] answer ", dbg_lines / 312);
+    for (int i = 0; i < len; i++) {
+        fprintf(stderr, " %02x", ak.result[i]);
+    }
+    fprintf(stderr, "\n");
+#endif
     ak.result_len    = len;
     ak.result_at     = 0;
     set_status(INT_DRIVERECV);
@@ -556,7 +607,7 @@ static int play_notify(int status) {
 
 static void run_command(void) {
 #ifdef AKIKO_DEBUG
-    fprintf(stderr, "akiko: command");
+    fprintf(stderr, "akiko: [%ld] command", dbg_lines / 312);
     for (int i = 0; i <= ak.cmd_len; i++) {
         fprintf(stderr, " %02x", ak.cmd[i]);
     }
@@ -691,21 +742,55 @@ static void read_sector(void) {
     ak.sector_counter++;
 }
 
+// The drive tells of its disc by itself (0x0A) once, after power-on. A reset
+// of the CD32 is not one of the drive: it has its disc still and says nothing.
+// cd.device then reads the TOC while it starts, and waits for it: the status
+// in between ends that wait. cdstrap needs the TOC at its first look, for a
+// disc with the CDTV trademark: it restarts the CD32 (ColdReboot()) when it
+// sees such a disc after its animation began, and once more for every time
+// the disc came late.
+static bool s_status_told;
+
+// Another disc while the CD32 runs (akiko_change()): the lid is open for
+// CHANGE_LINES, then the disc that waits is in. The drive tells of both, to
+// a cd.device that runs; one that is starting asks by itself.
+#define CHANGE_LINES (312 * 50)
+static int  s_change_wait;          // lines until the lid closes (0: it is closed)
+static bool s_change_disc;          // a disc waits (false: the drive stays empty)
+static bool s_status_due;           // the drive must tell of its disc, or of none
+
+static void lid_tick(void) {
+    if (s_change_wait > 0 && --s_change_wait == 0) {
+        ak.disc = s_change_disc;
+        make_toc();
+        s_status_due = ak.disc && ak.initialized == 2;
+    }
+}
+
 static void handler(bool sector_tick) {
+    lid_tick();
     if (ak.result_len) {
         return;
     }
     if (!ak.initialized) {
-        // the first answer, with a disc in: its status
-        if (ak.disc) {
+        // the first answer after power-on, with a disc in: its status
+        if (ak.disc && !s_status_told) {
             ak.result[0] = 0x0A;
             ak.result[1] = 0x01;
             start_return(2);
+            s_status_told = true;
         }
         ak.initialized = 1;
         return;
     }
     if (ak.initialized < 2) {
+        return;
+    }
+    if (s_status_due) {
+        ak.result[0] = 0x0A;
+        ak.result[1] = ak.disc ? 0x01 : 0x00;
+        start_return(2);
+        s_status_due = false;
         return;
     }
     if (ak.audio_timeout > 1) {
@@ -928,7 +1013,54 @@ static void akiko_write16(uint32_t a, uint16_t v) {
     akiko_write8(a + 1, (uint8_t)v);
 }
 
+// A sector's subcode into the double buffer at base + $100 (as WinUAE: the
+// 96 symbols, then $FFFF0000; the offset register says which half): R-W
+// from the .cdg, Q made here (the track, index 1, the times, its CRC)
+static void send_subcode(int lsn, const uint8_t* rw) {
+    uint8_t q[12], out[CD_SUB_BYTES + 4];
+    int     track = cd_track_of(lsn);
+    q[0]          = 0x01;                       // audio, ADR 1: the position
+    q[1]          = (uint8_t)bcd(track);
+    q[2]          = 0x01;
+    lsn_msf(track ? lsn - cd_track(track)->start : 0, q + 3, false);
+    q[6] = 0;
+    lsn_msf(lsn, q + 7, true);
+    uint16_t crc = 0;                           // CRC-16-CCITT, stored inverted
+    for (int i = 0; i < 10; i++) {
+        crc ^= (uint16_t)(q[i] << 8);
+        for (int b = 0; b < 8; b++) {
+            crc = (uint16_t)(crc & 0x8000 ? crc << 1 ^ 0x1021 : crc << 1);
+        }
+    }
+    q[10] = (uint8_t)(~crc >> 8);
+    q[11] = (uint8_t)~crc;
+    for (int i = 0; i < CD_SUB_BYTES; i++) {
+        out[i] = (uint8_t)((rw[i] & 0x3F) | ((q[i / 8] >> (7 - i % 8)) & 1) << 6);
+    }
+    out[96] = out[97] = 0xFF;
+    out[98] = out[99] = 0x00;
+    ak.subcode_offset = ak.subcode_offset >= 128 ? 0 : 128;
+    amiga_dma_write(ak.misc_base + 0x100 + ak.subcode_offset, out, sizeof(out));
+    ak.subcode_offset += 100;
+    set_status(INT_SUBCODE);
+}
+
 static void akiko_line(void) {
+#ifdef AKIKO_DEBUG
+    dbg_lines++;
+#endif
+    if (s_sub_wait > 0) {
+        s_sub_wait--;
+    }
+    if (!ak.playing) {
+        s_sub_count = 0;
+        s_sub_next  = -1;
+    } else if (s_sub_count && !s_sub_wait && (ak.flags & FLAG_SUBCODE)) {
+        send_subcode(s_sub_lsn[s_sub_first], s_sub[s_sub_first]);
+        s_sub_first = (s_sub_first + 1) % SUB_QUEUE;
+        s_sub_count--;
+        s_sub_wait = SUB_GAP;
+    }
     bool tick = false;
     ak.sector_acc += 75 * (ak.speed ? ak.speed : 1);
     if (ak.sector_acc >= LINES_A_SECOND) {
@@ -965,10 +1097,20 @@ static void akiko_audio(int32_t* l, int32_t* r) {
         return;
     }
     if (ak.audio_buf_lsn != ak.play_at) {
+        static uint8_t sector[CD_AUDIO_BYTES + CD_SUB_BYTES];
         s_audio_ring.want = ak.play_at;
-        if (!ring_take(&s_audio_ring, ak.play_at, ak.audio_buf)) {
-            memset(ak.audio_buf, 0, sizeof(ak.audio_buf));  // (not read in time: silence)
+        if (!ring_take(&s_audio_ring, ak.play_at, sector)) {
+            memset(sector, 0, sizeof(sector));  // (not read in time: silence)
         }
+        memcpy(ak.audio_buf, sector, CD_AUDIO_BYTES);
+        // its subcode: sent by the next lines
+        if (ak.play_at != s_sub_next) {
+            for (int i = SUB_LEAD; i > 0; i--) {
+                queue_subcode(ak.play_at - i, NULL);
+            }
+        }
+        queue_subcode(ak.play_at, sector + CD_AUDIO_BYTES);
+        s_sub_next       = ak.play_at + 1;
         ak.audio_buf_lsn = ak.play_at;
     }
     const uint8_t* p = ak.audio_buf + ak.sample * 4;
@@ -981,6 +1123,9 @@ static void akiko_audio(int32_t* l, int32_t* r) {
 }
 
 static void akiko_reset(void) {
+#ifdef AKIKO_DEBUG
+    fprintf(stderr, "akiko: reset\n");
+#endif
     bool disc = ak.disc;
     memset(&ak, 0, sizeof(ak));
     ak.disc          = disc;
@@ -996,6 +1141,9 @@ static void akiko_reset(void) {
     s_c2p_write              = 0;
     s_c2p_read               = -1;
     s_data_ring.want = s_audio_ring.want = -1;
+    s_sub_count = s_sub_wait = 0;
+    s_sub_next                           = -1;
+    s_status_due                         = false;   // (cd.device starts again and asks)
 }
 
 // ---- Save states ----
@@ -1095,14 +1243,37 @@ static bool akiko_state_load(const uint8_t* buf, size_t len) {
         akiko_service();
         akiko_service();
     }
+    s_status_told = ak.initialized > 0;
     return true;
 }
 
-bool akiko_insert(const char* path) {
+static bool open_disc(const char* path) {
     s_data_ring.want = s_audio_ring.want = -1;
     cd_close();
-    ak.disc = path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
+    return path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
+}
+
+bool akiko_insert(const char* path) {
+    ak.disc       = open_disc(path);
+    s_status_told = false;
+    s_change_wait = 0;
+    s_status_due  = false;
     return ak.disc;
+}
+
+bool akiko_change(const char* path) {
+    audio_stop();
+    ak.audio_timeout = 0;
+    ak.toc_counter   = -1;
+    ak.toc_points    = 0;
+    ak.data_at       = -1;
+    s_sub_count      = 0;
+    s_sub_next       = -1;
+    ak.disc          = false;
+    s_change_disc    = open_disc(path);
+    s_change_wait    = s_change_disc ? CHANGE_LINES : 0;
+    s_status_due     = ak.initialized == 2;
+    return !path || s_change_disc;
 }
 
 const amiga_akiko_t* akiko_hooks(void) {

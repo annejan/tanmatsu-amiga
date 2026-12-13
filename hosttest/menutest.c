@@ -38,6 +38,7 @@ static const char* const memories[] = {"A500: 512 KB chip + 512 KB slow",
                                        "A1200: 2 MB chip + 8 MB fast"};
 static const char* const views[]    = {"pal", "overscan", "wide", "lace", "plain"};
 static const char* const hds[]      = {"Workbench 3.1.hdf", "harddisk-100mb.hdf"};
+static const char* const cds[]      = {"Jetstrike.cue", "labamba.cue", "wilhelmus.cue"};
 
 static void setup(menu_t* m) {
     memset(m, 0, sizeof(*m));
@@ -62,6 +63,9 @@ static void setup(menu_t* m) {
     m->draw         = 1;
     m->draw_now     = 1;
     m->volume       = 100;
+    m->cds          = cds;
+    m->cd_count     = 3;
+    m->cd           = -1;
     menu_open(m);
 }
 
@@ -265,6 +269,31 @@ int main(int argc, char** argv) {
     CHECK(!menu_power(12000000, &last, false), "after 2 s: the menu again");
     CHECK(menu_power(30000000, &last, true), "in the menu: leave");
 
+    // The CD32: the DF0: row is its CD
+    setup(&m);
+    a = keys(&m, "de");
+    CHECK(m.page == MENU_PAGE_DISKS, "not a CD32: DF0: opens the disks");
+    setup(&m);
+    m.cd32 = true;
+    m.cd   = 1;
+    keys(&m, "de");
+    CHECK(m.page == MENU_PAGE_CDS && m.sel == 2, "the CD32: the row opens the CDs, the one in the drive selected");
+    a = keys(&m, "e");
+    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_DF0, "the same CD: nothing");
+    a = keys(&m, "ede");
+    CHECK(a.what == MENU_DO_CD && a.index == 2 && m.page == MENU_PAGE_MAIN, "another CD: MENU_DO_CD with its index");
+    a = keys(&m, "eue");
+    CHECK(a.what == MENU_DO_CD && a.index == 0, "the first CD");
+    a = keys(&m, "euue");
+    CHECK(a.what == MENU_DO_CD && a.index == -1, "(none): MENU_DO_CD with -1");
+    m.cd = -1;
+    a    = keys(&m, "ee");
+    CHECK(a.what == MENU_DO_NOTHING, "(none) with an empty drive: nothing");
+    keys(&m, "ex");
+    CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_DF0, "Esc: back to the row");
+    keys(&m, "de");
+    CHECK(m.page == MENU_PAGE_DISKS && m.drive == 1, "the CD32: DF1: is still a floppy drive");
+
     // A long list scrolls: the selected row stays on the page
     static const char* many[40];
     static char        names[40][16];
@@ -293,7 +322,8 @@ int main(int argc, char** argv) {
         } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "dddddddde"},
                      {"confirm", "ddddddddede"}, {"memory", "ddddddddde"}, {"states", "ddddddded"}, {"volume", "uuul"}, {"note", ""},
                      {"draw-auto", "uuuu"}, {"memory-fast", "ddddddddd"}, {"fd-on", "dddr"}, {"port1-joy", "ddddddddddr"},
-                     {"hd", "dddde"}, {"hd-new", "ddddeddde"}, {"hd-in", "dddd"}, {"hd-states", "ddddddde"}};
+                     {"hd", "dddde"}, {"hd-new", "ddddeddde"}, {"hd-in", "dddd"}, {"hd-states", "ddddddde"},
+                     {"cd32", "d"}, {"cd32-cds", "de"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
             if (strcmp(pages[i].name, "df0-long") == 0) {
@@ -308,6 +338,10 @@ int main(int argc, char** argv) {
             if (strcmp(pages[i].name, "hd-in") == 0 || strcmp(pages[i].name, "hd-states") == 0) {
                 m.hd       = 0;
                 m.hd_write = false;
+            }
+            if (strncmp(pages[i].name, "cd32", 4) == 0) {
+                m.cd32 = true;
+                m.cd   = 1;
             }
             if (strcmp(pages[i].name, "memory-fast") == 0) {
                 m.memory = 3;  // the main page with the longest memory name as its value

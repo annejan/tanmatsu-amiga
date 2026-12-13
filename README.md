@@ -16,7 +16,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies nineteen patches to copies of them
+unchanged git submodules. The build applies twenty patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -122,6 +122,15 @@ the same way as to `.adz` disks. The app packs a written `.dms` again with
 RLE only, so the file gets bigger (often nearly as big as an `.adf`); its
 banner and `FILE_ID.DIZ` stay as they were. On the badge the packing took
 1.37 seconds in the background task, at 50 frames a second.
+
+Version 0.14.0 is for the CD32. A `.cdg` file beside an audio track gives
+the CD32's CD player its CD+G graphics (karaoke). On the CD32 the menu has
+a "CD" row in the place of DF0: it changes the disc while the CD32 runs,
+as through the lid. Discs with the CDTV trademark file boot (most CD32
+Gamer cover discs: the CD32 restarts once for them, patch 54), and CD
+images with MODE2 tracks open. On the PC 21 of 23 CD32 discs reach their
+menu or title. On the badge a person changed karaoke discs in the CD
+player, put Pinball Fantasies in (it boots) and took the disc out.
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
@@ -237,7 +246,30 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
-Not there: CD+G and the CD32's video CDs (the FMV card).
+A disc with the CDTV trademark file (most CD32 Gamer cover discs) starts
+the CD32 twice, as on a CD32: the CD32 restarts itself when it sees such a
+disc after its animation began. After that restart the drive does not tell
+of its disc again, so cd.device has the disc's TOC when it has started, and
+the disc boots. On the PC, 21 of 23 CD32 discs tried reach their menu or
+title, with those of MODE2 tracks; two show a blank screen (Amiga CD32
+Magazine Spring 1994, Amiga Power Techno Nation).
+
+CD+G (karaoke): a `.cdg` file beside an audio track's file, with the same
+name, gives the CD32's own CD player its graphics. `cdimage.c` gives each
+sector the file's 4 packs with their parity, interleaved as on a disc, and
+Akiko sends a played sector's 96 subcode bytes with the subcode interrupt.
+On the PC two karaoke tracks show the same pictures at the same times as
+ffmpeg's CD+G decoder. On the badge the title and the lyrics show.
+
+The menu's CD row changes the disc while the CD32 runs (`akiko_change()`):
+Akiko's drive tells of no disc, and a second later of the new one. On the
+PC, with a karaoke disc in the CD player, another karaoke disc plays with
+its graphics, and Pinball Fantasies put in boots. On the badge the same:
+one karaoke disc after the other in the CD player (the title of the track
+shows from its first seconds), then Pinball Fantasies, which boots, and
+"(none)", for which the CD32 restarts.
+
+Not there: the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
 ## What you need
@@ -252,7 +284,8 @@ folder `/amiga`:
 | `*.adf`, `*.adz`, `*.dms` | Disk images: ADF, ADF packed with gzip (`.adz`) or DMS. The app unpacks `.adz` and `.dms` into memory when the disk goes in. A DMS file with a password does not go in. At most 64 files of each kind. |
 | `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
 | CD32: Kickstart and extended ROM | The CD32's Kickstart 3.1 (40.60), for example `kick-cd32.rom`, and its extended ROM (512 KB, for example `cd32-ext.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. |
-| `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
+| `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`, and MODE2/2352 or MODE2/2336 tracks as `.bin`: a disc with video tracks opens, but the video does not play), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
+| `*.cdg` | CD+G graphics (karaoke) for an audio track: next to the track's file, with the same name (`song.wav` and `song.cdg`). The CD32's CD player shows them when the track plays. |
 
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
@@ -484,6 +517,7 @@ After the menu closes, the next press opens the menu again.
 |---|---|
 | Back to the Amiga | The Amiga goes on where it stopped. |
 | DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
+| CD (the CD32, in the place of DF0) | Enter shows the CD images and "(none)". The disc changes as through the lid: the drive is empty for a second, then the new disc is in. The CD32's CD player goes on with the new disc; a CD32 that booted from its CD restarts, and a CD32 without a disc boots the one put in. The save states are those of the new CD. |
 | FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf`, `.adz` and `.dms` images (Left and Right). The disks in the drives go in again, writable or protected. |
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
@@ -706,6 +740,7 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `51-states-cd32.diff` | Save states on the CD32: three hooks more in `amiga_akiko_t` (`state_size`, `state_save`, `state_load`), and Akiko's state from them in an `AKIK` section. A CD32 whose host has no such hooks is refused. The app's `akiko.c` saves its registers, the CD drive (the command and result rings, the sector being read, the music being played and the sector in play), the NVRAM's I2C lines, the chunky-to-planar register and where the CD's reader reads ahead; not the NVRAM's bytes. | The menu's States on the CD32. On the PC (`ht-a12` with `HT_CD=`), Pinball Fantasies saved every 250 frames from 250 to 8750, with its CD music playing from frame 1029, gives the same picture and sound in the 300 frames after each of the 35 loads as without the load; the A1200's states load as before. |
 | `52-floppy-adz-write.diff` | A written `.adz` goes back to its file: the image packed again as gzip (deflate with one probe and greedy parsing; the ROM's `tdefl` on the badge, zlib on the PC) into `<disk>.adz.new`, which then takes the old file's place. The flush does it at once, or gives a copy of the image to the host's writer (`amiga_floppy_adz_writer()`): the app packs it in its task `ami-adz` while the Amiga runs on. An `.adz` opens writable when the file does: the app's guard (`rofiles.c`) decides, as for an `.adf`. A `.dms` stays write protected (until patch 53). | The menu's "FD writes" for `.adz` disks. On the PC, a boot block that writes a sector gives the same image from an `.adz` (unpacked after the run) as from an `.adf`; the `.adz` passes `gzip -t` and boots again. With "FD writes" off the `.adz` stays as it was, and a `.dms` stays protected with it on. |
 | `53-floppy-dms-write.diff` | A written `.dms` goes back to its file, as an `.adz` does (patch 52): `dms_pack()` reads the old file again and writes its header (with the new sizes, mode and CRC), its banner and `FILE_ID.DIZ` as they were, and the disk's 80 tracks packed with RLE (DMS's "simple" mode; a track that RLE does not make smaller is stored). A `.dms` opens writable when the file does. | The menu's "FD writes" for `.dms` disks. On the PC, eight DMS files (packed with the heavy modes, some with a banner) unpack to the same disk after they are packed again; a boot block that writes a sector gives the same image from a `.dms` as from an `.adf`, and with "FD writes" off the `.dms` stays as it was. |
+| `54-reset-akiko.diff` | The CPU's RESET instruction resets Akiko too, as the reset line of a CD32 does. Before, a CD32 that restarted itself (exec's `ColdReboot()`) sent its first drive command to an Akiko whose place in the command ring was still the old one: the drive answered no more. | A CD32 program that restarts the machine gets its CD drive back. On the PC, Pinball Fantasies gives the same 3000 frames and sound. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -759,7 +794,10 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
 - `cdimagetest` checks the CD images (`components/port/cdimage.c`): a
   `.cue` laid out as the Pinball Fantasies CD32 disc (a data track, an
   audio track after a PREGAP, one with its INDEX 00 in its file), a single
-  `.bin` with a MODE1/2352 data track, and a bare `.iso`.
+  `.bin` with a MODE1/2352 data track, and a bare `.iso`. A `.cdg` beside
+  an audio track: its packs come back from the subcode's interleave with
+  parity that checks out. A MODE2/2352 track: its user data after the
+  subheader.
 - The CD32 on the PC: esp32ami's host program with the app's Akiko linked
   in: `hosttest/cd32host.sh` builds `hosttest/build/cd32/ami_host` (the
   68EC020's translator through rvsim). Run it with `AMI_MODEL=3 AMI_CHIP_KB=2048 AMI_SLOW_KB=0

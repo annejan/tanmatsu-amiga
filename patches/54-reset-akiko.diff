@@ -1,0 +1,26 @@
+# (port) the RESET instruction resets Akiko too: a CD32 that restarts itself for a disc gets its drive back
+diff -ruN -x .git a/esp32ami/components/amiga/amiga.c b/esp32ami/components/amiga/amiga.c
+--- a/esp32ami/components/amiga/amiga.c	2026-12-13 15:23:10.633550118 +0100
++++ b/esp32ami/components/amiga/amiga.c	2026-12-13 17:24:34.252734920 +0100
+@@ -93,7 +93,10 @@
+     return M68K_INT_ACK_AUTOVECTOR;
+ }
+ 
+-/* RESET: the CIAs (the ROM overlay comes back), the custom chips */
++/* RESET: the CIAs (the ROM overlay comes back), the custom chips, the CD32's
++ * Akiko (its drive answers again from the start: a CD32 that finds its disc
++ * after the boot screen restarts itself with this instruction)
++ */
+ static void reset_instruction(void)
+ {
+     cia_reset();
+@@ -105,6 +108,9 @@
+     custom_reset();
+     copper_reset();
+     floppy_reset();
++    if (ami.akiko) {
++        ami.akiko->reset();
++    }
+ }
+ 
+ /* ---- The debugger (emudbg.h) ---- */

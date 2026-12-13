@@ -70,6 +70,48 @@ static unsigned sample0(const unsigned char* p) {
     return p[0] | p[1] << 8;
 }
 
+// GF(64), x^6 + x + 1: the syndromes of c[0..n-1] (highest power first) at
+// a^0 .. a^(k-1) all zero
+static unsigned char gf(unsigned char a, unsigned char b) {
+    unsigned char r = 0;
+    while (b) {
+        if (b & 1) {
+            r ^= a;
+        }
+        b >>= 1;
+        a = (unsigned char)(a << 1);
+        if (a & 0x40) {
+            a ^= 0x43;
+        }
+    }
+    return r;
+}
+
+static int rs_sound(const unsigned char* c, int n, int k) {
+    unsigned char root = 1;
+    for (int j = 0; j < k; j++) {
+        unsigned char syn = 0;
+        for (int i = 0; i < n; i++) {
+            syn = gf(syn, root) ^ c[i];
+        }
+        if (syn) {
+            return 0;
+        }
+        root = gf(root, 2);
+    }
+    return 1;
+}
+
+// A test .cdg pack: a CD+G instruction with data that tells it apart
+static void cdg_test_pack(int i, unsigned char* p) {
+    memset(p, 0, 24);
+    p[0] = 9;
+    p[1] = (unsigned char)(i % 64);
+    for (int j = 4; j < 20; j++) {
+        p[j] = (unsigned char)((i * 7 + j) % 64);
+    }
+}
+
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
     char        path[512];
@@ -81,6 +123,14 @@ int main(int argc, char** argv) {
     iso(path, 100);
     snprintf(path, sizeof(path), "%s/t2.wav", dir);
     wav(path, 300, 0);
+    snprintf(path, sizeof(path), "%s/t2.cdg", dir);
+    FILE* g = fopen(path, "wb");
+    for (int i = 0; i < 300 * 4; i++) {
+        unsigned char p[24];
+        cdg_test_pack(i, p);
+        fwrite(p, 1, 24, g);
+    }
+    fclose(g);
     snprintf(path, sizeof(path), "%s/t3.wav", dir);
     wav(path, 400, 1);
     snprintf(path, sizeof(path), "%s/disc.cue", dir);
@@ -102,6 +152,35 @@ int main(int argc, char** argv) {
     CHECK(cd_read_audio(560, b) && sample0(b) == 10 * 16, "track 3's INDEX 00 from its file (sector 10)");
     CHECK(cd_track_of(560) == 2 && cd_track_of(700) == 3 && cd_track_of(5) == 1, "the tracks of LSNs");
     CHECK(cd_read_audio(949, b) && !cd_read_audio(950, b), "up to the lead-out");
+
+    // CD+G: t2.cdg's packs, with parity and interleaved; the karaoke rippers'
+    // table (cdgtools, from karaoke-dx) takes them apart again
+    {
+        static const int offsets[24] = {0, 66, 125, 191, 100, 50, 150, 175, 8,  33,  58,  83,
+                                        108, 133, 158, 183, 16, 41, 25, 91, 116, 141, 166, 75};
+        static unsigned char raw[300 * 96];
+        bool                 read = cd_has_cdg();
+        for (int s = 0; s < 300; s++) {
+            read = read && cd_read_subcode(250 + s, raw + s * 96);
+        }
+        CHECK(read, "t2.cdg: a subcode for each of track 2's sectors");
+        int same = 0, sound = 0, high = 0;
+        for (int i = 0; i < (300 - 2) * 4; i++) {
+            unsigned char p[24], want[24];
+            for (int c = 0; c < 24; c++) {
+                p[c] = raw[i * 24 + offsets[c]];
+                high |= p[c] & 0xC0;
+            }
+            cdg_test_pack(i, want);
+            same += !memcmp(p, want, 2) && !memcmp(p + 4, want + 4, 16);
+            sound += rs_sound(p, 4, 2) && rs_sound(p, 24, 4) && (p[2] | p[3] | p[20] | p[21] | p[22] | p[23]);
+        }
+        CHECK(same == (300 - 2) * 4, "the packs come back from the interleave");
+        CHECK(sound == (300 - 2) * 4, "with Q and P parity that checks out");
+        CHECK(!high, "only the R-W bits (P and Q are the drive's)");
+        CHECK(!cd_read_subcode(700, b) && b[0] == 0 && b[95] == 0, "track 3 has no .cdg: none, zeros");
+        CHECK(!cd_read_subcode(42, b), "a data track has none");
+    }
     for (int s = 0; s < 300; s += 37) {
         CHECK(cd_read_audio(250 + s, b) && sample0(b) == (unsigned)(s * 16) % 0x8000, "track 2 sectors in order");
     }
@@ -136,6 +215,29 @@ int main(int argc, char** argv) {
     CHECK(cd_read_data(9, b) && b[0] == 9 && b[2047] == 9, "MODE1/2352: the user data");
     CHECK(!cd_read_data(10, b), "track 1 ends where track 2's INDEX 00 is");
     CHECK(cd_read_audio(20, b) && sample0(b) == 0x3412, "BINARY audio: little-endian");
+    cd_close();
+
+    // a MODE1/2352 data track and a MODE2/2352 track in a file of its own (a
+    // Video CD's, or the MPEG tracks of a CD32 disc): its user data after
+    // the 16 header and the 8 subheader bytes
+    snprintf(path, sizeof(path), "%s/m2.bin", dir);
+    f = fopen(path, "wb");
+    for (int s = 0; s < 20; s++) {
+        unsigned char r[CD_AUDIO_BYTES];
+        memset(r, 0xEE, sizeof(r));
+        memset(r + 24, 0x40 + s, 2324);
+        fwrite(r, 1, sizeof(r), f);
+    }
+    fclose(f);
+    snprintf(path, sizeof(path), "%s/m2.cue", dir);
+    f = fopen(path, "w");
+    fprintf(f, "FILE \"one.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+               "FILE \"m2.bin\" BINARY\n  TRACK 02 MODE2/2352\n    INDEX 01 00:00:00\n");
+    fclose(f);
+    CHECK(cd_open(path) && cd_tracks() == 2 && !cd_track(2)->audio, "a .cue with a MODE2/2352 track opens");
+    CHECK(cd_track(2)->start == 30 && cd_leadout() == 50, "the MODE2 track at 30, the lead-out at 50");
+    CHECK(cd_read_data(30 + 7, b) && b[0] == 0x47 && b[2047] == 0x47, "MODE2/2352: the user data after the subheader");
+    CHECK(cd_read_data(9, b) && b[0] == 9, "the MODE1 track before it still reads");
     cd_close();
 
     snprintf(path, sizeof(path), "%s/t1.iso", dir);

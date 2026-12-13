@@ -3,7 +3,9 @@
 //
 // A CD image for the CD32: a .cue sheet with its files (a data track as
 // .iso or .bin, audio tracks as .wav or .bin), or a bare .iso (one data
-// track). Sectors by their logical number (LSN: 0 is the first track's
+// track). MODE2 tracks (Video CD, CD-ROM XA) are data tracks: a sector's
+// first 2048 user bytes. An audio file may have CD+G graphics beside it: a .cdg file with
+// the same name (karaoke), 4 packs of 24 bytes for each of its sectors. Sectors by their logical number (LSN: 0 is the first track's
 // start, MSF 00:02:00). Plain C: the host test links it too.
 
 #pragma once
@@ -14,6 +16,7 @@
 #define CD_MAX_TRACKS   99
 #define CD_DATA_BYTES   2048    // a data sector's user bytes
 #define CD_AUDIO_BYTES  2352    // an audio sector: 588 stereo 16-bit samples
+#define CD_SUB_BYTES    96      // a sector's subcode: a byte for each of its 96 symbols
 
 typedef struct {
     int  start;                 // LSN of its INDEX 01
@@ -35,3 +38,10 @@ bool cd_read_data(int lsn, uint8_t* dst);
 // An audio sector's 2352 bytes, little-endian samples; silence where the
 // image has none (a pregap); false outside the disc
 bool cd_read_audio(int lsn, uint8_t* dst);
+// A sector's R-W subcode as the drive gives it: 96 bytes, the 6 R-W bits of
+// a symbol in the low bits of each (P and Q zero), the CD+G packs of the
+// track's .cdg with their parity and interleaved as on a disc. False (dst
+// zero) where there is no .cdg.
+bool cd_read_subcode(int lsn, uint8_t* dst);
+// Whether any track has a .cdg
+bool cd_has_cdg(void);
