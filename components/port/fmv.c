@@ -600,14 +600,19 @@ static uint8_t* s_in;
 
 // A picture as the decoder made it: Y, Cb and Cr (4:2:0) in one piece of
 // memory, a "set" (SET_BYTES at its y: cb SET_Y on, cr SET_C after that).
-// The presenter makes the colours of the rows it draws (row_rgb()). The
-// card has QUEUE + 3 sets: one for each of the queue's pictures and, in
-// place of pl_mpeg's own memory, the decoder's three frames (ours_in()).
-// A B picture then goes into the queue without a copy: its set and the
-// queue's change places.
+// The presenter makes the colours of the rows it draws (row_rgb()), or the
+// PPA does (fmv_rows_yuv()). The card has SETS sets. In place of pl_mpeg's
+// own memory the decoder's three frames are sets (ours_in()), and a picture
+// of the queue is the decoder's set itself, not a copy: the decoder reads
+// its reference pictures, the screen reads them too. Before the decoder
+// writes a picture, the frame it writes gets a set that no picture of the
+// queue has (frame_for_decode()). SETS: the decoder's 3, the queue's
+// QUEUE - 1 pictures to come, the one on the screen, and one the presenter
+// may still read.
 #define SET_Y       (PIC_W * PIC_H)
 #define SET_C       (PIC_W / 2 * (PIC_H / 2))
 #define SET_BYTES   (SET_Y + 2 * SET_C)
+#define SETS        (QUEUE + 4)
 
 typedef struct {
     uint8_t* y;                         // the set
@@ -630,8 +635,9 @@ static volatile int      s_shown = -1;              // the queue's picture on th
 static volatile uint32_t s_serial;
 static volatile bool     s_behind;                  // a picture was due and none was ready: B pictures are skipped
 static uint32_t          s_n_skip, s_n_drop;
-static uint8_t*          s_dset[3];                 // the sets for a decoder's frames, while it has its own
+static uint8_t*          s_sets[SETS];
 static bool              s_dec_ours;                // the decoder's frames are sets
+static _Atomic(uint8_t*) s_reading;                 // the set the presenter reads now
 static uint32_t          s_owe;                     // pictures the screen is behind the stream
 
 static bool cl_asks(void) {
@@ -1106,66 +1112,108 @@ static void frame_to_set(plm_frame_t* f, uint8_t* set) {
     f->cr.data = set + SET_Y + SET_C;
 }
 
+// Whether a picture of the queue has the set: one to come, the one on the
+// screen, or the one the presenter reads now
+static bool in_queue(const uint8_t* set) {
+    // (the queue's read place before the screen's picture: cl_show_next()
+    // stores them the other way round, so a picture that goes to the screen
+    // meanwhile is in one of the two)
+    const uint32_t from = LOAD(s_q_r), to = s_q_w;
+    const int      shown = LOAD(s_shown);
+    bool           used  = set == LOAD(s_reading) || (shown >= 0 && s_q[shown].y == set);
+    for (uint32_t q = from; q != to && !used; q++) {
+        used = s_q[q % QUEUE].y == set;
+    }
+    return used;
+}
+
+// A set that no picture of the queue has, no frame of the decoder, and
+// that is not a or b; NULL: none
+static uint8_t* free_set(const uint8_t* a, const uint8_t* b) {
+    for (int i = 0; i < SETS; i++) {
+        uint8_t* set  = s_sets[i];
+        bool     used = set == a || set == b || in_queue(set);
+        if (s_dec_ours) {
+            used = used || s_vdec->frame_current.y.data == set || s_vdec->frame_forward.y.data == set ||
+                   s_vdec->frame_backward.y.data == set;
+        }
+        if (!used) {
+            return set;
+        }
+    }
+    return NULL;
+}
+
 // The decoder's three frames into sets (once for each decoder, when it has
 // its frames: with what they hold, they are its reference pictures)
 static void ours_in(void) {
-    plm_frame_t* f[3] = {&s_vdec->frame_current, &s_vdec->frame_forward, &s_vdec->frame_backward};
+    plm_frame_t* f[3]   = {&s_vdec->frame_current, &s_vdec->frame_forward, &s_vdec->frame_backward};
+    uint8_t*     set[3] = {NULL, NULL, NULL};
     for (int i = 0; i < 3; i++) {
-        uint8_t* set = s_dset[i];
-        memcpy(set, f[i]->y.data, (size_t)f[i]->y.width * f[i]->y.height);
-        memcpy(set + SET_Y, f[i]->cb.data, (size_t)f[i]->cb.width * f[i]->cb.height);
-        memcpy(set + SET_Y + SET_C, f[i]->cr.data, (size_t)f[i]->cr.width * f[i]->cr.height);
-        frame_to_set(f[i], set);
-        s_dset[i] = NULL;
+        set[i] = free_set(set[0], set[1]);
+        if (!set[i]) {
+            return;                     // (cannot be: pl_mpeg's own memory stays, pictures are copied)
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        memcpy(set[i], f[i]->y.data, (size_t)f[i]->y.width * f[i]->y.height);
+        memcpy(set[i] + SET_Y, f[i]->cb.data, (size_t)f[i]->cb.width * f[i]->cb.height);
+        memcpy(set[i] + SET_Y + SET_C, f[i]->cr.data, (size_t)f[i]->cr.width * f[i]->cr.height);
+        frame_to_set(f[i], set[i]);
     }
     s_dec_ours = true;
 }
 
-// and back, before the decoder goes
+// Before the decoder goes: its frames are its own again (pl_mpeg's memory
+// is not ours to free, and the sets stay the card's)
 static void ours_out(void) {
-    if (s_dec_ours) {
-        s_dset[0]  = s_vdec->frame_current.y.data;
-        s_dset[1]  = s_vdec->frame_forward.y.data;
-        s_dset[2]  = s_vdec->frame_backward.y.data;
-        s_dec_ours = false;
+    s_dec_ours = false;
+}
+
+// Before a picture is decoded: the frame it is written in (frame_current,
+// for every kind of picture) must not be a picture of the queue
+static void frame_for_decode(void) {
+    if (s_dec_ours && in_queue(s_vdec->frame_current.y.data)) {
+        uint8_t* set = free_set(NULL, NULL);
+        if (set) {
+            frame_to_set(&s_vdec->frame_current, set);
+        }
     }
 }
 
-// The decoder's picture into the queue's place p. A B picture's set changes
-// places with p's (no later picture needs it); an I or a P picture is copied
-// (the decoder goes on from it).
-static void take(plm_frame_t* f, pic_t* p, bool b_picture) {
+// The decoder's picture into the queue's place p: its set itself (see
+// frame_for_decode()), or a copy of a picture that is not in a set
+static void take(plm_frame_t* f, pic_t* p) {
     int w = (int)f->width > PIC_W ? PIC_W : (int)f->width, h = (int)f->height > PIC_H ? PIC_H : (int)f->height;
     p->w  = w & ~1;
     p->h  = h & ~1;
-    if (!fits(f)) {
-        // (a bigger picture than the card's: its top left part)
-        p->ys = PIC_W;
-        p->cs = PIC_W / 2;
-        for (int row = 0; row < p->h; row++) {
-            memcpy(p->y + (size_t)row * PIC_W, f->y.data + (size_t)row * f->y.width, (size_t)p->w);
-        }
-        for (int row = 0; row < p->h / 2; row++) {
-            memcpy(p->y + SET_Y + (size_t)row * (PIC_W / 2), f->cb.data + (size_t)row * f->cb.width, (size_t)p->w / 2);
-            memcpy(p->y + SET_Y + SET_C + (size_t)row * (PIC_W / 2), f->cr.data + (size_t)row * f->cr.width,
-                   (size_t)p->w / 2);
-        }
-        return;
-    }
-    p->ys = (int)f->y.width;
-    p->cs = (int)f->cb.width;
-    if (!s_dec_ours) {
+    if (fits(f) && !s_dec_ours) {
         ours_in();
     }
-    if (b_picture && f == &s_vdec->frame_current) {
-        uint8_t* set = f->y.data;
-        frame_to_set(f, p->y);
-        p->y = set;
+    if (fits(f) && s_dec_ours) {
+        p->ys = (int)f->y.width;
+        p->cs = (int)f->cb.width;
+        p->y  = f->y.data;
         return;
     }
-    memcpy(p->y, f->y.data, (size_t)f->y.width * f->y.height);
-    memcpy(p->y + SET_Y, f->cb.data, (size_t)f->cb.width * f->cb.height);
-    memcpy(p->y + SET_Y + SET_C, f->cr.data, (size_t)f->cr.width * f->cr.height);
+    // (a bigger picture than the card's: its top left part)
+    uint8_t* set = free_set(NULL, NULL);
+    if (!set) {
+        return;                         // (cannot be: the place keeps its picture)
+    }
+    p->y  = set;
+    p->ys = PIC_W;
+    p->cs = PIC_W / 2;
+    const int cw = (int)f->y.width < PIC_W ? (int)f->y.width : PIC_W;
+    const int ch = (int)f->y.height < PIC_H ? (int)f->y.height : PIC_H;
+    for (int row = 0; row < ch; row++) {
+        memcpy(set + (size_t)row * PIC_W, f->y.data + (size_t)row * f->y.width, (size_t)cw);
+    }
+    for (int row = 0; row < ch / 2; row++) {
+        memcpy(set + SET_Y + (size_t)row * (PIC_W / 2), f->cb.data + (size_t)row * f->cb.width, (size_t)cw / 2);
+        memcpy(set + SET_Y + SET_C + (size_t)row * (PIC_W / 2), f->cr.data + (size_t)row * f->cr.width,
+               (size_t)cw / 2);
+    }
 }
 
 int fmv_service(void) {
@@ -1240,25 +1288,29 @@ int fmv_service(void) {
 #ifdef FMV_TEST_SKIP
     s_vdec->skip_b = 1;                 // (a test on the PC: every B picture)
 #endif
+    frame_for_decode();
     plm_frame_t* f = plm_video_decode(s_vdec);
     if (!f) {
         return 0;
     }
     pic_t* p = &s_q[s_q_w % QUEUE];
     if (s_vdec->skipped_b) {
+        // (the picture before it again: its set, no copy)
         const pic_t* before = &s_q[(s_q_w + QUEUE - 1) % QUEUE];
-        memcpy(p->y, before->y, SET_BYTES);
-        p->ys   = before->ys;
-        p->cs   = before->cs;
-        p->w    = before->w;
-        p->h    = before->h;
+        if (!before->y) {
+            return 2;                   // (no picture yet)
+        }
+        *p      = *before;
         p->same = true;
         s_n_skip++;
     } else {
         DBG("picture %u: %ux%u\n", s_q_w, f->width, f->height);
         const int64_t t0 = NOW_US();
-        take(f, p, s_vdec->picture_type == PLM_VIDEO_PICTURE_TYPE_B);
+        take(f, p);
         s_us_convert += (uint32_t)(NOW_US() - t0);
+        if (!p->y) {
+            return 0;
+        }
         p->same = false;
     }
     STORE(s_q_w, s_q_w + 1);
@@ -1433,20 +1485,18 @@ void fmv_stop(void) {
         ours_out();
         plm_video_destroy(s_vdec);
     }
-    for (int i = 0; i < 3; i++) {
-        free(s_dset[i]);
-        s_dset[i] = NULL;
+    for (int i = 0; i < SETS; i++) {
+        free(s_sets[i]);
+        s_sets[i] = NULL;
     }
+    STORE(s_reading, NULL);
     if (s_vbuf) {
         plm_buffer_destroy(s_vbuf);
     }
     if (s_adec) {
         plm_audio_destroy(s_adec);      // (its buffer with it)
     }
-    for (int i = 0; i < QUEUE; i++) {
-        free(s_q[i].y);
-        s_q[i].y = NULL;
-    }
+    memset(s_q, 0, sizeof(s_q));
     free(s_ram);
     free(s_in);
     free(s_ring);
@@ -1478,13 +1528,9 @@ bool fmv_start(const uint8_t* rom) {
     s_raw  = BIG_ALLOC(A_SLOTS * sizeof(*s_raw));
     s_pcm  = BIG_ALLOC(A_SLOTS * sizeof(*s_pcm));
     bool ok = s_ram && s_in && s_ring && s_raw && s_pcm;
-    for (int i = 0; i < QUEUE; i++) {
-        s_q[i].y = BIG_ALLOC(SET_BYTES);
-        ok       = ok && s_q[i].y;
-    }
-    for (int i = 0; i < 3; i++) {
-        s_dset[i] = BIG_ALLOC(SET_BYTES);
-        ok        = ok && s_dset[i];
+    for (int i = 0; i < SETS; i++) {
+        s_sets[i] = BIG_ALLOC(SET_BYTES);
+        ok        = ok && s_sets[i];
     }
     if (ok) {
         s_vbuf = plm_buffer_create_with_capacity(VBUF_BYTES);
@@ -1631,6 +1677,65 @@ void fmv_line(int y, uint16_t* dst) {
 // line is the card's, which fmv_covers() said it would be)
 void fmv_line_lores(int y, uint16_t* dst) {
     line(y, dst, AMIGA_SCREEN_WIDTH / 2, 0, amiga_screen_lores() ? amiga_render_line_rgb565_lores : NULL);
+}
+
+// The view's rows as the P4's PPA takes YUV 4:2:0 (hal/color_types.h's
+// OUYY_EVYY: a row of U Y Y, then a row of V Y Y, a U and a V for four
+// pixels), w pixels wide from lores column x0: the planes as the decoder
+// made them, no colours made here. A pair of rows takes its first row's U
+// and V.
+void fmv_rows_yuv(int y0, int ystep, int lines, int x0, int w, uint8_t* dst) {
+    // (the picture's record as it is now, and its set kept from the decoder
+    // while it is read)
+    const int    shown = LOAD(s_shown);
+    const pic_t  pic   = shown >= 0 ? s_q[shown] : (pic_t){0};
+    const pic_t* p     = shown >= 0 && !cl.blank && pic.y ? &pic : NULL;
+    STORE(s_reading, pic.y);
+    // (the border's colour: BT.601, 16 to 235)
+    const int     br = (cl.border >> 16) & 255, bg = (cl.border >> 8) & 255, bb = cl.border & 255;
+    const uint8_t by = (uint8_t)(((66 * br + 129 * bg + 25 * bb + 128) >> 8) + 16);
+    const uint8_t bu = (uint8_t)(((-38 * br - 74 * bg + 112 * bb + 128) >> 8) + 128);
+    const uint8_t bv = (uint8_t)(((112 * br - 94 * bg - 18 * bb + 128) >> 8) + 128);
+    // the picture's columns [a, b) of the row's w
+    int a = w, b = w, from = 0;
+    if (p) {
+        a    = ((AMIGA_SCREEN_WIDTH / 2 - p->w) / 2 - x0) & ~1;
+        b    = a + p->w;
+        from = a < 0 ? -a : 0;
+        a    = a < 0 ? 0 : a > w ? w : a;
+        b    = b < a ? a : b > w ? w : b;
+    }
+    int crow = -1;
+    for (int i = 0; i < lines; i++) {
+        const int  y   = y0 + i * ystep;
+        const int  row = p ? (y >> 1) + (p->h - AMIGA_SCREEN_LINES) / 2 : -1;
+        const bool in  = p && row >= 0 && row < p->h;
+        if (!(i & 1) || crow < 0) {
+            crow = in ? row >> 1 : -1;
+        }
+        const uint8_t bc = i & 1 ? bv : bu;
+        int           x  = 0;
+        if (in && crow >= 0) {
+            const uint8_t* ys = p->y + (size_t)row * p->ys + from;
+            const uint8_t* cs = p->y + SET_Y + (i & 1 ? SET_C : 0) + (size_t)crow * p->cs + (from >> 1);
+            for (; x < a; x += 2) {
+                *dst++ = bc;
+                *dst++ = by;
+                *dst++ = by;
+            }
+            for (; x < b; x += 2) {
+                *dst++  = *cs++;
+                *dst++  = ys[0];
+                *dst++  = ys[1];
+                ys     += 2;
+            }
+        }
+        for (; x < w; x += 2) {
+            *dst++ = bc;
+            *dst++ = by;
+            *dst++ = by;
+        }
+    }
 }
 
 bool fmv_covers(int y0, int ystep, int lines) {

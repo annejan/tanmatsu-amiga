@@ -534,6 +534,36 @@ int main(int argc, char** argv) {
             char path[512];
             snprintf(path, sizeof(path), "%s-%05d.ppm", out, f);
             write_ppm(path, pic, w, h);
+#ifdef HT_CD32
+            // The rows the badge gives the PPA under a video that covers
+            // the view ("pal"), with the PPA's colours made here (BT.601,
+            // 16 to 235)
+            const view_info_t* pv = view_info(VIEW_PAL);
+            if (getenv("HT_FMV") && fmv_covers(pv->y0, pv->ystep, pv->lines)) {
+                const int      yw = pv->w / 2, yh = pv->lines;
+                uint8_t*       yuv = malloc((size_t)yw * yh * 3 / 2);
+                uint16_t*      rgb = malloc((size_t)yw * yh * sizeof(uint16_t));
+                fmv_rows_yuv(pv->y0, pv->ystep, yh, pv->x0 / 2, yw, yuv);
+                for (int yy = 0; yy < yh; yy++) {
+                    const uint8_t* r0 = yuv + (size_t)(yy & ~1) * (yw / 2 * 3);
+                    const uint8_t* me = yuv + (size_t)yy * (yw / 2 * 3);
+                    for (int x = 0; x < yw; x++) {
+                        const int Y = 298 * (me[x / 2 * 3 + 1 + (x & 1)] - 16);
+                        const int U = r0[x / 2 * 3] - 128, V = r0[(yw / 2 * 3) + x / 2 * 3] - 128;
+                        int       R = (Y + 409 * V + 128) >> 8, G = (Y - 100 * U - 208 * V + 128) >> 8,
+                                  B = (Y + 516 * U + 128) >> 8;
+                        R = R < 0 ? 0 : R > 255 ? 255 : R;
+                        G = G < 0 ? 0 : G > 255 ? 255 : G;
+                        B = B < 0 ? 0 : B > 255 ? 255 : B;
+                        rgb[(size_t)yy * yw + x] = (uint16_t)((R >> 3) << 11 | (G >> 2) << 5 | (B >> 3));
+                    }
+                }
+                snprintf(path, sizeof(path), "%s-yuv-%05d.ppm", out, f);
+                write_ppm(path, rgb, yw, yh);
+                free(yuv);
+                free(rgb);
+            }
+#endif
             for (int v = 0; views && v < VIEW_COUNT; v++) {
                 bool lores = false;
 #ifdef HT_TUNED

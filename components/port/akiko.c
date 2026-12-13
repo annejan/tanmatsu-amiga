@@ -121,7 +121,8 @@ typedef struct {
     volatile int want;              // the next sector the emulator wants (-1: none)
 } ring_t;
 
-static ring_t s_data_ring  = {.bytes = CD_MODE2_BYTES};  // (a sector after its header)
+static ring_t    s_data_ring  = {.bytes = CD_MODE2_BYTES};  // (a sector after its header)
+static unsigned  s_read_errors;                             // sectors in the disc that did not read
 static ring_t s_audio_ring = {.bytes = CD_AUDIO_BYTES + CD_SUB_BYTES};  // (its subcode after it)
 
 // The subcode of the sectors that started playing, for the lines to send.
@@ -202,6 +203,9 @@ static int ring_fill(ring_t* r, bool audio, int most) {
         uint8_t* p  = r->buf + (size_t)i * (size_t)r->bytes;
         bool     ok = audio ? cd_read_audio(lsn, p) : read_data(lsn, p);
         if (!ok) {
+            if (lsn < cd_leadout()) {
+                s_read_errors++;                // (for the debug build's log: akiko_debug())
+            }
             break;                              // (past the end, or not data: nothing more ahead)
         }
         if (audio) {
@@ -214,6 +218,12 @@ static int ring_fill(ring_t* r, bool audio, int most) {
         }
     }
     return done;
+}
+
+void akiko_debug(int* data_want, int* audio_want, unsigned* errors) {
+    *data_want  = s_data_ring.want;
+    *audio_want = s_audio_ring.want;
+    *errors     = s_read_errors;
 }
 
 int akiko_service(void) {

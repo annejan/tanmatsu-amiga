@@ -33,6 +33,7 @@ bool cd_is_open(void);
 int               cd_tracks(void);         // 0: none
 const cd_track_t* cd_track(int n);         // 1 .. cd_tracks()
 int               cd_leadout(void);        // LSN after the last track
+int               cd_errno(void);          // the last failed open of a track file: its errno (0: none)
 int               cd_track_of(int lsn);    // the track lsn is in (1 ..), 0 before the first
 
 // A data sector's 2048 bytes; false outside a data track

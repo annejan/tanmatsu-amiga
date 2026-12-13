@@ -64,3 +64,10 @@ uint32_t fmv_picture(void);
 void     fmv_line(int y, uint16_t* dst);
 void     fmv_line_lores(int y, uint16_t* dst);
 bool     fmv_covers(int y0, int ystep, int lines);
+
+// For a view the card's picture covers (fmv_covers()), on the badge: its
+// rows as the P4's PPA takes YUV 4:2:0 (a row of U Y Y, then a row of V Y
+// Y: 3 bytes for 2 pixels), w pixels (even) from lores column x0 (even),
+// `lines` rows (even) from line y0 in steps of ystep. The PPA makes the
+// colours and scales: no colour work here.
+void fmv_rows_yuv(int y0, int ystep, int lines, int x0, int w, uint8_t* dst);

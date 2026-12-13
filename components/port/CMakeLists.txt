@@ -61,3 +61,7 @@ if(NOT AMIGA_RELEASE)
     # crashlog.c keeps the registers of a crash for the next run
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 endif()
+
+# The MPEG decoder (pl_mpeg, in fmv.c) is the badge's limit for a Video CD's
+# 25 pictures a second.
+set_source_files_properties(fmv.c PROPERTIES COMPILE_OPTIONS "-O3")

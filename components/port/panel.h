@@ -26,3 +26,8 @@ uint16_t* panel_alloc_source(void);
 // Puts pic (l->src_w x l->src_h) on the panel as the layout says. A new place
 // on the panel (out_x, out_y, out_w, out_h) first paints both buffers black.
 esp_err_t panel_present(const uint16_t* pic, const view_layout_t* l, panel_times_t* times);
+
+// The same for a picture in the PPA's YUV 4:2:0 (a row of U Y Y, then a row
+// of V Y Y; 16 to 235, BT.601; src_w and src_h even): the PPA makes the
+// colours. In the memory of panel_alloc_source().
+esp_err_t panel_present_yuv(const uint8_t* pic, const view_layout_t* l, panel_times_t* times);

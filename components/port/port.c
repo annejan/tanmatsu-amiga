@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "akiko.h"
+#include "cdimage.h"
 #include "fmv.h"
 #include "amiga.h"
 #include "bsp/device.h"
@@ -1358,25 +1359,33 @@ static void pres_task(void* arg) {
         s_redraw                 = false;
         const view_t       view  = s_view;
         const bool         box   = s_box_shown;
-        // (lores also under a video that covers the view: half the pixels)
+        // Under a video that covers the view (every line the card's): its
+        // rows as the decoder made them, for the PPA to make the colours
+        // of (lores wide: the card's picture is 352)
         const view_info_t* vi    = view_info(view);
-        const bool         lores = !box && vi->lores_ok &&
-                                   (amiga_screen_lores() || (fmv && fmv_covers(vi->y0, vi->ystep, vi->lines)));
+        const bool         video = fmv && !box && vi->lores_ok && vi->repeat == 1 &&
+                                   fmv_covers(vi->y0, vi->ystep, vi->lines);
+        const bool         lores = video || (!box && vi->lores_ok && amiga_screen_lores());
         view_layout_t      layout;
         view_layout(view, lores, &layout);
 
         const int64_t t0 = esp_timer_get_time();
-        view_render(view, lores, amiga_screen_width(),
-                    fmv ? (lores ? fmv_line_lores : fmv_line)
-                        : (lores ? amiga_render_line_rgb565_lores : amiga_render_line_rgb565),
-                    s_src, s_tmp);
+        if (video) {
+            fmv_rows_yuv(vi->y0, vi->ystep, vi->lines, vi->x0 / 2, vi->w / 2, (uint8_t*)s_src);
+        } else {
+            view_render(view, lores, amiga_screen_width(),
+                        fmv ? (lores ? fmv_line_lores : fmv_line)
+                            : (lores ? amiga_render_line_rgb565_lores : amiga_render_line_rgb565),
+                        s_src, s_tmp);
+        }
         if (box && xSemaphoreTake(s_box_lock, pdMS_TO_TICKS(5)) == pdTRUE) {
             overlay_put(s_box, s_src, layout.src_w, layout.src_h, 8, 4);
             xSemaphoreGive(s_box_lock);
         }
         const int64_t t1 = esp_timer_get_time();
         panel_times_t times;
-        esp_err_t     res = panel_present(s_src, &layout, &times);
+        esp_err_t     res = video ? panel_present_yuv((const uint8_t*)s_src, &layout, &times)
+                                  : panel_present(s_src, &layout, &times);
         portENTER_CRITICAL(&s_mux);
         s_cnt.render_us += (uint64_t)(t1 - t0);
         if (res == ESP_OK) {
@@ -1617,6 +1626,13 @@ static void measure(int64_t now) {
             memcpy(last, c, sizeof(last));
         }
         append_figures(line);
+        if (cd_is_open()) {
+            int      dw, aw;
+            unsigned errs;
+            akiko_debug(&dw, &aw, &errs);
+            const size_t n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, " cd=%d/%d cderr=%u/%d", dw, aw, errs, cd_errno());
+        }
         ESP_LOGI(TAG, "%s", line);
 #endif
         reset_period();
@@ -1686,18 +1702,19 @@ static int  answer(void);
 #ifndef AMIGA_RELEASE
 // Debug builds: /sd/amiga/autorun runs the Amiga without keys, for tests on
 // the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
-// <frame>", "play <frame>" (the CD32 pad's play button, for 10 frames) and
+// <frame>", "play <frame>" (the CD32 pad's play button, for 10 frames),
+// "fire <frame>" (the joystick's fire button in port 2, for 10 frames) and
 // "leave <frame>" (slots 1-3; frames of this run), in order.
 // The start (main.c) takes the last choices without asking.
 #define AUTORUN_STEPS 16
 static struct {
-    char     kind;  // 's', 'l', 'q', 'p'
+    char     kind;  // 's', 'l', 'q', 'p', 'f'
     int      slot;
     uint32_t frame;
 } s_auto[AUTORUN_STEPS];
 static int     s_auto_n, s_auto_at;
 static bool    s_auto_busy;
-static uint32_t s_auto_pad_until;
+static uint32_t s_auto_pad_until, s_auto_fire_until;
 static int64_t s_auto_t0;
 
 static void autorun_read(void) {
@@ -1716,6 +1733,8 @@ static void autorun_read(void) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){'q', 0, frame};
         } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "play") == 0) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){'p', 0, frame};
+        } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "fire") == 0) {
+            s_auto[s_auto_n++] = (typeof(s_auto[0])){'f', 0, frame};
         }
     }
     fclose(f);
@@ -1749,7 +1768,18 @@ static bool autorun_step(void) {
         s_auto_pad_until = 0;
         amiga_cd32_pad(0);
     }
+    if (s_auto_fire_until && s_frames >= s_auto_fire_until) {
+        s_auto_fire_until = 0;
+        amiga_joystick(0);
+    }
     if (s_auto_at >= s_auto_n || s_frames < s_auto[s_auto_at].frame) {
+        return false;
+    }
+    if (s_auto[s_auto_at].kind == 'f') {
+        autorun_log("fire");
+        amiga_joystick(AMIGA_JOY_FIRE);
+        s_auto_fire_until = s_frames + 10;
+        s_auto_at++;
         return false;
     }
     if (s_auto[s_auto_at].kind == 'p') {

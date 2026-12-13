@@ -151,7 +151,17 @@ static void clear_buffers(void) {
     esp_cache_msync(s_back, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
 }
 
+static esp_err_t present(const void* pic, const view_layout_t* l, panel_times_t* times, bool yuv);
+
 esp_err_t panel_present(const uint16_t* pic, const view_layout_t* l, panel_times_t* times) {
+    return present(pic, l, times, false);
+}
+
+esp_err_t panel_present_yuv(const uint8_t* pic, const view_layout_t* l, panel_times_t* times) {
+    return present(pic, l, times, true);
+}
+
+static esp_err_t present(const void* pic, const view_layout_t* l, panel_times_t* times, bool yuv) {
     memset(times, 0, sizeof(*times));
     if (s_ppa == NULL) {
         return ESP_ERR_INVALID_STATE;
@@ -216,7 +226,10 @@ esp_err_t panel_present(const uint16_t* pic, const view_layout_t* l, panel_times
                 .block_h        = (uint32_t)l->src_h,
                 .block_offset_x = 0,
                 .block_offset_y = 0,
-                .srm_cm         = PPA_SRM_COLOR_MODE_RGB565,
+                .srm_cm         = yuv ? PPA_SRM_COLOR_MODE_YUV420 : PPA_SRM_COLOR_MODE_RGB565,
+                // (a video's: MPEG's 16 to 235, BT.601)
+                .yuv_range      = PPA_COLOR_RANGE_LIMIT,
+                .yuv_std        = PPA_COLOR_CONV_STD_RGB_YUV_BT601,
             },
         .out =
             {

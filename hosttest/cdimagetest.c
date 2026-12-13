@@ -7,9 +7,11 @@
 // a single .bin with MODE1/2352 and a MOTOROLA audio track; a bare .iso.
 // cdimagetest <folder for the files>
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 
 #include "cdimage.h"
 
@@ -250,6 +252,47 @@ int main(int argc, char** argv) {
     CHECK(cd_open(path) && cd_tracks() == 1 && cd_leadout() == 100 && cd_read_data(99, b) && b[1] == 99,
           "a bare .iso: one data track");
     cd_close();
+    // A CD of 30 tracks, each in a file of its own, where 12 files can be
+    // open (the badge's SD card: 10): a track file is open only while it
+    // is read
+    {
+        char cue[4096] = "";
+        for (int t = 1; t <= 30; t++) {
+            char name[32];
+            snprintf(name, sizeof(name), "many%02d.bin", t);
+            snprintf(path, sizeof(path), "%s/%s", dir, name);
+            f = fopen(path, "wb");
+            for (int sec = 0; sec < 4; sec++) {
+                unsigned char r[CD_AUDIO_BYTES];
+                memset(r, t, sizeof(r));
+                r[1] = (unsigned char)sec;
+                fwrite(r, 1, sizeof(r), f);
+            }
+            fclose(f);
+            snprintf(cue + strlen(cue), sizeof(cue) - strlen(cue),
+                     "FILE \"%s\" BINARY\n  TRACK %02d AUDIO\n    INDEX 01 00:00:00\n", name, t);
+        }
+        snprintf(path, sizeof(path), "%s/many.cue", dir);
+        f = fopen(path, "w");
+        fputs(cue, f);
+        fclose(f);
+        struct rlimit before, few;
+        getrlimit(RLIMIT_NOFILE, &before);
+        few          = before;
+        few.rlim_cur = 12;
+        setrlimit(RLIMIT_NOFILE, &few);
+        bool ok = cd_open(path) && cd_tracks() == 30 && cd_leadout() == 120;
+        for (int pass = 0; pass < 2 && ok; pass++) {
+            for (int t = 1; t <= 30 && ok; t++) {
+                const int n = pass ? 31 - t : t;
+                ok = cd_read_audio((n - 1) * 4 + 3, b) && b[0] == n && b[1] == 3;
+            }
+        }
+        cd_close();
+        setrlimit(RLIMIT_NOFILE, &before);
+        CHECK(ok, "30 track files with 12 open files allowed: every track reads, twice");
+    }
+
     snprintf(path, sizeof(path), "%s/missing.cue", dir);
     CHECK(!cd_open(path), "a .cue that isn't there");
 
