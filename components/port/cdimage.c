@@ -20,6 +20,7 @@
 
 typedef struct {
     FILE* f;
+    FILE* cdg;                  // its CD+G packs (a .cdg beside it), or NULL
     long  offset;               // the first sector's byte (a .wav's data chunk)
     int   sectors;
     int   bytes;                // a sector's bytes in the file: 2048 or 2352
@@ -48,6 +49,8 @@ typedef struct {
 } cd_cache_t;
 
 static cd_cache_t s_data_cache, s_audio_cache;
+
+static void cdg_forget(void);
 
 bool cd_is_open(void) {
     return s_ntracks > 0;
@@ -80,8 +83,12 @@ void cd_close(void) {
         if (s_files[i].f) {
             fclose(s_files[i].f);
         }
+        if (s_files[i].cdg) {
+            fclose(s_files[i].cdg);
+        }
     }
     memset(s_files, 0, sizeof(s_files));
+    cdg_forget();
     s_nfiles = s_ntracks = s_leadout = 0;
     free(s_data_cache.buf);
     free(s_audio_cache.buf);
@@ -163,10 +170,29 @@ static const char* word(const char* s, char* out, size_t len) {
     return s;
 }
 
+// A .cdg beside an audio file: the same name with .cdg (or .CDG) for its end
+static FILE* open_cdg(const char* path) {
+    char        name[512];
+    const char* dot = strrchr(path, '.');
+    size_t      n   = dot && !strchr(dot, '/') ? (size_t)(dot - path) : strlen(path);
+    if (n > sizeof(name) - 5) {
+        return NULL;
+    }
+    FILE* f = NULL;
+    for (int i = 0; i < 2 && !f; i++) {
+        snprintf(name, sizeof(name), "%.*s%s", (int)n, path, i ? ".CDG" : ".cdg");
+        f = fopen(name, "rb");
+    }
+    return f;
+}
+
 static bool open_file(cd_file_t* cf, const char* path, const char* type) {
     cf->f = fopen(path, "rb");
     if (!cf->f) {
         return false;
+    }
+    if (strcasecmp(type, "BINARY") != 0 || strlen(path) < 4 || strcasecmp(path + strlen(path) - 4, ".iso") != 0) {
+        cf->cdg = open_cdg(path);
     }
     long size = 0;
     if (!strcasecmp(type, "WAVE")) {
@@ -390,6 +416,138 @@ bool cd_read_audio(int lsn, uint8_t* dst) {
         }
     } else {
         memcpy(dst, p, CD_AUDIO_BYTES);
+    }
+    return true;
+}
+
+// ---- CD+G (R-W subcode) from a .cdg beside an audio file ----
+//
+// A .cdg holds the packs as a player sees them: 24 six-bit symbols, 4 for
+// each sector, without parity. On a disc each pack has its parity (Reed-
+// Solomon over GF(64), x^6 + x + 1: Q in symbols 2-3 over symbols 0-1, P in
+// 20-23 over 0-19) and its symbols are interleaved: the pairs 1/18, 2/5 and
+// 3/23 swap places, and the symbol in place n is delayed by n % 8 packs.
+// The CD32's ROM undoes this itself, as with a real disc (WinUAE gives it
+// a disc's raw subcode the same way).
+
+#define CDG_PACK        24
+#define CDG_DELAY       7       // the longest delay, in packs
+#define CDG_CACHE_PACKS 512     // 128 sectors' packs
+
+static struct {
+    uint8_t buf[(CDG_CACHE_PACKS + CDG_DELAY) * CDG_PACK];
+    int     file, from, count;  // the file's packs [from, from + count), with parity
+} s_cdg = {.file = -1};
+
+static void cdg_forget(void) {
+    s_cdg.file = -1;
+}
+
+static uint8_t gf_mul(uint8_t a, uint8_t b) {
+    uint8_t r = 0;
+    while (b) {
+        if (b & 1) {
+            r ^= a;
+        }
+        b >>= 1;
+        a = (uint8_t)(a << 1);
+        if (a & 0x40) {
+            a ^= 0x43;
+        }
+    }
+    return r;
+}
+
+// The k parity symbols of c[0 .. n-k-1] (highest power first) into c[n-k ..]:
+// c(x) is then a multiple of (x - a^0) ... (x - a^(k-1)), a = x
+static void rs_parity(uint8_t* c, int n, int k) {
+    uint8_t g[5] = {1};             // the generator, highest power first
+    uint8_t root = 1;
+    for (int j = 0; j < k; j++) {   // g *= (x + a^j)
+        for (int i = j + 1; i > 0; i--) {
+            g[i] ^= gf_mul(g[i - 1], root);
+        }
+        root = gf_mul(root, 2);
+    }
+    uint8_t rem[4] = {0};
+    for (int i = 0; i < n - k; i++) {
+        uint8_t fb = (c[i] & 0x3F) ^ rem[0];
+        for (int t = 0; t < k - 1; t++) {
+            rem[t] = rem[t + 1] ^ gf_mul(fb, g[t + 1]);
+        }
+        rem[k - 1] = gf_mul(fb, g[k]);
+    }
+    memcpy(c + n - k, rem, (size_t)k);
+}
+
+static void cdg_parity(uint8_t* p) {
+    for (int i = 0; i < CDG_PACK; i++) {
+        p[i] &= 0x3F;
+    }
+    rs_parity(p, 4, 2);
+    rs_parity(p, CDG_PACK, 4);
+}
+
+// Pack `pack` of file f's .cdg with its parity (zeros outside the file)
+static const uint8_t* cdg_pack(int f, int pack) {
+    static const uint8_t none[CDG_PACK];
+    if (pack < 0) {
+        return none;
+    }
+    if (s_cdg.file != f || pack < s_cdg.from || pack >= s_cdg.from + s_cdg.count) {
+        s_cdg.file  = -1;
+        s_cdg.from  = pack;
+        s_cdg.count = 0;
+        if (fseek(s_files[f].cdg, (long)pack * CDG_PACK, SEEK_SET) == 0) {
+            s_cdg.count = (int)(fread(s_cdg.buf, CDG_PACK, CDG_CACHE_PACKS + CDG_DELAY, s_files[f].cdg));
+        }
+        for (int i = 0; i < s_cdg.count; i++) {
+            cdg_parity(s_cdg.buf + i * CDG_PACK);
+        }
+        s_cdg.file = f;
+        if (pack >= s_cdg.from + s_cdg.count) {
+            return none;            // (past the file's end)
+        }
+    }
+    return s_cdg.buf + (pack - s_cdg.from) * CDG_PACK;
+}
+
+static int cdg_swap(int n) {
+    switch (n) {
+    case 1: return 18;
+    case 18: return 1;
+    case 2: return 5;
+    case 5: return 2;
+    case 3: return 23;
+    case 23: return 3;
+    default: return n;
+    }
+}
+
+bool cd_has_cdg(void) {
+    for (int i = 0; i < s_nfiles; i++) {
+        if (s_files[i].cdg) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cd_read_subcode(int lsn, uint8_t* dst) {
+    memset(dst, 0, CD_SUB_BYTES);
+    int n = lsn >= 0 && lsn < s_leadout ? region_of(lsn) : 0;
+    if (!n || !s_parsed[n].audio || !s_files[s_parsed[n].file].cdg) {
+        return false;
+    }
+    const int f   = s_parsed[n].file;
+    const int sec = lsn - s_parsed[n].base;     // the file's sector: its packs 4 sec ..
+    // The oldest of the eleven packs first: one cache fill then covers them all
+    cdg_pack(f, sec * 4 - CDG_DELAY > 0 ? sec * 4 - CDG_DELAY : 0);
+    for (int k = 0; k < 4; k++) {
+        const int raw = sec * 4 + k;
+        for (int pos = 0; pos < CDG_PACK; pos++) {
+            dst[k * CDG_PACK + pos] = cdg_pack(f, raw - pos % 8)[cdg_swap(pos)];
+        }
     }
     return true;
 }
