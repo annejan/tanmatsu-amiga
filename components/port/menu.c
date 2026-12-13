@@ -149,11 +149,6 @@ static menu_action_t key_main(menu_t* m, menu_key_t key) {
             return act(MENU_DO_NOTHING);
         case MENU_ITEM_RESET: return act(MENU_DO_RESET);
         case MENU_ITEM_STATE:
-            if (m->cd32) {
-                // esp32ami saves no CD32 (Akiko, the CD drive)
-                menu_note(m, "No save states on the CD32.");
-                return act(MENU_DO_NOTHING);
-            }
             if (m->hd >= 0) {
                 // esp32ami refuses them: the hard disk is written in place, a
                 // state loaded later would not match what is on it
@@ -336,9 +331,7 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
             snprintf(value, len, "< %s >", m->fd_write ? "on: saves go to the .adf" : "off: write protected");
             break;
         case MENU_ITEM_STATE:
-            if (m->cd32) {
-                snprintf(value, len, "not on the CD32");
-            } else if (m->hd >= 0) {
+            if (m->hd >= 0) {
                 snprintf(value, len, "not with a hard disk in");
             } else {
                 snprintf(value, len, "save or load (%d slots)", MENU_SLOTS);
@@ -375,9 +368,8 @@ static const char* help(const menu_t* m, int item) {
         case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";
         case MENU_ITEM_STATE:
-            return m->cd32     ? "The A500 and the A1200 have save states."
-                   : m->hd >= 0 ? "The .hdf changes as it runs: no states."
-                                : "The whole Amiga to the SD card, and back.";
+            return m->hd >= 0 ? "The .hdf changes as it runs: no states."
+                              : "The whole Amiga to the SD card, and back.";
         case MENU_ITEM_KICK: return "Enter: another one. The Amiga restarts.";
         case MENU_ITEM_MEMORY: return "Enter: A500 or A1200, memory. Restarts.";
         case MENU_ITEM_PORT1: return "Joystick: arrows and space. Gamepad: port 2.";

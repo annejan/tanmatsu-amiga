@@ -998,6 +998,106 @@ static void akiko_reset(void) {
     s_data_ring.want = s_audio_ring.want = -1;
 }
 
+// ---- Save states ----
+//
+// The drive, the CD's music where it plays, the NVRAM's I2C lines and the
+// chunky-to-planar register: a version, then the blocks below. The NVRAM's
+// bytes are not in it: they stay as the card has them (as the CD32's
+// battery-less EEPROM keeps them through a reset). Nor the disc: the app
+// puts the same one in (its name in the app's state). The sectors read
+// ahead are the disc's, kept: the reader goes on from the sectors the
+// drive wanted last.
+
+#define STATE_VERSION 1
+
+typedef struct {
+    uint8_t  dir, scl, sda, out, st, nack, first, sh;
+    int32_t  bit;
+    uint16_t addr;
+    uint8_t  ee_last, pad;
+    uint32_t c2p_in[8], c2p_out[8];
+    int32_t  c2p_write, c2p_read;
+    int32_t  data_want, audio_want;     // the reader's next sectors
+} akiko_lines_t;
+
+static size_t akiko_state_size(void) {
+    return 4 + sizeof(ak) + sizeof(akiko_lines_t);
+}
+
+static void akiko_state_save(uint8_t* buf) {
+    const uint32_t version = STATE_VERSION;
+    akiko_lines_t  l;
+    memset(&l, 0, sizeof(l));
+    l.dir       = ee.dir;
+    l.scl       = ee.scl;
+    l.sda       = ee.sda;
+    l.out       = ee.out;
+    l.st        = (uint8_t)ee.st;
+    l.nack      = ee.nack;
+    l.first     = ee.first;
+    l.sh        = ee.sh;
+    l.bit       = ee.bit;
+    l.addr      = ee.addr;
+    l.ee_last   = s_ee_last;
+    l.c2p_write = s_c2p_write;
+    l.c2p_read  = s_c2p_read;
+    l.data_want = s_data_ring.want;
+    l.audio_want = s_audio_ring.want;
+    memcpy(l.c2p_in, s_c2p_in, sizeof(l.c2p_in));
+    memcpy(l.c2p_out, s_c2p_out, sizeof(l.c2p_out));
+    memcpy(buf, &version, 4);
+    memcpy(buf + 4, &ak, sizeof(ak));
+    memcpy(buf + 4 + sizeof(ak), &l, sizeof(l));
+}
+
+static bool akiko_state_load(const uint8_t* buf, size_t len) {
+    uint32_t version;
+    if (len != akiko_state_size()) {
+        return false;
+    }
+    memcpy(&version, buf, 4);
+    akiko_lines_t l;
+    memcpy(&l, buf + 4 + sizeof(ak), sizeof(l));
+    if (version != STATE_VERSION || l.st > EE_READ || l.c2p_write < 0 || l.c2p_write > 8 || l.c2p_read < -1 ||
+        l.c2p_read > 8) {
+        return false;
+    }
+    const bool disc = ak.disc;
+    memcpy(&ak, buf + 4, sizeof(ak));
+    if (ak.disc != disc) {
+        // (a state with a disc into an empty drive, or the other way round)
+        ak.disc = disc;
+        akiko_reset();
+        return false;
+    }
+    ee.dir      = l.dir;
+    ee.scl      = l.scl;
+    ee.sda      = l.sda;
+    ee.out      = l.out;
+    ee.st       = l.st;
+    ee.nack     = l.nack;
+    ee.first    = l.first;
+    ee.sh       = l.sh;
+    ee.bit      = l.bit;
+    ee.addr     = (uint16_t)(l.addr & 0x3FF);
+    s_ee_last   = l.ee_last;
+    s_c2p_write = l.c2p_write;
+    s_c2p_read  = l.c2p_read;
+    memcpy(s_c2p_in, l.c2p_in, sizeof(s_c2p_in));
+    memcpy(s_c2p_out, l.c2p_out, sizeof(s_c2p_out));
+    // The reader goes on where it was: the sectors it has read ahead are
+    // the disc's (or read again)
+    s_data_ring.want  = l.data_want < -1 ? -1 : l.data_want;
+    s_audio_ring.want = l.audio_want < -1 ? -1 : l.audio_want;
+    if (!s_async) {
+        // (the PC: the reader in step reads ahead as it had, before the
+        // music's next sector is due; on the badge its task does that)
+        akiko_service();
+        akiko_service();
+    }
+    return true;
+}
+
 bool akiko_insert(const char* path) {
     s_data_ring.want = s_audio_ring.want = -1;
     cd_close();
@@ -1014,6 +1114,9 @@ const amiga_akiko_t* akiko_hooks(void) {
         .line    = akiko_line,
         .audio   = akiko_audio,
         .reset   = akiko_reset,
+        .state_size = akiko_state_size,
+        .state_save = akiko_state_save,
+        .state_load = akiko_state_load,
     };
     return &hooks;
 }

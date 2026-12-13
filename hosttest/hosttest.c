@@ -53,6 +53,9 @@
 #include "rofiles.h"
 #include "stats.h"
 #include "views.h"
+#ifdef HT_CD32
+#include "akiko.h"
+#endif
 
 #define PIC_W 720
 
@@ -228,6 +231,23 @@ int main(int argc, char** argv) {
     cfg.fast           = cfg.fast_size ? calloc(1, cfg.fast_size) : NULL;
     cfg.kickstart      = load(argv[1], &cfg.kickstart_size);
     cfg.rom            = malloc(cfg.kickstart_size);
+#ifdef HT_CD32
+    // The CD32 (HT_CD=<.cue or .iso>, HT_EXT=<the extended ROM>,
+    // HT_NVRAM=<file>, else none): an A1200 with the app's Akiko
+    if (set("HT_CD")) {
+        uint32_t ext_size = 0;
+        cfg.model         = AMIGA_A1200;
+        cfg.ecs         = true;
+        cfg.extension   = set("HT_EXT") ? load(getenv("HT_EXT"), &ext_size) : NULL;
+        cfg.ext_rom     = malloc(512 * 1024);
+        akiko_nvram_file(getenv("HT_NVRAM"));
+        if (!cfg.extension || ext_size != 512 * 1024 || !akiko_insert(getenv("HT_CD"))) {
+            fprintf(stderr, "HT_CD: needs HT_EXT (512 KB) and a disc it can read\n");
+            return 1;
+        }
+        cfg.akiko = akiko_hooks();
+    }
+#endif
     int major = 0, minor = 0;
     if (!amiga_kickstart_version(cfg.kickstart, cfg.kickstart_size, &major, &minor)) {
         fprintf(stderr, "not a Kickstart: %s\n", argv[1]);

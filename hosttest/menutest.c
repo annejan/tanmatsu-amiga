@@ -154,12 +154,6 @@ int main(int argc, char** argv) {
     m.hd = 0;
     a = keys(&m, "ddddddde");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && m.note[0] != '\0', "States with a hard disk: a note");
-    // None on the CD32 either (the A1200 has them)
-    setup(&m);
-    m.cd32 = true;
-    a       = keys(&m, "ddddddde");
-    CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN && strstr(m.note, "CD32") != NULL,
-          "States on the CD32: a note");
 
     // Save states: save in slots 1-3, then load from them; an empty slot loads nothing
     setup(&m);
@@ -299,7 +293,7 @@ int main(int argc, char** argv) {
         } pages[] = {{"main", ""},       {"df0", "de"},        {"df0-long", "deu"}, {"kick", "dddddddde"},
                      {"confirm", "ddddddddede"}, {"memory", "ddddddddde"}, {"states", "ddddddded"}, {"volume", "uuul"}, {"note", ""},
                      {"draw-auto", "uuuu"}, {"memory-fast", "ddddddddd"}, {"fd-on", "dddr"}, {"port1-joy", "ddddddddddr"},
-                     {"hd", "dddde"}, {"hd-new", "ddddeddde"}, {"hd-in", "dddd"}, {"hd-states", "ddddddde"}, {"cd32-states", "ddddddde"}};
+                     {"hd", "dddde"}, {"hd-new", "ddddeddde"}, {"hd-in", "dddd"}, {"hd-states", "ddddddde"}};
         for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
             setup(&m);
             if (strcmp(pages[i].name, "df0-long") == 0) {
@@ -314,9 +308,6 @@ int main(int argc, char** argv) {
             if (strcmp(pages[i].name, "hd-in") == 0 || strcmp(pages[i].name, "hd-states") == 0) {
                 m.hd       = 0;
                 m.hd_write = false;
-            }
-            if (strcmp(pages[i].name, "cd32-states") == 0) {
-                m.cd32 = true;
             }
             if (strcmp(pages[i].name, "memory-fast") == 0) {
                 m.memory = 3;  // the main page with the longest memory name as its value
