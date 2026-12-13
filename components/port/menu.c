@@ -313,8 +313,8 @@ static const char* every(int draw) {
 
 static void main_row(const menu_t* m, int item, const char** label, char* value, size_t len) {
     static const char* const labels[MENU_ITEM_COUNT] = {
-        "Back to the Amiga", "DF0:", "DF1:", "FD writes", "Hard disk", "HD writes", "Reset the Amiga", "States", "Kickstart",
-        "Machine", "Port 1", "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
+        "Back to the Amiga", "DF0:", "DF1:", "FD writes", "Hard disk", "HD writes", "Reset the Amiga", "States", "Machine",
+        "Kickstart", "Port 1", "View", "Colours", "Draw", "Volume", "Figures", "Leave to the launcher",
     };
     *label   = labels[item];
     value[0] = '\0';
@@ -363,7 +363,7 @@ static const char* help(const menu_t* m, int item) {
         case MENU_ITEM_BACK: return "The Amiga goes on where it stopped.";
         case MENU_ITEM_DF0: return "Enter: another disk, or eject. logo+N: next.";
         case MENU_ITEM_DF1: return "Enter: another disk, or eject.";
-        case MENU_ITEM_FD_WRITE: return "On: .adf disks are written. Keep a copy!";
+        case MENU_ITEM_FD_WRITE: return "On: .adf and .adz are written. Keep a copy!";
         case MENU_ITEM_HD: return "Written at once: keep a copy of the .hdf!";
         case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";
@@ -371,7 +371,7 @@ static const char* help(const menu_t* m, int item) {
             return m->hd >= 0 ? "The .hdf changes as it runs: no states."
                               : "The whole Amiga to the SD card, and back.";
         case MENU_ITEM_KICK: return "Enter: another one. The Amiga restarts.";
-        case MENU_ITEM_MEMORY: return "Enter: A500 or A1200, memory. Restarts.";
+        case MENU_ITEM_MEMORY: return "Enter: A500, A1200 or CD32. Restarts.";
         case MENU_ITEM_PORT1: return "Joystick: arrows and space. Gamepad: port 2.";
         case MENU_ITEM_VIEW: return "How the picture fills the screen (logo+V).";
         case MENU_ITEM_COLOURS: return "Monitor: darker middle steps, as a PAL CRT.";

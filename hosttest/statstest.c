@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
     stats_state_t s = {.hz = 50, .draw = 2, .view = "pal", .int_free = 280 * 1024,
                        .int_min = 250 * 1024, .psram_free = 20000 * 1024, .stk_emu = 8000, .stk_pres = 5000,
                        .stk_snd = 2000, .stk_keys = 5000, .stk_usb = -1, .stk_hid = 1500, .stk_log = -1,
-                       .stk_watch = -1, .pc = 0xfc0f94, .halted = false, .df0_reads = 123};
+                       .stk_watch = -1, .stk_adz = -1, .pc = 0xfc0f94, .halted = false, .df0_reads = 123};
     char line[1024];
     stats_line(line, sizeof(line), &a, &b, &s);
     printf("%s\n", line);
@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
         expect(line, want1[i]);
     }
     checks++;
-    if (strstr(line, "stk_usb") || strstr(line, "stk_log") || strstr(line, "stk_watch")) {
+    if (strstr(line, "stk_usb") || strstr(line, "stk_log") || strstr(line, "stk_watch") || strstr(line, "stk_adz")) {
         failed++;
         printf("FAIL: a task that does not run has a stack field\n");
     }

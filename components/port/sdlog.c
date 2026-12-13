@@ -11,6 +11,7 @@
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -56,27 +57,43 @@ static void queue_text(const char* text, size_t len, bool sync) {
 }
 
 static int sdlog_vprintf(const char* format, va_list args) {
-    va_list copy;
+    va_list copy, again;
     va_copy(copy, args);
+    va_copy(again, args);
     // Not vprintf(): the app may point stdout at a file on the card later,
     // and writing to the card from here is what the ring buffer avoids.
     int written = vfprintf(console != NULL ? console : stdout, format, args);
 
     if (ring != NULL) {
-        char line[LINE_SIZE];
-        int  len = vsnprintf(line, sizeof(line), format, copy);
+        char        line[LINE_SIZE];
+        char*       big  = NULL;
+        const char* text = line;
+        int         len  = vsnprintf(line, sizeof(line), format, copy);
         if (len > (int)sizeof(line) - 1) {
-            len = sizeof(line) - 1;
+            // A long line (the figures every 5 seconds are about 400
+            // characters): whole, from the heap. Without the heap, cut, but
+            // with its newline: else the next line runs on in the same one.
+            if (!xPortInIsrContext()) {
+                big = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            }
+            if (big != NULL && vsnprintf(big, len + 1, format, again) == len) {
+                text = big;
+            } else {
+                len           = sizeof(line) - 1;
+                line[len - 1] = '\n';
+            }
         }
         if (len > 0) {
             // Errors and warnings reach the card soon, so the last ones before
             // a crash survive.
-            queue_text(line, len, format[0] == 'E' || format[0] == 'W');
+            queue_text(text, len, format[0] == 'E' || format[0] == 'W');
             if (writer != NULL && !xPortInIsrContext()) {
                 xTaskNotifyGive(writer);
             }
         }
+        free(big);
     }
+    va_end(again);
     va_end(copy);
     return written;
 }

@@ -13,7 +13,7 @@
 // is write protected.
 void rofiles_hdf_writable(bool on);
 
-// False (the default): .adf files are refused for writing, as the other
-// floppy images always are, so esp32ami opens them write protected. True:
-// the Amiga writes to them (the menu's "FD writes").
+// False (the default): .adf and .adz files are refused for writing, as the
+// other floppy images always are, so esp32ami opens them write protected.
+// True: the Amiga writes to them (the menu's "FD writes").
 void rofiles_adf_writable(bool on);

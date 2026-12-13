@@ -72,6 +72,7 @@ int stats_line(char* buf, size_t len, const stats_counters_t* a, const stats_cou
     n += stack_field(buf + n, len - n, "hid", s->stk_hid);
     n += stack_field(buf + n, len - n, "log", s->stk_log);
     n += stack_field(buf + n, len - n, "watch", s->stk_watch);
+    n += stack_field(buf + n, len - n, "adz", s->stk_adz);
     int m = snprintf(buf + n, len - n, " pc=%06lx halt=%d df0=%lu picfail=%lu", (unsigned long)s->pc,
                      s->halted ? 1 : 0, (unsigned long)s->df0_reads, (unsigned long)(b->failed - a->failed));
     if (m > 0) {
