@@ -1,7 +1,7 @@
-# (port) a written .adz goes back to its file: the image packed again (gzip, deflate with one probe; the ROM's tdefl on the board, zlib on the host) into <file>.new, which then takes the old file's place. A .adz opens writable when the file does (the port's guard decides, as for an ADF); a .dms stays write protected
+# (port) a written .adz goes back to its file: the image packed again (gzip, deflate with one probe; the ROM's tdefl on the board, zlib on the host) into <file>.new, which then takes the old file's place; at once, or by the host's writer from a copy (amiga_floppy_adz_writer()). A .adz opens writable when the file does (the port's guard decides, as for an ADF); a .dms stays write protected
 diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
 --- a/esp32ami/components/amiga/floppy.c	2026-12-13 10:26:21.406229831 +0100
-+++ b/esp32ami/components/amiga/floppy.c	2026-12-13 14:11:09.050460246 +0100
++++ b/esp32ami/components/amiga/floppy.c	2026-12-13 14:39:48.583643827 +0100
 @@ -37,6 +37,12 @@
  #include "jit.h"
  #include "rp9.h"
@@ -23,11 +23,16 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
      uint8_t dirty[(EXT_TRACKS + 7) / 8];
      bool any_dirty;
  
-@@ -776,11 +783,23 @@
+@@ -776,11 +783,33 @@
  /* The written tracks back to the file (an extended ADF laid out again:
   * all of it; it only grows)
   */
-+static bool write_adz(const drive_t *d);
++static amiga_adz_writer_t s_adz_writer;
++
++void amiga_floppy_adz_writer(amiga_adz_writer_t writer)
++{
++    s_adz_writer = writer;
++}
 +
  static void flush_drive(drive_t *d)
  {
@@ -35,8 +40,13 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
          return;
      }
 +    if (d->gz) {
-+        /* (port) a .adz has no place for a track: the whole image again */
-+        if (!write_adz(d)) {
++        /* (port) a .adz has no place for a track: the whole image again,
++         * here or by the host's writer (from a copy) */
++        uint8_t *copy = s_adz_writer ? ami_malloc_big(d->size) : NULL;
++        if (copy) {
++            memcpy(copy, d->data, d->size);
++            s_adz_writer(d->path, copy, d->size);
++        } else if (!amiga_adz_write(d->path, d->data, d->size)) {
 +            AMI_LOGW("%s: cannot write it", d->path);
 +        }
 +        d->ext_moved = false;
@@ -47,7 +57,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
      FILE *f = fopen(d->path, "r+b");
      if (f && d->ext && d->ext_moved) {
          fwrite(d->data, 1, d->size, f);
-@@ -887,6 +906,7 @@
+@@ -887,6 +916,7 @@
      snprintf(d->path, sizeof(d->path), "%s", file);
      snprintf(d->shown, sizeof(d->shown), "%s", file);
      d->rp9_disks = 0;
@@ -55,13 +65,13 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
      d->fast = !d->ext && dos_filesystem(d->data, d->sectors);
      return true;
  }
-@@ -960,11 +980,111 @@
+@@ -960,11 +990,110 @@
      return true;
  }
  
 +/* (port) A written .adz back to the card: the image packed again into a
-+ * gzip file (deflate with one probe and greedy parsing: fast, as the
-+ * emulation waits for it), as "<file>.new"; then the old file goes to
++ * gzip file (deflate with one probe and greedy parsing: fast; the host's
++ * writer may do it in a task of its own), as "<file>.new"; then the old file goes to
 + * "<file>.old", the new one to its place, and the old one away. A failure
 + * before the last step leaves the old file as it was. */
 +typedef struct {
@@ -110,39 +120,38 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
 +#endif
 +}
 +
-+static bool write_adz(const drive_t *d)
++bool amiga_adz_write(const char *path, const uint8_t *image, uint32_t size)
 +{
-+    char tmp[sizeof(d->path) + 4], old[sizeof(d->path) + 4];
-+    snprintf(tmp, sizeof(tmp), "%s.new", d->path);
-+    snprintf(old, sizeof(old), "%s.old", d->path);
++    char tmp[300], old[300];
++    snprintf(tmp, sizeof(tmp), "%s.new", path);
++    snprintf(old, sizeof(old), "%s.old", path);
 +    adz_out_t o = { fopen(tmp, "wb"), true };
 +    if (!o.f) {
 +        return false;
 +    }
 +#ifdef ESP_PLATFORM
-+    uint32_t crc = esp_rom_crc32_le(0, d->data, d->size);
++    uint32_t crc = esp_rom_crc32_le(0, image, size);
 +#else
-+    uint32_t crc = (uint32_t)crc32(0, d->data, d->size);
++    uint32_t crc = (uint32_t)crc32(0, image, size);
 +#endif
 +    /* gzip: no name, no time, deflate, from a Unix system */
 +    static const uint8_t head[10] = { 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3 };
 +    const uint8_t tail[8] = { (uint8_t)crc, (uint8_t)(crc >> 8), (uint8_t)(crc >> 16), (uint8_t)(crc >> 24),
-+                              (uint8_t)d->size, (uint8_t)(d->size >> 8), (uint8_t)(d->size >> 16),
-+                              (uint8_t)(d->size >> 24) };
++                              (uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16), (uint8_t)(size >> 24) };
 +    o.ok = fwrite(head, 1, sizeof(head), o.f) == sizeof(head);
-+    bool ok = o.ok && adz_deflate(d->data, d->size, &o) && fwrite(tail, 1, sizeof(tail), o.f) == sizeof(tail);
++    bool ok = o.ok && adz_deflate(image, size, &o) && fwrite(tail, 1, sizeof(tail), o.f) == sizeof(tail);
 +    ok = fclose(o.f) == 0 && ok;
 +    if (!ok) {
 +        remove(tmp);
 +        return false;
 +    }
 +    remove(old);
-+    if (rename(d->path, old) != 0) {
++    if (rename(path, old) != 0) {
 +        remove(tmp);
 +        return false;
 +    }
-+    if (rename(tmp, d->path) != 0) {
-+        rename(old, d->path);
++    if (rename(tmp, path) != 0) {
++        rename(old, path);
 +        return false;
 +    }
 +    remove(old);
@@ -168,7 +177,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
      FILE *f = fopen(path, "rb");
      if (!f) {
          return false;
-@@ -998,7 +1118,11 @@
+@@ -998,7 +1127,11 @@
          return false;
      }
      d->size = size;
@@ -181,3 +190,23 @@ diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/ami
  }
  
  /* (port) A disk image file of any kind but RP9 into the drive */
+diff -ruN -x .git a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-13 10:26:21.415714094 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-13 14:39:41.702863601 +0100
+@@ -302,6 +302,16 @@
+ bool amiga_floppy_dirty(void);                  /* written tracks not in the files yet */
+ void amiga_floppy_flush(void);
+ 
++/* (port) A written .adz is packed again as a whole, which takes a while
++ * (about 1.4 s on the badge). Without a writer, amiga_floppy_flush() does
++ * it at once (amiga_adz_write()). With one, the flush gives the writer a
++ * copy of the image (from ami_malloc_big(); the writer frees it) and goes
++ * on: the writer calls amiga_adz_write() in a task of its own. The host
++ * then waits for the writer before a disk goes in again. */
++typedef void (*amiga_adz_writer_t)(const char *path, uint8_t *image, uint32_t size);
++void amiga_floppy_adz_writer(amiga_adz_writer_t writer);
++bool amiga_adz_write(const char *path, const uint8_t *image, uint32_t size);
++
+ typedef struct {
+     int light;                  /* the drive whose motor is on, or -1 */
+     uint32_t reads[AMIGA_FLOPPIES], writes[AMIGA_FLOPPIES];     /* tracks */

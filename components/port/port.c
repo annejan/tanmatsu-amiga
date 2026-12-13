@@ -46,6 +46,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "keys.h"
@@ -466,6 +467,77 @@ static bool insert_disk(int drive, const char* path) {
     return true;
 }
 
+// ---- .adz disks: packed again in a task of their own (patch 52) ----
+//
+// Packing a whole .adz again takes about 1.4 s; in the emulation task the
+// Amiga stood still for that long. The flush now gives adz_writer() a copy
+// of the image, and the task "ami-adz" (core 0, low priority) packs and
+// writes it while the Amiga runs on. Each request from the menu, and
+// leaving, first waits for it (adz_wait()), so a disk that goes in again
+// is never read from the old file.
+
+typedef struct {
+    char     path[256];
+    uint8_t* image;  // ami_malloc_big(): freed here
+    uint32_t size;
+} adz_job_t;
+
+static QueueHandle_t s_adz_queue;
+static int           s_adz_busy;  // jobs queued or being written
+
+static void adz_task(void* arg) {
+    (void)arg;
+    adz_job_t job;
+    for (;;) {
+        if (xQueueReceive(s_adz_queue, &job, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        const int64_t t0 = esp_timer_get_time();
+        const bool    ok = amiga_adz_write(job.path, job.image, job.size);
+        free(job.image);
+        if (ok) {
+            ESP_LOGI(TAG, "%s packed and written, %lld ms", job.path, (long long)((esp_timer_get_time() - t0) / 1000));
+        } else {
+            ESP_LOGE(TAG, "%s: cannot write it", job.path);
+        }
+        __atomic_sub_fetch(&s_adz_busy, 1, __ATOMIC_RELEASE);
+    }
+}
+
+// The core's writer (the emulation task, from amiga_floppy_flush())
+static void adz_writer(const char* path, uint8_t* image, uint32_t size) {
+    adz_job_t job = {.image = image, .size = size};
+    snprintf(job.path, sizeof(job.path), "%s", path);
+    __atomic_add_fetch(&s_adz_busy, 1, __ATOMIC_ACQ_REL);
+    if (xQueueSend(s_adz_queue, &job, portMAX_DELAY) != pdTRUE) {
+        __atomic_sub_fetch(&s_adz_busy, 1, __ATOMIC_RELEASE);
+        if (!amiga_adz_write(path, image, size)) {
+            ESP_LOGE(TAG, "%s: cannot write it", path);
+        }
+        free(image);
+    }
+}
+
+static void adz_start(void) {
+    if (s_adz_queue != NULL) {
+        return;
+    }
+    // The stack in internal RAM: this task writes to the card
+    s_adz_queue = xQueueCreate(4, sizeof(adz_job_t));
+    if (s_adz_queue == NULL || xTaskCreatePinnedToCore(adz_task, "ami-adz", 6144, NULL, 1, NULL, 0) != pdPASS) {
+        ESP_LOGW(TAG, "no task for .adz disks: they are written at once");
+        return;  // without the writer the flush packs them itself
+    }
+    amiga_floppy_adz_writer(adz_writer);
+}
+
+// Until every .adz given to the task is on the card (at most 10 s)
+static void adz_wait(void) {
+    for (int i = 0; i < 1000 && __atomic_load_n(&s_adz_busy, __ATOMIC_ACQUIRE) > 0; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 // The written tracks to the card once a disk has had some for 2 s (the
 // emulation task, between two frames; as esp32ami's own main.c does). True
 // when it wrote.
@@ -828,6 +900,10 @@ static bool serve(void) {
     if (req == REQ_NONE) {
         return false;
     }
+    // What the Amiga wrote to the card first, an .adz too: a request may put
+    // the same disk in again, or read it (a state's load)
+    amiga_floppy_flush();
+    adz_wait();
     bool ok = true;
     switch (req) {
         case REQ_INSERT:
@@ -1211,6 +1287,7 @@ static void state(stats_state_t* s) {
     s->stk_hid      = stack_left(xTaskGetHandle("hid_events"));
     s->stk_log      = stack_left(xTaskGetHandle("ami-log"));
     s->stk_watch    = stack_left(xTaskGetHandle("ami-watch"));
+    s->stk_adz      = stack_left(xTaskGetHandle("ami-adz"));
     amiga_status_t st;
     amiga_get_status(&st);
     s->pc     = st.pc;
@@ -1381,6 +1458,7 @@ static void leave(void) {
         amiga_floppy_flush();  // the written tracks to the .adf (the emulation task has stopped)
         amiga_hd_eject(0);     // closes the image
     }
+    adz_wait();  // a .adz still being packed
     close_figures();
 #ifndef AMIGA_RELEASE
     prof_dump();
@@ -1937,6 +2015,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     amiga_port1_joystick(s_port1_joy);
 
     // Disks before the first frame
+    adz_start();
     s_fd_write = c->fd_write;
     rofiles_adf_writable(s_fd_write);
     for (int d = 0; d < 2; d++) {

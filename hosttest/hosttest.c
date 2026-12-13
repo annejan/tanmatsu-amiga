@@ -349,7 +349,7 @@ int main(int argc, char** argv) {
         stats_state_t s = {.hz = 50, .draw = 1, .view = "pal", .int_free = 280000,
                            .int_min = 250000, .psram_free = 20000000, .stk_emu = 8000, .stk_pres = 5000,
                            .stk_snd = 2000, .stk_keys = 5000, .stk_usb = -1, .stk_hid = -1, .stk_log = -1,
-                           .stk_watch = -1, .pc = 0xfc0f94, .df0_reads = 123};
+                           .stk_watch = -1, .stk_adz = -1, .pc = 0xfc0f94, .df0_reads = 123};
         char rows[OVERLAY_ROWS][OVERLAY_COLS + 1];
         int  n = stats_rows(rows, &a, &b, &s);
         const char* lines[OVERLAY_ROWS];
