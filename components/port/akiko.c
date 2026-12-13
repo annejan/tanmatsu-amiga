@@ -273,6 +273,9 @@ static bool ee_byte(uint8_t b) {
         ee.st   = EE_WRITE;
         return true;
     case EE_WRITE:
+#ifdef AKIKO_DEBUG
+        fprintf(stderr, "akiko: nvram[%03x] = %02x (was %02x)\n", ee.addr, b, ee.mem[ee.addr]);
+#endif
         ee.mem[ee.addr] = b;
         ee.addr         = (uint16_t)((ee.addr & 0x3F0) | ((ee.addr + 1) & 0x0F));  // (a 16-byte page)
         ee.dirty        = true;
@@ -446,6 +449,13 @@ static void start_return(int len) {
         sum -= ak.result[i];
     }
     ak.result[len++] = sum;
+#ifdef AKIKO_DEBUG
+    fprintf(stderr, "akiko: answer ");
+    for (int i = 0; i < len; i++) {
+        fprintf(stderr, " %02x", ak.result[i]);
+    }
+    fprintf(stderr, "\n");
+#endif
     ak.result_len    = len;
     ak.result_at     = 0;
     set_status(INT_DRIVERECV);
@@ -1072,6 +1082,9 @@ static void akiko_audio(int32_t* l, int32_t* r) {
 }
 
 static void akiko_reset(void) {
+#ifdef AKIKO_DEBUG
+    fprintf(stderr, "akiko: reset\n");
+#endif
     bool disc = ak.disc;
     memset(&ak, 0, sizeof(ak));
     ak.disc          = disc;
