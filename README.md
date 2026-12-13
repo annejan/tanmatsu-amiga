@@ -123,6 +123,15 @@ RLE only, so the file gets bigger (often nearly as big as an `.adf`); its
 banner and `FILE_ID.DIZ` stay as they were. On the badge the packing took
 1.37 seconds in the background task, at 50 frames a second.
 
+Version 0.14.0 is for the CD32. A `.cdg` file beside an audio track gives
+the CD32's CD player its CD+G graphics (karaoke). On the CD32 the menu has
+a "CD" row in the place of DF0: it changes the disc while the CD32 runs,
+as through the lid. Discs with the CDTV trademark file boot (most CD32
+Gamer cover discs: the CD32 restarts once for them, patch 54), and CD
+images with MODE2 tracks open. On the PC 21 of 23 CD32 discs reach their
+menu or title. On the badge a person changed karaoke discs in the CD
+player, put Pinball Fantasies in (it boots) and took the disc out.
+
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
 45), and the wait loops' check reads the registers directly (patch 46).
