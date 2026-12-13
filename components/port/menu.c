@@ -149,9 +149,9 @@ static menu_action_t key_main(menu_t* m, menu_key_t key) {
             return act(MENU_DO_NOTHING);
         case MENU_ITEM_RESET: return act(MENU_DO_RESET);
         case MENU_ITEM_STATE:
-            if (m->a1200) {
-                // esp32ami saves no A1200 (its Gayle, the 68EC020's translator)
-                menu_note(m, "No save states on the A1200.");
+            if (m->cd32) {
+                // esp32ami saves no CD32 (Akiko, the CD drive)
+                menu_note(m, "No save states on the CD32.");
                 return act(MENU_DO_NOTHING);
             }
             if (m->hd >= 0) {
@@ -336,8 +336,8 @@ static void main_row(const menu_t* m, int item, const char** label, char* value,
             snprintf(value, len, "< %s >", m->fd_write ? "on: saves go to the .adf" : "off: write protected");
             break;
         case MENU_ITEM_STATE:
-            if (m->a1200) {
-                snprintf(value, len, "not on the A1200");
+            if (m->cd32) {
+                snprintf(value, len, "not on the CD32");
             } else if (m->hd >= 0) {
                 snprintf(value, len, "not with a hard disk in");
             } else {
@@ -375,7 +375,7 @@ static const char* help(const menu_t* m, int item) {
         case MENU_ITEM_HD_WRITE: return "Off: the Amiga cannot change the .hdf.";
         case MENU_ITEM_RESET: return "Enter: start the Amiga again. Or logo+R.";
         case MENU_ITEM_STATE:
-            return m->a1200    ? "Only the A500 has save states."
+            return m->cd32     ? "The A500 and the A1200 have save states."
                    : m->hd >= 0 ? "The .hdf changes as it runs: no states."
                                 : "The whole Amiga to the SD card, and back.";
         case MENU_ITEM_KICK: return "Enter: another one. The Amiga restarts.";

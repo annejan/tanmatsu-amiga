@@ -4,8 +4,8 @@
 // Amiga (A500, A1200 or CD32): brings up the badge, finds the Kickstart ROMs, disk images
 // and CDs in /sd/amiga, and hands over to the port (components/port). It starts
 // with the last choices (/sd/amiga/amiga500.cfg) when the user says so;
-// else it asks for the Kickstart, the disks in DF0 and DF1 and the machine and memory
-// (with the CD32's Kickstart: the CD), with the last choices selected.
+// else it asks for the machine and memory, the Kickstart, and the disks in DF0 and DF1
+// and the hard disk (on the CD32: the CD), with the last choices selected.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -526,18 +526,26 @@ void app_main(void) {
     bool ask_all = true;
     if (had_settings && rom >= 0) {
         if (port_memory[mem].model == 32) {
-            snprintf(s_message, sizeof(s_message), "Kickstart  %.40s\nCD         %.40s\nMachine    %s", s_roms[rom],
-                     cd >= 0 ? s_cds[cd + 1] : "(none)", s_memory[mem]);
+            snprintf(s_message, sizeof(s_message), "Machine    %s\nKickstart  %.40s\nCD         %.40s", s_memory[mem],
+                     s_roms[rom], cd >= 0 ? s_cds[cd + 1] : "(none)");
         } else {
             snprintf(s_message, sizeof(s_message),
-                     "Kickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s\nMachine    %s",
-                     s_roms[rom], df0 >= 0 ? s_disks[df0 + 1] : "(none)", df1 >= 0 ? s_disks[df1 + 1] : "(none)",
-                     hd >= 0 ? s_hds[hd + 1] : "(none)", hd >= 0 && !last.hd_write ? " (read only)" : "",
-                     s_memory[mem]);
+                     "Machine    %s\nKickstart  %.40s\nDF0        %.40s\nDF1        %.40s\nHard disk  %.40s%s",
+                     s_memory[mem], s_roms[rom], df0 >= 0 ? s_disks[df0 + 1] : "(none)",
+                     df1 >= 0 ? s_disks[df1 + 1] : "(none)", hd >= 0 ? s_hds[hd + 1] : "(none)",
+                     hd >= 0 && !last.hd_write ? " (read only)" : "");
         }
         strcpy(s_start[0], "Start");
         strcpy(s_start[1], "Choose again");
+#ifndef AMIGA_RELEASE
+        // (debug builds: an autorun file starts with them, nobody asked; port.c)
+        struct stat auto_st;
+        const int   answer = stat(PORT_DIR "/autorun", &auto_st) == 0
+                                 ? 0
+                                 : choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
+#else
         const int answer = choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
+#endif
         if (answer < 0) {
             leave();
             return;
@@ -552,35 +560,64 @@ void app_main(void) {
     }
 
     if (ask_all) {
+        // The machine first, then its Kickstart, then the CD (the CD32) or
+        // the disks and the hard disk
+        bool cd32_kick;
         for (;;) {
-            if (rom_count > 1) {
-                rom = choose("Which Kickstart?", NULL, s_roms, rom_count, rom >= 0 ? rom : 0, FOOT_NEXT);
-            } else {
-                rom = 0;
-            }
-            if (rom < 0) {
+            mem = choose("Which Amiga, and how much memory?", NULL, s_memory, PORT_MEMORY_COUNT, mem, FOOT_NEXT);
+            if (mem < 0) {
                 leave();
                 return;
             }
-            if (port_check_kickstart(s_rom_paths[rom], s_message, sizeof(s_message))) {
+            cd32_kick = port_memory[mem].model == 32;
+            const bool floppies = !cd32_kick && (disk_count > 0 || hd_count > 0);
+            const bool last_step = !floppies && !(cd32_kick && cd_count > 0);
+            // A Kickstart this machine runs on (an A1200 ROM only on the
+            // A1200, an A500 one only on the A500): asked again until one fits
+            bool fits = false;
+            // (the list starts on the last one, or else on the first that fits)
+            if (rom_count > 1 && !(rom >= 0 && port_check_kickstart(s_rom_paths[rom], s_message, sizeof(s_message)) &&
+                                   port_memory_fits(mem, s_message, sizeof(s_message)))) {
+                for (int i = 0; i < rom_count; i++) {
+                    if (port_check_kickstart(s_rom_paths[i], s_message, sizeof(s_message)) &&
+                        port_memory_fits(mem, s_message, sizeof(s_message))) {
+                        rom = i;
+                        break;
+                    }
+                }
+            }
+            for (;;) {
+                if (rom_count > 1) {
+                    rom = choose("Which Kickstart?", NULL, s_roms, rom_count, rom >= 0 ? rom : 0,
+                                 last_step ? FOOT_START : FOOT_NEXT);
+                } else {
+                    rom = 0;
+                }
+                if (rom < 0) {
+                    leave();
+                    return;
+                }
+                fits = port_check_kickstart(s_rom_paths[rom], s_message, sizeof(s_message)) &&
+                       port_memory_fits(mem, s_message, sizeof(s_message));
+                if (fits || rom_count == 1) {
+                    break;
+                }
+                show_screen(s_message, "Choose another one in a moment");
+                vTaskDelay(pdMS_TO_TICKS(3000));
+            }
+            if (fits) {
                 break;
             }
-            if (rom_count == 1) {
-                fatal_message(s_message);
-                return;
-            }
-            show_screen(s_message, "Choose another one in a moment");
+            // The only Kickstart does not fit: another machine
+            show_screen(s_message, "Choose another machine in a moment");
             vTaskDelay(pdMS_TO_TICKS(3000));
         }
 
-        // The CD32's Kickstart: the CD32 with a CD, no floppy or hard disks
+        // The CD32: a CD, no floppy or hard disks
         df0 = df1 = -1;
         hd        = -1;
-        const int cd32 = port_memory_find(32, 2048, 0, 0);
-        const bool cd32_kick = port_memory_fits(cd32, s_message, sizeof(s_message));
         if (cd32_kick) {
-            mem = cd32;
-            cd  = -1;
+            cd = -1;
             if (cd_count > 0) {
                 const int c = choose("Which CD?", NULL, s_cds, cd_count + 1, find_name(&s_cds[1], cd_count, last.cd) + 1,
                                      FOOT_START);
@@ -607,7 +644,8 @@ void app_main(void) {
                 return;
             }
             df0          = d0 < disk_count ? d0 : -1;
-            const int d1 = choose("Which disk in DF1?", NULL, s_disks, disk_count + 1, last_df1 + 1, FOOT_NEXT);
+            const int d1 = choose("Which disk in DF1?", NULL, s_disks, disk_count + 1, last_df1 + 1,
+                                  hd_count > 0 ? FOOT_NEXT : FOOT_START);
             if (d1 < 0) {
                 leave();
                 return;
@@ -620,30 +658,12 @@ void app_main(void) {
             const int h = choose("Which hard disk?",
                                  "The Amiga writes to it at once, as to a real hard disk:\n"
                                  "keep a copy. No save states while it is in.",
-                                 s_hds, hd_count + 1, find_name(&s_hds[1], hd_count, last.hd) + 1, FOOT_NEXT);
+                                 s_hds, hd_count + 1, find_name(&s_hds[1], hd_count, last.hd) + 1, FOOT_START);
             if (h < 0) {
                 leave();
                 return;
             }
             hd = h - 1;
-        }
-
-        // The A500 or the A1200, and its memory: one the Kickstart runs on
-        // (an A1200 ROM only on the A1200, an A500 one only on the A500)
-        for (int i = 0; !port_memory_fits(mem, s_message, sizeof(s_message)) && i < PORT_MEMORY_COUNT; i++) {
-            mem = i;
-        }
-        for (; !cd32_kick;) {
-            mem = choose("Which Amiga, and how much memory?", NULL, s_memory, PORT_MEMORY_COUNT, mem, FOOT_START);
-            if (mem < 0) {
-                leave();
-                return;
-            }
-            if (port_memory_fits(mem, s_message, sizeof(s_message))) {
-                break;
-            }
-            show_screen(s_message, "Choose again in a moment");
-            vTaskDelay(pdMS_TO_TICKS(3000));
         }
     }
 

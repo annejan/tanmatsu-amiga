@@ -542,16 +542,22 @@ static bool start_machine(int memory) {
 // when the state needs another Kickstart or memory.
 
 #define STATE_MAGIC   "A500STAT"
-#define STATE_VERSION 1
+#define STATE_VERSION 2   // (1: the core's state of version 2 in one piece; still loaded)
+#define STATE_RAM_ALIGN 4096
 
 typedef struct {
     char     magic[8];
     uint32_t version;
-    uint32_t core_len;    // the core's state after this header
+    uint32_t core_len;    // the core's state (all of it, its RAM too)
     uint32_t memory;      // port_memory[]
     char     kick[256];   // the Kickstart's file
     char     df[2][256];  // the disks' files ("": none; the core's state has them too)
+    // Version 2: the core's head right after this header, then zeros up to
+    // ram_at (a multiple of STATE_RAM_ALIGN), then the RAM (amiga_state_ram()),
+    // written from and read into the Amiga's memory: no buffer for it
+    uint32_t ram_at;
 } port_state_t;
+#define STATE_HEADER_V1 offsetof(port_state_t, ram_at)
 
 static uint8_t* s_state;  // the file's bytes (PSRAM, kept)
 static size_t   s_state_cap;
@@ -615,7 +621,7 @@ static bool save_state(int slot, char* why, size_t len) {
         snprintf(why, len, "This Amiga cannot be saved.");
         return false;
     }
-    if (!state_buffer(sizeof(port_state_t) + core)) {
+    if (!state_buffer(sizeof(port_state_t) + core + STATE_RAM_ALIGN)) {
         snprintf(why, len, "No memory for the state.");
         return false;
     }
@@ -628,12 +634,21 @@ static bool save_state(int slot, char* why, size_t len) {
     for (int d = 0; d < 2; d++) {
         snprintf(h.df[d], sizeof(h.df[d]), "%s", amiga_floppy_path(d) ? amiga_floppy_path(d) : "");
     }
-    h.core_len = (uint32_t)amiga_state_save(s_state + sizeof(h), s_state_cap - sizeof(h));
-    if (h.core_len == 0) {
+    const size_t head = amiga_state_save(s_state + sizeof(h), s_state_cap - sizeof(h) - STATE_RAM_ALIGN);
+    if (head == 0) {
         snprintf(why, len, "The Amiga could not be saved.");
         return false;
     }
+    amiga_state_ram_t ram[3];
+    const int         parts = amiga_state_ram(ram);
+    size_t            ram_n = 0;
+    for (int i = 0; i < parts; i++) {
+        ram_n += ram[i].len;
+    }
+    h.ram_at   = (uint32_t)((sizeof(h) + head + STATE_RAM_ALIGN - 1) / STATE_RAM_ALIGN * STATE_RAM_ALIGN);
+    h.core_len = (uint32_t)(head + ram_n);
     memcpy(s_state, &h, sizeof(h));
+    memset(s_state + sizeof(h) + head, 0, h.ram_at - sizeof(h) - head);
     const int64_t t1 = esp_timer_get_time();
     // A new file first, then in the old one's place: a failed write keeps the old state
     char path[160], part[168];
@@ -641,9 +656,11 @@ static bool save_state(int slot, char* why, size_t len) {
     snprintf(part, sizeof(part), "%s.new", path);
     mkdir(PORT_DIR, 0777);
     mkdir(PORT_STATES, 0777);
-    const size_t n  = sizeof(h) + h.core_len;
-    const int    fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    bool         ok = fd >= 0 && file_io(fd, s_state, n, true);
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    bool      ok = fd >= 0 && file_io(fd, s_state, h.ram_at, true);
+    for (int i = 0; ok && i < parts; i++) {
+        ok = file_io(fd, ram[i].p, ram[i].len, true);
+    }
     if (fd >= 0 && close(fd) != 0) {
         ok = false;
     }
@@ -656,9 +673,15 @@ static bool save_state(int slot, char* why, size_t len) {
         snprintf(why, len, "Cannot write the SD card.");
         return false;
     }
-    ESP_LOGI(TAG, "state saved: %s, %u bytes (state %lu ms, file %lu ms)", path, (unsigned)n,
-             (unsigned long)((t1 - t0) / 1000), (unsigned long)((esp_timer_get_time() - t1) / 1000));
+    ESP_LOGI(TAG, "state saved: %s, %u bytes (head %u; state %lu ms, file %lu ms)", path,
+             (unsigned)(h.ram_at + ram_n), (unsigned)head, (unsigned long)((t1 - t0) / 1000),
+             (unsigned long)((esp_timer_get_time() - t1) / 1000));
     return true;
+}
+
+// The RAM of a state, from its file after the head (amiga_state_load())
+static bool read_ram(void* p, size_t n, void* ctx) {
+    return file_io(*(int*)ctx, p, n, false);
 }
 
 static bool load_state(int slot, char* why, size_t len) {
@@ -671,25 +694,43 @@ static bool load_state(int slot, char* why, size_t len) {
         return false;
     }
     const size_t n = (size_t)st.st_size;
-    if (!state_buffer(n)) {
+    // The header, then all before the RAM (version 1: the whole file)
+    port_state_t h;
+    memset(&h, 0, sizeof(h));
+    const int fd = open(path, O_RDONLY);
+    bool      ok = fd >= 0 && file_io(fd, (uint8_t*)&h, STATE_HEADER_V1, false) &&
+              memcmp(h.magic, STATE_MAGIC, sizeof(h.magic)) == 0;
+    size_t at   = STATE_HEADER_V1;  // the core's state in the file
+    size_t head = 0;                // what goes into the buffer
+    if (ok && h.version == 1) {
+        ok   = h.core_len == n - at;
+        head = n;
+    } else if (ok && h.version == STATE_VERSION) {
+        ok   = file_io(fd, (uint8_t*)&h + at, sizeof(h) - at, false) && h.ram_at >= sizeof(h) && h.ram_at <= n &&
+             h.core_len >= n - h.ram_at;
+        at   = sizeof(h);
+        head = h.ram_at;
+    } else {
+        ok = false;
+    }
+    if (ok && !state_buffer(head)) {
+        close(fd);
         snprintf(why, len, "No memory for the state.");
         return false;
     }
-    const int fd = open(path, O_RDONLY);
-    bool      ok = fd >= 0 && file_io(fd, s_state, n, false);
+    ok = ok && lseek(fd, 0, SEEK_SET) == 0 && file_io(fd, s_state, head, false);
     if (fd >= 0) {
         close(fd);
     }
-    port_state_t h;
-    memcpy(&h, s_state, sizeof(h));
-    if (!ok || memcmp(h.magic, STATE_MAGIC, sizeof(h.magic)) != 0 || h.version != STATE_VERSION ||
-        h.core_len != n - sizeof(h)) {
-        snprintf(why, len, "Slot %d: not a state of this version.", slot + 1);
-        return false;
+    // (version 2: the core's head and its length; the RAM is read later)
+    const uint8_t* core     = s_state + at;
+    size_t         core_len = h.version == 1 ? h.core_len : 0;
+    if (ok && h.version == STATE_VERSION) {
+        core_len = amiga_state_head(core, head - at, h.core_len);
+        ok       = core_len > 0 && core_len <= head - at && h.core_len - core_len == n - h.ram_at;
     }
-    const uint8_t*        core = s_state + sizeof(h);
     amiga_state_machine_t m;
-    if (!amiga_state_machine(core, h.core_len, &m)) {
+    if (!ok || !amiga_state_machine(core, core_len, &m)) {
         snprintf(why, len, "Slot %d: not a state of this version.", slot + 1);
         return false;
     }
@@ -727,7 +768,15 @@ static bool load_state(int slot, char* why, size_t len) {
         s_kick_index = kick;
     }
     char core_why[96];
-    if (!amiga_state_load(core, h.core_len, core_why, sizeof(core_why))) {
+    snprintf(core_why, sizeof(core_why), "Cannot read the SD card.");
+    // (version 2: the RAM from the file, straight into the Amiga's memory)
+    int rfd = h.version == 1 ? -1 : open(path, O_RDONLY);
+    ok      = (h.version == 1 || (rfd >= 0 && lseek(rfd, (off_t)h.ram_at, SEEK_SET) == (off_t)h.ram_at)) &&
+         amiga_state_load(core, core_len, h.core_len, read_ram, &rfd, core_why, sizeof(core_why));
+    if (rfd >= 0) {
+        close(rfd);
+    }
+    if (!ok) {
         snprintf(why, len, "%.56s", core_why);
         return false;
     }
@@ -1307,6 +1356,83 @@ static void leave(void) {
 
 // ---- Requests to the emulation task ----
 
+static bool ask(req_t req, int drive, int index, int kick, int memory);
+static int  answer(void);
+
+#ifndef AMIGA_RELEASE
+// Debug builds: /sd/amiga/autorun runs the Amiga without keys, for tests on
+// the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
+// <frame>" and "leave <frame>" (slots 1-3; frames of this run), in order.
+// The start (main.c) takes the last choices without asking.
+#define AUTORUN_STEPS 16
+static struct {
+    char     kind;  // 's', 'l', 'q'
+    int      slot;
+    uint32_t frame;
+} s_auto[AUTORUN_STEPS];
+static int     s_auto_n, s_auto_at;
+static bool    s_auto_busy;
+static int64_t s_auto_t0;
+
+static void autorun_read(void) {
+    FILE* f = fopen(PORT_DIR "/autorun", "r");
+    if (f == NULL) {
+        return;
+    }
+    char line[64];
+    while (s_auto_n < AUTORUN_STEPS && fgets(line, sizeof(line), f)) {
+        char     word[8];
+        int      slot  = 1;
+        unsigned frame = 0;
+        if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && (word[0] == 's' || word[0] == 'l')) {
+            s_auto[s_auto_n++] = (typeof(s_auto[0])){word[0], slot - 1, frame};
+        } else if (sscanf(line, "%7s %u", word, &frame) == 2 && word[0] == 'l' && strcmp(word, "leave") == 0) {
+            s_auto[s_auto_n++] = (typeof(s_auto[0])){'q', 0, frame};
+        }
+    }
+    fclose(f);
+    ESP_LOGI(TAG, "autorun: %d steps", s_auto_n);
+}
+
+static void autorun_log(const char* what) {
+    ESP_LOGI(TAG, "autorun: %s at frame %lu; PSRAM free %u, largest %u", what, (unsigned long)s_frames,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+}
+
+// One step when its frame has come; true while it waits for an answer
+static bool autorun_step(void) {
+    if (s_auto_busy) {
+        const int a = answer();
+        if (a == ANSWER_NONE) {
+            return true;
+        }
+        s_auto_busy = false;
+        char what[160];
+        snprintf(what, sizeof(what), "%s slot %d %s in %lu ms%s%s", s_auto[s_auto_at].kind == 's' ? "save" : "load",
+                 s_auto[s_auto_at].slot + 1, a == ANSWER_OK ? "OK" : "FAILED",
+                 (unsigned long)((esp_timer_get_time() - s_auto_t0) / 1000), a == ANSWER_OK ? "" : ": ",
+                 a == ANSWER_OK ? "" : s_req_message);
+        autorun_log(what);
+        s_auto_at++;
+        return false;
+    }
+    if (s_auto_at >= s_auto_n || s_frames < s_auto[s_auto_at].frame) {
+        return false;
+    }
+    if (s_auto[s_auto_at].kind == 'q') {
+        autorun_log("leave");
+        leave();
+        return false;
+    }
+    s_auto_t0 = esp_timer_get_time();
+    if (ask(s_auto[s_auto_at].kind == 's' ? REQ_SAVE : REQ_LOAD, 0, s_auto[s_auto_at].slot, 0, 0)) {
+        s_auto_busy = true;
+    }
+    return s_auto_busy;
+}
+#endif
+
 // Asks; false when one is still open (then nothing is changed: the
 // emulation task may still read the open one's fields)
 static bool ask(req_t req, int drive, int index, int kick, int memory) {
@@ -1467,7 +1593,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->hd_count = s_hd_count;  // (with the ones made in this run)
     m->kick    = s_kick_index;
     m->memory  = s_memory;
-    m->a1200   = port_memory[s_memory].model != 500;
+    m->cd32   = port_memory[s_memory].model == 32;
     m->view    = s_view;
     m->crt     = s_crt;
     m->draw    = s_draw;
@@ -1563,7 +1689,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                 if (got == ANSWER_OK) {
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->a1200  = port_memory[s_memory].model != 500;
+                    m->cd32  = port_memory[s_memory].model == 32;
                     make_header();
                     notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
                     open = false;
@@ -1653,7 +1779,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                         m->df[1]  = s_df[1];
                         m->kick   = s_kick_index;
                         m->memory = s_memory;
-                        m->a1200  = port_memory[s_memory].model != 500;
+                        m->cd32  = port_memory[s_memory].model == 32;
                         make_header();
                     }
                     notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
@@ -1663,7 +1789,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
                     // (a load may have started the Amiga again before it failed)
                     m->kick   = s_kick_index;
                     m->memory = s_memory;
-                    m->a1200  = port_memory[s_memory].model != 500;
+                    m->cd32  = port_memory[s_memory].model == 32;
                 } else {
                     menu_note(m, "The Amiga does not answer.");
                 }
@@ -1715,7 +1841,8 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
 // ---- Running ----
 
 static void* psram_alloc(size_t n) {
-    return heap_caps_aligned_calloc(16, 1, n, MALLOC_CAP_SPIRAM);
+    // (128: the cache line; a state's RAM then goes to the SD card by DMA in place)
+    return heap_caps_aligned_calloc(128, 1, n, MALLOC_CAP_SPIRAM);
 }
 
 // The CD's reader (akiko_service()): what the drive will want, ahead
@@ -1884,6 +2011,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     bool    menu_wanted = false;  // the power button, Fn+M or Fn+Esc
 
     restart_periods();
+#ifndef AMIGA_RELEASE
+    autorun_read();
+#endif
 
     for (;;) {
         bsp_input_event_t event;
@@ -2034,7 +2164,11 @@ void port_run(const port_config_t* c, char* message, size_t len) {
                     notice("DF0: cannot use %.30s", disk_name(disk_next));
                 }
             }
-        } else {
+        } else
+#ifndef AMIGA_RELEASE
+            if (!autorun_step())
+#endif
+        {
             answer();  // (a reset's: nothing to show)
         }
         // Fn+N: the emulation task changes the disk between two frames, one

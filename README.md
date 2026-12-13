@@ -7,7 +7,7 @@ ESP32-P4 badge of badge.team. The A500 has a 68000 and the OCS chipset
 The A1200 has the 68EC020 and the AGA chipset, with 2 MB of chip RAM. Both
 have PAL, sound, two floppy drives, a hard disk, fast RAM, a joystick on
 the arrow keys and the badge's keyboard as the Amiga's keyboard. The A500
-also has save states. The CD32 is an A1200 with Akiko and a CD drive: it
+and the A1200 also have save states. The CD32 is an A1200 with Akiko and a CD drive: it
 plays CD images (`.cue` with `.iso` and `.wav` files, or an `.iso`), with
 their CD music, and has the CD32's pad. The app was called Amiga 500 Plus from 0.3.1 to
 0.5.0, and Amiga emulator from 0.6.0.
@@ -16,7 +16,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies fifteen patches to copies of them
+unchanged git submodules. The build applies sixteen patches to copies of them
 (see [The emulator and the patches](#the-emulator-and-the-patches)).
 
 Version 0.1.0 of this app used uae4all. In heavy scenes uae4all showed 12
@@ -81,6 +81,16 @@ in port 1 (JOY0DAT, fire, the second button). A save state with a `.dms`
 or `.adz` now puts that disk back in an empty drive. On the badge (debug
 build) the same two boot blocks pass: the sector lands in the `.adf` on
 the SD card, and the Amiga reads right and fire in port 1 from the keys.
+
+Version 0.10.0 has save states on the A1200 (patch 50), with its 68EC020's
+cache, the AGA registers and up to 8 MB of fast RAM. The RAM goes straight
+from memory to the file and back, so a big state needs no buffer: on the
+badge an A1200 with 8 MB of fast RAM saves in 3.4 seconds (10.6 MB) and
+loads in 1.1 seconds. States of 0.9.0 and before still load. The CD32 has
+no save states yet. The start now asks for the machine first, then a
+Kickstart that fits it, then the CD or the disks. On the PC the frames
+after a load are the same as without the save, on the A500 and on the
+A1200 with 0, 4 and 8 MB of fast RAM (Workbench 3.1 and four AGA demos).
 
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
@@ -244,25 +254,23 @@ Choose "Start" to start with them, or "Choose again".
 
 To choose again, the app asks in turn:
 
-1. Which Kickstart (only with more than one).
-2. Which disk in DF0 ("(none)" is the last line).
-3. Which disk in DF1 ("(none)" is the first line).
-4. Which hard disk ("(none)" is the first line). Only when there is an
-   `.hdf` file in `/amiga`.
-5. Which Amiga, and how much memory. The A500: 512 KB chip + 512 KB slow
+1. Which Amiga, and how much memory. The A500: 512 KB chip + 512 KB slow
    (an A500 with the trapdoor card), 1 MB chip, 1 MB chip + 512 KB slow,
    512 KB chip + 512 KB slow + 2 MB fast, 1 MB chip + 512 KB slow + 4 MB
    fast. The A500 Plus: 2 MB chip (with its A501+ trapdoor card), or
    2 MB chip + 4 MB fast. The A1200: 2 MB chip, 2 MB chip + 4 MB fast, or
-   2 MB chip + 8 MB fast. The Kickstart must fit: the A1200's ROMs (39.106,
-   40.68) only on the A1200, an A500's only on the A500. Kickstart 3.1.4
-   and 3.2 (45 and up) go on both. If they do not fit, the app says so and
-   asks again.
-
-With the CD32's Kickstart (40.60) the app asks only one more question
-after the Kickstart: which CD ("(none)" is the first line). The machine is
-then the CD32 (2 MB chip, no floppy or hard disk). To change the CD,
-choose again at the next start.
+   2 MB chip + 8 MB fast. The CD32: 2 MB chip, with a CD.
+2. Which Kickstart (only with more than one). It must fit the machine: the
+   A1200's ROMs (39.106, 40.68) only on the A1200, an A500's only on the
+   A500, the CD32's (40.60) only on the CD32. Kickstart 3.1.4 and 3.2 (45
+   and up) go on the A500 and the A1200. If it does not fit, the app says so
+   and asks again.
+3. On the CD32: which CD ("(none)" is the first line). No floppy or hard
+   disk. To change the CD, choose again at the next start.
+4. Which disk in DF0 ("(none)" is the last line).
+5. Which disk in DF1 ("(none)" is the first line).
+6. Which hard disk ("(none)" is the first line). Only when there is an
+   `.hdf` file in `/amiga`.
 
 Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
@@ -447,7 +455,7 @@ After the menu closes, the next press opens the menu again.
 | Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
-| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("FD writes" on) does not load. Not possible while a hard disk is in, and not on the A1200. |
+| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("FD writes" on) does not load. Not possible while a hard disk is in, and not on the CD32. On the A1200 a state is about 2.2 MB, 6.5 MB with 4 MB fast RAM, 10.6 MB with 8 MB. |
 | Kickstart | Choose another Kickstart. The Amiga restarts. |
 | Machine | Choose the A500 or the A1200, and its memory. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
 | Port 1 | The mouse (the default), or a joystick on the badge's keys (Left and Right). See [Keys](#keys). |
@@ -661,6 +669,7 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `47-cd32-akiko.diff` | The CD32: `amiga_config_t.akiko`, the hooks of Akiko at $B80000 (the app's `components/port/akiko.c`: registers, each line, each sample of sound, reset); `amiga_dma_write()`, `amiga_dma_read()` and `amiga_akiko_interrupt()` for its DMA and level 2 interrupt; the CD's sound added to Paula's; no Gayle with Akiko; the CD32 pad (`amiga_cd32_pad()`: pin 5 low, fire as the clock, the buttons on pin 9); `AMI_CD=` and `AMI_NVRAM=` in the PC's host program, with a host program linked with `hosttest/akikohost.c`. | The CD32. Without Akiko the machine is as before: on the PC an A500 and an A1200 run give the same pictures and sound with and without the patch. |
 | `48-floppy-adz-dms.diff` | Floppy images packed as `.adz` (gzip: the ROM's inflater on the badge, zlib on the PC) or `.dms` (`dms.c`: the decoders of xDMS 1.3.2, public domain), unpacked into the drive's buffer when the disk goes in. Such a disk is always write protected. `rp9_inflate_raw()` is the RP9 code's inflater, for `.adz` too. A save state that puts such a disk back in a drive unpacks it too. | `.adz` and `.dms` files without unpacking them on a PC first. An `.adf` loads as before. |
 | `49-port1-joystick.diff` | A joystick in port 1 in place of the mouse (`amiga_port1_joystick()`, `amiga_joystick1()`): JOY0DAT's directions, fire on CIA-A PRA bit 6, the second button on POTGO's DATLY. Not in save states: the app sets it. | The menu's "Port 1": two players, or games that read port 1. With the mouse in port 1 the output is as before. |
+| `50-states-a1200.diff` | Save states on the A1200: Gayle's registers in a section of their own (`gayle_state()`), only when Gayle is there. The CD32 (Akiko, its CD drive) is refused. State version 3: the RAM (chip, slow, fast) comes after the head and is written from and read into the Amiga's memory in place (`amiga_state_ram()`, `amiga_state_head()`, `amiga_state_load()` with a reader), so no buffer holds it. Version 2 states still load. | The menu's States on the A1200, also with 4 or 8 MB fast RAM: with the RAM in a buffer, the badge had no room for those. On the PC, Desert Dream, 9 Fingers, State of the Art and Workbench 3.1 give the same frames after a load as without one, with 0, 4 and 8 MB fast RAM; version 2 states of the A500 and the A1200 load and give the same frames. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41

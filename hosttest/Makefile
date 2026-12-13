@@ -57,13 +57,14 @@ $(PAX_LIB):
 	cmake -S $(PAX) -B $(B)/pax -DPAX_STATIC=ON -DCMAKE_BUILD_TYPE=Release >/dev/null
 	cmake --build $(B)/pax -j8 --target pax_gfx >/dev/null
 
-# One core build: $(1) name, $(2) source root, $(3) 1 for the one unit, $(4) defines
+# One core build: $(1) name, rebuilt when a source of that core changes
+# (a patch applied by hand to core/ too), $(2) source root, $(3) 1 for the one unit, $(4) defines
 define core
 $(1)_AMI  := $(2)/esp32ami/components/amiga
 $(1)_M68K := $(2)/esp32emu/components/musashi
 $(1)_INC  := -I$$($(1)_AMI)/include -I$$($(1)_AMI) -I$$($(1)_M68K) -I$$($(1)_M68K)/musashi -I$$($(1)_M68K)/generated -I$(2)/esp32emu/components/emudbg/include
 $(1)_DEFS := $(BASE) $(4)
-$(B)/ht-$(1): $(B)/.trees $(HERE)hosttest.c $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(PAX_LIB)
+$(B)/ht-$(1): $(B)/.trees $$(wildcard $$($(1)_AMI)/*.[ch] $$($(1)_AMI)/include/*.h $$($(1)_M68K)/*.[ch] $$($(1)_M68K)/musashi/*.[ch] $$($(1)_M68K)/generated/*.[ch]) $(HERE)hosttest.c $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(PAX_LIB)
 	mkdir -p $(B)/obj-$(1)
 	set -e; cd $(B)/obj-$(1); \
 	srcs="$$$$(ls $$($(1)_AMI)/*.c | grep -v -e '/jit.c$$$$' -e '/jit_rv.c$$$$' -e '/cpu_unit.c$$$$' $(if $(filter 1,$(3)),-e '/mem.c$$$$'))"; \
@@ -110,5 +111,8 @@ $(B)/drawtest: $(HERE)drawtest.c $(PORT)/drawrate.c $(PORT)/drawrate.h
 
 clean:
 	rm -rf $(B)
+
+# Short names: make -C hosttest ht-a12
+ht-%: $(B)/ht-% ;
 
 .PHONY: all clean
