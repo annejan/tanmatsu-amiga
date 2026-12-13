@@ -46,8 +46,8 @@ typedef enum {
     MENU_ITEM_HD_WRITE,
     MENU_ITEM_RESET,
     MENU_ITEM_STATE,
+    MENU_ITEM_MEMORY,  // the machine and its memory
     MENU_ITEM_KICK,
-    MENU_ITEM_MEMORY,
     MENU_ITEM_PORT1,
     MENU_ITEM_VIEW,
     MENU_ITEM_COLOURS,

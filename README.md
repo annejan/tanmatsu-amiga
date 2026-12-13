@@ -467,8 +467,8 @@ After the menu closes, the next press opens the menu again.
 | HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
 | Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
 | States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("FD writes" on) does not load. Not possible while a hard disk is in. On the A1200 a state is about 2.2 MB, 6.5 MB with 4 MB fast RAM, 10.6 MB with 8 MB. On the CD32 the slots are those of the CD (`/sd/amiga/states/<cd>-<slot>.ast`, about 2.5 MB). A CD32 state holds the CD drive and where its music plays, and loads only with the same CD in the drive; the NVRAM is not in it (it keeps what the games saved last). |
-| Kickstart | Choose another Kickstart. The Amiga restarts. |
-| Machine | Choose the A500 or the A1200, and its memory. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
+| Machine | Choose the A500, the A1200 or the CD32, and the memory. The Amiga restarts. If the Kickstart in use does not fit the new machine, the app takes the first Kickstart on the card that fits it. If none fits, the Amiga stays as it was. |
+| Kickstart | Choose another Kickstart. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
 | Port 1 | The mouse (the default), or a joystick on the badge's keys (Left and Right). See [Keys](#keys). |
 | View | How the picture fills the screen (Left and Right). |
 | Colours | `monitor`: the colours as a PAL monitor shows them, with darker middle steps (the default). `direct`: each 4-bit gun as it is, brighter (as 0.2.0). Left and Right. |

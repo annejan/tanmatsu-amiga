@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
 
     // Kickstart: a list, then the question; Esc asks nothing
     setup(&m);
-    a = keys(&m, "dddddddde");
+    a = keys(&m, "ddddddddde");
     CHECK(m.page == MENU_PAGE_KICKS && m.sel == 0, "Kickstart list on the one in use");
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_NOTHING && m.page == MENU_PAGE_MAIN, "the same Kickstart: no restart");
@@ -211,14 +211,14 @@ int main(int argc, char** argv) {
     a = keys(&m, "e");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 1 && a.memory == 0, "Enter on the question restarts");
     CHECK(m.page == MENU_PAGE_MAIN && m.sel == MENU_ITEM_KICK, "back on Kickstart");
-    // Memory
+    // Machine and memory (before the Kickstart, as at the start)
     setup(&m);
-    a = keys(&m, "ddddddddde");
+    a = keys(&m, "dddddddde");
     CHECK(m.page == MENU_PAGE_MEMORY, "memory list");
     a = keys(&m, "ddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 2, "memory restart keeps the Kickstart");
     setup(&m);
-    a = keys(&m, "dddddddddedddee");
+    a = keys(&m, "ddddddddedddee");
     CHECK(a.what == MENU_DO_RESTART && a.kick == 0 && a.memory == 3, "memory restart: fast RAM");
 
     // The settings: left and right, Enter as right

@@ -421,6 +421,20 @@ bool port_memory_fits(int memory, char* message, size_t len) {
     return false;
 }
 
+// Another machine in the menu, and the Kickstart in use is not its: the
+// first Kickstart on the card that fits it, now in use (-1: none fits)
+static int kick_for(int memory) {
+    char why[160];
+    for (int i = 0; i < s_conf->kick_count; i++) {
+        if (i != s_kick_index && port_check_kickstart(s_conf->kicks[i], why, sizeof(why)) &&
+            port_memory_fits(memory, why, sizeof(why))) {
+            ESP_LOGI(TAG, "restart: %s fits the machine", base_name(s_conf->kicks[i]));
+            return i;
+        }
+    }
+    return -1;
+}
+
 // ---- Disks: read only, unless "FD writes" is on ----
 
 static bool s_fd_write;  // the Amiga may write to .adf disks (rofiles_adf_writable())
@@ -834,15 +848,17 @@ static bool serve(void) {
             if (!ok) {
                 ESP_LOGW(TAG, "restart: %s", why);
                 snprintf(s_req_message, sizeof(s_req_message), "%s", s_kick_why);
-            } else if (!port_memory_fits(s_req_memory, why, sizeof(why))) {
-                // The Kickstart is not this machine's: the one before back
-                // (port_check_kickstart() has put the new one in its place)
+            } else if (!port_memory_fits(s_req_memory, why, sizeof(why)) &&
+                       (s_req_kick != s_kick_index || (s_req_kick = kick_for(s_req_memory)) < 0)) {
+                // The Kickstart is not this machine's (and for another
+                // machine with the same Kickstart, no other one on the card
+                // is): the one before back (port_check_kickstart() has put
+                // the new one in its place)
                 ESP_LOGW(TAG, "restart: %s", why);
                 snprintf(s_req_message, sizeof(s_req_message), "%.63s", why);
-                if (s_req_kick != s_kick_index) {
-                    char old[160];
-                    port_check_kickstart(s_conf->kicks[s_kick_index], old, sizeof(old));
-                }
+                char old[160];
+                port_check_kickstart(s_conf->kicks[s_kick_index], old, sizeof(old));
+                s_req_kick = s_kick_index;
                 ok = false;
             } else {
                 ok = start_machine(s_req_memory);
