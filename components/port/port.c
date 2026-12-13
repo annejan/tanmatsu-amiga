@@ -482,6 +482,8 @@ static void fmv_sound_task(void* arg) {
 }
 
 // The card for a CD32 (with its ROM on the card), none for another machine.
+static void vcd_arm(void);
+
 // The hooks for the core, NULL for no card.
 static const amiga_fmv_t* fmv_card(bool cd32) {
     static bool task;
@@ -732,6 +734,7 @@ static bool start_machine(int memory) {
     s_cfg.ext_rom          = cd32 ? s_ext_rom : NULL;
     s_cfg.akiko            = cd32 ? akiko_hooks() : NULL;
     s_cfg.fmv              = fmv_card(cd32);
+    vcd_arm();
     usb_hid_cd32(cd32);
     s_cfg.model            = m->model == 1200 || cd32 ? AMIGA_A1200 : AMIGA_A500;
     s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus (the A1200: AGA)
@@ -791,6 +794,41 @@ typedef struct {
 static uint8_t* s_state;  // the file's bytes (PSRAM, kept)
 static char     s_cd[256]; // the CD32's disc in the drive ("": none)
 static int      s_cd_index = -1;  // its index in the card's CD images, -1: none
+
+// A Video CD in the drive with the FMV card on: its player shows a black
+// screen until the pad's play button. A notice says so every 30 seconds
+// until the card shows a picture.
+#define VCD_HINT_FRAMES 1500
+static volatile bool     s_vcd;
+static volatile uint32_t s_vcd_from;    // the frame of the last notice (or of the disc)
+static uint32_t          s_vcd_pictures;  // the card's pictures shown then
+
+static void vcd_arm(void) {
+    uint32_t c[8] = {0};
+    const bool on = s_cfg.fmv != NULL && s_cd_index >= 0 && cd_tracks() > 0 && cd_track(1)->mode2;
+    if (on) {
+        fmv_counts(c);
+    }
+    s_vcd_pictures = c[1];
+    s_vcd_from     = s_frames;
+    s_vcd          = on;
+}
+
+static void notice(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
+static void vcd_hint(void) {
+    if (!s_vcd || s_frames - s_vcd_from < VCD_HINT_FRAMES) {
+        return;
+    }
+    uint32_t c[8];
+    fmv_counts(c);
+    if (c[1] != s_vcd_pictures) {
+        s_vcd = false;  // a picture played: the player is known
+        return;
+    }
+    s_vcd_from = s_frames;
+    notice("Video CD: press play (Return)");
+}
 static size_t   s_state_cap;
 
 // Aligned to PSRAM's cache line (128 bytes: the P4's L2 line is 64 or
@@ -1085,6 +1123,7 @@ static bool change_cd(int index) {
     }
     s_cd_index = ok && path != NULL ? index : -1;
     snprintf(s_cd, sizeof(s_cd), "%s", s_cd_index >= 0 ? path : "");
+    vcd_arm();
     if (s_cd_index >= 0) {
         ESP_LOGI(TAG, "CD: %s", path);
     } else if (path != NULL) {
@@ -2554,6 +2593,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         {
             answer();  // (a reset's: nothing to show)
         }
+        vcd_hint();
         // Fn+N: the emulation task changes the disk between two frames, one
         // request at a time. While another one is open (Fn+R just before),
         // Fn+N waits here and asks again.
