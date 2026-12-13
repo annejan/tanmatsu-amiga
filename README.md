@@ -237,7 +237,14 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
-Not there: CD+G and the CD32's video CDs (the FMV card).
+CD+G (karaoke): a `.cdg` file beside an audio track's file, with the same
+name, gives the CD32's own CD player its graphics. `cdimage.c` gives each
+sector the file's 4 packs with their parity, interleaved as on a disc, and
+Akiko sends a played sector's 96 subcode bytes with the subcode interrupt.
+On the PC two karaoke tracks show the same pictures at the same times as
+ffmpeg's CD+G decoder. On the badge the lyrics show.
+
+Not there: the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
 
 ## What you need
@@ -253,6 +260,7 @@ folder `/amiga`:
 | `*.hdf` | Hard disk images (optional). The Amiga writes to them: see [Hard disks](#hard-disks). |
 | CD32: Kickstart and extended ROM | The CD32's Kickstart 3.1 (40.60), for example `kick-cd32.rom`, and its extended ROM (512 KB, for example `cd32-ext.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. |
 | `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
+| `*.cdg` | CD+G graphics (karaoke) for an audio track: next to the track's file, with the same name (`song.wav` and `song.cdg`). The CD32's CD player shows them when the track plays. |
 
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
@@ -759,7 +767,9 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
 - `cdimagetest` checks the CD images (`components/port/cdimage.c`): a
   `.cue` laid out as the Pinball Fantasies CD32 disc (a data track, an
   audio track after a PREGAP, one with its INDEX 00 in its file), a single
-  `.bin` with a MODE1/2352 data track, and a bare `.iso`.
+  `.bin` with a MODE1/2352 data track, and a bare `.iso`. A `.cdg` beside
+  an audio track: its packs come back from the subcode's interleave with
+  parity that checks out.
 - The CD32 on the PC: esp32ami's host program with the app's Akiko linked
   in: `hosttest/cd32host.sh` builds `hosttest/build/cd32/ami_host` (the
   68EC020's translator through rvsim). Run it with `AMI_MODEL=3 AMI_CHIP_KB=2048 AMI_SLOW_KB=0
