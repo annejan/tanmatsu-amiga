@@ -117,6 +117,12 @@ of the app; the start order (machine first) and the menu's Machine line
 (A500 to A1200 and back, each with a Kickstart that fits) worked as
 described.
 
+Version 0.13.0 writes to `.dms` disks with "FD writes" on (patch 53), in
+the same way as to `.adz` disks. The app packs a written `.dms` again with
+RLE only, so the file gets bigger (often nearly as big as an `.adf`); its
+banner and `FILE_ID.DIZ` stay as they were. On the badge the packing took
+1.37 seconds in the background task, at 50 frames a second.
+
 Version 0.6.1 makes the A1200 faster: a frame the app does not show (with
 the draw rate every 2nd or 4th frame) no longer builds a picture (patch
 45), and the wait loops' check reads the registers directly (patch 46).
