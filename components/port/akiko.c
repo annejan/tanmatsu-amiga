@@ -440,6 +440,10 @@ static bool can_return(void) {
 }
 
 // The answer in result[0 .. len): its checksum after it, then to the RX ring
+#ifdef AKIKO_DEBUG
+static long dbg_lines;
+#endif
+
 static void start_return(int len) {
     if (!can_return() || len <= 0) {
         return;
@@ -450,7 +454,7 @@ static void start_return(int len) {
     }
     ak.result[len++] = sum;
 #ifdef AKIKO_DEBUG
-    fprintf(stderr, "akiko: answer ");
+    fprintf(stderr, "akiko: [%ld] answer ", dbg_lines / 312);
     for (int i = 0; i < len; i++) {
         fprintf(stderr, " %02x", ak.result[i]);
     }
@@ -603,7 +607,7 @@ static int play_notify(int status) {
 
 static void run_command(void) {
 #ifdef AKIKO_DEBUG
-    fprintf(stderr, "akiko: command");
+    fprintf(stderr, "akiko: [%ld] command", dbg_lines / 312);
     for (int i = 0; i <= ak.cmd_len; i++) {
         fprintf(stderr, " %02x", ak.cmd[i]);
     }
@@ -738,16 +742,26 @@ static void read_sector(void) {
     ak.sector_counter++;
 }
 
+// The drive tells of its disc by itself (0x0A) once, after power-on. A reset
+// of the CD32 is not one of the drive: it has its disc still and says nothing.
+// cd.device then reads the TOC while it starts, and waits for it: the status
+// in between ends that wait. cdstrap needs the TOC at its first look, for a
+// disc with the CDTV trademark: it restarts the CD32 (ColdReboot()) when it
+// sees such a disc after its animation began, and once more for every time
+// the disc came late.
+static bool s_status_told;
+
 static void handler(bool sector_tick) {
     if (ak.result_len) {
         return;
     }
     if (!ak.initialized) {
-        // the first answer, with a disc in: its status
-        if (ak.disc) {
+        // the first answer after power-on, with a disc in: its status
+        if (ak.disc && !s_status_told) {
             ak.result[0] = 0x0A;
             ak.result[1] = 0x01;
             start_return(2);
+            s_status_told = true;
         }
         ak.initialized = 1;
         return;
@@ -1008,6 +1022,9 @@ static void send_subcode(int lsn, const uint8_t* rw) {
 }
 
 static void akiko_line(void) {
+#ifdef AKIKO_DEBUG
+    dbg_lines++;
+#endif
     if (s_sub_wait > 0) {
         s_sub_wait--;
     }
@@ -1201,6 +1218,7 @@ static bool akiko_state_load(const uint8_t* buf, size_t len) {
         akiko_service();
         akiko_service();
     }
+    s_status_told = ak.initialized > 0;
     return true;
 }
 
@@ -1208,6 +1226,7 @@ bool akiko_insert(const char* path) {
     s_data_ring.want = s_audio_ring.want = -1;
     cd_close();
     ak.disc = path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
+    s_status_told = false;
     return ak.disc;
 }
 

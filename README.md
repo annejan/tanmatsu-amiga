@@ -237,6 +237,14 @@ badge (debug build) it boots, loads and plays the CD music at a steady
 50 frames a second. The pad's buttons work in play, the NVRAM keeps its
 settings over a restart, and logo+R resets the CD32.
 
+A disc with the CDTV trademark file (most CD32 Gamer cover discs) starts
+the CD32 twice, as on a CD32: the CD32 restarts itself when it sees such a
+disc after its animation began. After that restart the drive does not tell
+of its disc again, so cd.device has the disc's TOC when it has started, and
+the disc boots. On the PC, 21 of 23 CD32 discs tried reach their menu or
+title, with those of MODE2 tracks; two show a blank screen (Amiga CD32
+Magazine Spring 1994, Amiga Power Techno Nation).
+
 CD+G (karaoke): a `.cdg` file beside an audio track's file, with the same
 name, gives the CD32's own CD player its graphics. `cdimage.c` gives each
 sector the file's 4 packs with their parity, interleaved as on a disc, and
