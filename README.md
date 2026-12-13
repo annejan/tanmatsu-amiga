@@ -250,12 +250,15 @@ name, gives the CD32's own CD player its graphics. `cdimage.c` gives each
 sector the file's 4 packs with their parity, interleaved as on a disc, and
 Akiko sends a played sector's 96 subcode bytes with the subcode interrupt.
 On the PC two karaoke tracks show the same pictures at the same times as
-ffmpeg's CD+G decoder. On the badge the lyrics show.
+ffmpeg's CD+G decoder. On the badge the title and the lyrics show.
 
 The menu's CD row changes the disc while the CD32 runs (`akiko_change()`):
 Akiko's drive tells of no disc, and a second later of the new one. On the
 PC, with a karaoke disc in the CD player, another karaoke disc plays with
-its graphics, and Pinball Fantasies put in boots.
+its graphics, and Pinball Fantasies put in boots. On the badge the same:
+one karaoke disc after the other in the CD player (the title of the track
+shows from its first seconds), then Pinball Fantasies, which boots, and
+"(none)", for which the CD32 restarts.
 
 Not there: the CD32's video CDs (the FMV card).
 Kickstarts for the A3000 and the A4000 are refused.
