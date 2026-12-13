@@ -522,9 +522,10 @@ static void adz_start(void) {
     if (s_adz_queue != NULL) {
         return;
     }
-    // The stack in internal RAM: this task writes to the card
+    // The stack in internal RAM: this task writes to the card. The ROM's
+    // deflater needs more than 6 KB of it (a stack fault on the badge).
     s_adz_queue = xQueueCreate(4, sizeof(adz_job_t));
-    if (s_adz_queue == NULL || xTaskCreatePinnedToCore(adz_task, "ami-adz", 6144, NULL, 1, NULL, 0) != pdPASS) {
+    if (s_adz_queue == NULL || xTaskCreatePinnedToCore(adz_task, "ami-adz", 16384, NULL, 1, NULL, 0) != pdPASS) {
         ESP_LOGW(TAG, "no task for .adz disks: they are written at once");
         return;  // without the writer the flush packs them itself
     }
