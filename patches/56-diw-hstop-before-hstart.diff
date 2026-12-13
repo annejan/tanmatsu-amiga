@@ -1,0 +1,29 @@
+# (port) a display window whose HSTOP comes before its HSTART runs to the line's end, as the window's flip-flop does
+diff -ruN -x .git a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c	2026-12-13 18:57:35.040496086 +0100
++++ b/esp32ami/components/amiga/display.c	2026-12-14 00:09:01.744248479 +0100
+@@ -376,6 +376,9 @@
+     }
+ }
+ 
++/* A line's end in the window's lores pixels (227.5 colour clocks) */
++#define DIW_LINE_END 0x1C8
++
+ /* The display window: OCS's VSTOP has V8 = !V7 and HSTOP H8 set; ECS's
+  * DIWHIGH, written after DIWSTRT and DIWSTOP, gives those bits instead
+  */
+@@ -392,6 +395,14 @@
+         *hstart = s.diwstrt & 0xFF;
+         *hstop = (s.diwstop & 0xFF) | 0x100;
+     }
++    /* The window is a flip-flop: HSTART opens it, HSTOP closes it. A
++     * HSTOP before HSTART (ECS's and AGA's DIWHIGH can give one) closes it
++     * only on the next line, in the blanking: the window runs to this
++     * line's end (Amiga Power's InterPlay player writes DIWHIGH $0100)
++     */
++    if (*hstop < *hstart) {
++        *hstop = DIW_LINE_END;
++    }
+ }
+ 
+ static int spr_vstart(const sprite_t *sp)

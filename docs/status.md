@@ -85,8 +85,10 @@ the CD32 twice, as on a CD32: the CD32 restarts itself when it sees such a
 disc after its animation began. After that restart the drive does not tell
 of its disc again, so cd.device has the disc's TOC when it has started, and
 the disc boots. On the PC, 21 of 23 CD32 discs tried reach their menu or
-title, with those of MODE2 tracks; two show a blank screen (Amiga CD32
-Magazine Spring 1994, Amiga Power Techno Nation).
+title, with those of MODE2 tracks. Two showed a blank screen up to 0.15.0
+(Amiga CD32 Magazine Spring 1994, Amiga Power Techno Nation): their player
+gives the display window a horizontal stop before its start (patch 56).
+With 0.15.1 they show their pictures, so all 23 reach their menu or title.
 
 CD+G (karaoke): a `.cdg` file beside an audio track's file, with the same
 name, gives the CD32's own CD player its graphics. `cdimage.c` gives each
