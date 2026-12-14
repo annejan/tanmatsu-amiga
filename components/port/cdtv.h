@@ -43,6 +43,7 @@ bool cdtv_front_panel(int button);
 void cdtv_nvram_file(const char* path);
 void cdtv_nvram_flush(void);
 
-// For a debug log: the drive's last command, the sector the next DMA reads
-// and the sectors in the disc that did not read
-void cdtv_debug(int* last_command, int* data_lsn, unsigned* errors);
+// For a debug log: the drive's last command, the sector the next DMA reads,
+// the sectors in the disc that did not read, the music's sectors that were
+// not read in time (silence) and the lines a DMA waited for the reader
+void cdtv_debug(int* last_command, int* data_lsn, unsigned* errors, unsigned* audio_misses, unsigned* dma_waits);

@@ -489,9 +489,10 @@ int main(int argc, char** argv) {
         }
         if (cdtv && getenv("HT_CDTVLOG") && f % 250 == 0) {
             int      cmd, lsn;
-            unsigned errs;
-            cdtv_debug(&cmd, &lsn, &errs);
-            printf("cdtv %d: last command %02X, next sector %d, read errors %u\n", f, cmd, lsn, errs);
+            unsigned errs, misses, waits;
+            cdtv_debug(&cmd, &lsn, &errs, &misses, &waits);
+            printf("cdtv %d: last command %02X, next sector %d, read errors %u, music misses %u, DMA waits %u\n", f,
+                   cmd, lsn, errs, misses, waits);
         }
         // HT_CDSWAP=<frame>:<.cue>: another disc at that frame, as the menu does
         const char* swap = getenv("HT_CDSWAP");

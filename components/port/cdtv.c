@@ -110,6 +110,8 @@ static bool     s_disc;                     // an image is open
 static int      s_change_wait;              // lines until the door closes (0: closed)
 static bool     s_change_disc;              // a disc waits behind the door
 static unsigned s_read_errors;
+static unsigned s_audio_misses;            // music sectors not read in time (silence)
+static unsigned s_dma_waits;                // lines a DMA waited for the reader
 
 static uint8_t* s_nvram;
 static uint8_t* s_nvram_saved;
@@ -830,6 +832,7 @@ static void dma_step(void) {
         const int lsn = (int)(cv.data_at / cv.sector_size);
         const int got = read_sector(lsn);
         if (got < 0) {
+            s_dma_waits++;
             return;                         // (the next line)
         }
         if (got == 0) {
@@ -1158,6 +1161,7 @@ static void cdtv_audio(int32_t* l, int32_t* r) {
         } else {
             memset(s_audio, 0, sizeof(s_audio));    // (not read yet: silence)
             s_audio_lsn = -1;
+            s_audio_misses++;
         }
         cv.play_at++;
         s_audio_ring.want = cv.play_at;
@@ -1367,7 +1371,9 @@ static void front_panel(int button) {
     }
 }
 
-void cdtv_debug(int* last_command, int* data_lsn, unsigned* errors) {
+void cdtv_debug(int* last_command, int* data_lsn, unsigned* errors, unsigned* audio_misses, unsigned* dma_waits) {
+    *audio_misses = s_audio_misses;
+    *dma_waits    = s_dma_waits;
     *last_command = cv.last_command;
     *data_lsn     = cv.sector_size ? (int)(cv.data_at / cv.sector_size) : -1;
     *errors       = s_read_errors;

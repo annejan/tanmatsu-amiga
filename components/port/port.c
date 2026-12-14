@@ -1755,7 +1755,14 @@ static void measure(int64_t now) {
             memcpy(last, c, sizeof(last));
         }
         append_figures(line);
-        if (cd_is_open()) {
+        if (cd_is_open() && s_cdtv_on) {
+            int      cmd, lsn;
+            unsigned errs, misses, waits;
+            cdtv_debug(&cmd, &lsn, &errs, &misses, &waits);
+            const size_t n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, " cdtv=%02X/%d cderr=%u/%d miss=%u dmawait=%u", cmd, lsn, errs,
+                     cd_errno(), misses, waits);
+        } else if (cd_is_open()) {
             int      dw, aw;
             unsigned errs;
             akiko_debug(&dw, &aw, &errs);
