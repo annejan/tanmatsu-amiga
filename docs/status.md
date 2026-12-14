@@ -128,4 +128,21 @@ seconds where its player goes to the film's track, as on the PC. MPEG
 Killer shows 118 to 125 of 125 (80 to 96 before 0.15.2). Jetstrike runs from its start into
 the game with its music. The Video CD player shows a black screen until
 the pad's play button (Return): then the film starts.
+The CDTV (0.16.0, patch 57, `cdtv.c`), after WinUAE's description of
+it: the DMAC (a Zorro II board of 64 KB, first in the autoconfig chain,
+its interrupt on level 2), the 6525 TPI (the subcode bytes, the CD
+sound's volume, the drive's signals) and the Matsushita drive's commands;
+the extended ROM at $F00000 and the bookmark RAM at $DC8000. The drive
+reads its sectors on the emulator's task, from the same `cdimage.c` as
+the CD32's. On the PC the CDTV Demo Disc, Lemmings, Turrican II and the
+17 Bit Collection (A, B and the Continuation disc) reach their menu or
+title with no read errors, and an audio CD in the CDTV's CD player gives
+the track's sound sample for sample, with no drift after 30 seconds. On
+the badge (release build) the Demo Disc's Psygnosis demo has its sound,
+Lemmings and Turrican II (with a USB pad) play, 17 Bit A shows its copier
+menu, and La Bamba plays in the CD player with its clock counting. Not
+yet: save states (the menu refuses them), the front panel's keys (the CD
+player takes the joystick: fire is play), and a disc's subcode
+(R-W, CD+G) on the CDTV is untested.
+
 Kickstarts for the A3000 and the A4000 are refused.

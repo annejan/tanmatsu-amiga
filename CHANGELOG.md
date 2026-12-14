@@ -4,6 +4,19 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.16.0
+
+Version 0.16.0 adds the Commodore CDTV: an A500 (68000, 1 MB chip RAM)
+with its CD drive, from Kickstart 1.3 and the CDTV's extended ROM (256 KB,
+`.rom`, found by its contents). The app has the CDTV's DMAC board, its
+6525 TPI and its Matsushita CD drive (patch 57 and `cdtv.c`, after
+WinUAE's description of them), and the bookmark RAM (16 KB) in
+`/amiga/cdtv.nvr`. The CDTV plays the same `.cue` images as the CD32,
+and the menu's CD row changes the disc. On the badge the CDTV Demo Disc,
+Lemmings, Turrican II and the 17 Bit Collection load and play, and an
+audio CD plays in the CDTV's own CD player (fire starts it). The CDTV has
+no save states yet, and the badge has no keys for its front panel.
+
 ## 0.15.2
 
 Version 0.15.2 plays the FMV card's video more smoothly. When the stream

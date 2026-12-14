@@ -25,8 +25,10 @@ bool cdtv_insert(const char* path);
 // cannot be used: the drive is empty then.
 bool cdtv_change(const char* path);
 
-// The front panel's buttons: 0 stop, 1 play/pause, 2 back, 3 forward. False
-// if the CDTV does not take them now (its software has the panel off).
+// The front panel's buttons: 0 stop, 1 play/pause, 2 back, 3 forward (4
+// rewind and 5 fast forward do nothing here, as in WinUAE); -1 only asks.
+// False if the CDTV does not take them now (its software has the panel
+// off). Any task: the press is done by the next line, on the emulator's.
 bool cdtv_front_panel(int button);
 
 // The bookmark RAM's file: read now, written when it changed (checked every

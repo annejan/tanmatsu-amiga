@@ -2592,7 +2592,22 @@ void port_run(const port_config_t* c, char* message, size_t len) {
             }
         }
         for (int i = 0; i < out.n; i++) {
-            amiga_key(out.code[i], out.down[i]);
+            const uint8_t code = out.code[i];
+            if (code >= 0x72 && code <= 0x77) {
+                // The CDTV's front panel keys (logo+S, P, [, ], comma, period):
+                // to its drive while the front panel is on, else to the Amiga
+                // as the remote's keys. Not on the other machines.
+                if (!s_cdtv_on) {
+                    continue;
+                }
+                if (cdtv_front_panel(-1)) {
+                    if (out.down[i]) {
+                        cdtv_front_panel(code - 0x72);
+                    }
+                    continue;
+                }
+            }
+            amiga_key(code, out.down[i]);
         }
         bool joy_changed   = out.joy_changed;
         bool mouse_changed = out.mouse_changed;

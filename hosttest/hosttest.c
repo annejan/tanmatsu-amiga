@@ -24,6 +24,7 @@
 // HT_HDRO=1: opened as the menu's "HD writes: off" does, write protected),
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
+// HT_KEY=<frame>:<Amiga key code>[,...] (that key down for 5 frames there),
 // HT_PANEL=<frame>:<button> (the CDTV's front panel: 0 stop, 1 play/pause, 2 back, 3 forward),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
 // HT_CDTV=<the CDTV's extended ROM> (with HT_CD: the CDTV; HT_CDTVLOG: the
@@ -397,7 +398,10 @@ int main(int argc, char** argv) {
     }
 
     const char* lmb = getenv("HT_LMB");
-    int panel_at = -1, panel_button = 0;
+    const char* key_at = getenv("HT_KEY");
+    int         key_up = -1, key_code = 0;
+    int panel_at = -1, panel_button = 0;  // (CD32 builds: the CDTV's front panel)
+    (void)panel_button;
     if (getenv("HT_PANEL") && sscanf(getenv("HT_PANEL"), "%d:%d", &panel_at, &panel_button) != 2) {
         panel_at = -1;
     }
@@ -497,9 +501,24 @@ int main(int argc, char** argv) {
             printf("frame %d: CD %s%s\n", f, *path ? path : "(none)", ok ? "" : ": cannot use it");
         }
 #endif
+#ifdef HT_CD32
         if (panel_at == f) {
             printf("frame %d: CDTV front panel %d %s\n", f, panel_button,
                    cdtv_front_panel(panel_button) ? "taken" : "not taken");
+        }
+#endif
+        if (key_at) {
+            for (const char* q = key_at; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : NULL) {
+                int kf, kc;
+                if (sscanf(q, "%d:%i", &kf, &kc) == 2 && kf == f) {
+                    amiga_key((uint8_t)kc, true);
+                    key_code = kc;
+                    key_up   = f + 5;
+                }
+            }
+            if (key_up == f) {
+                amiga_key((uint8_t)key_code, false);
+            }
         }
         if (want(lmb, (unsigned)f)) {
             lmb_left = 5;

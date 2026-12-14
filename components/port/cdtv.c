@@ -29,6 +29,7 @@
 
 #include "cdtv.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -906,7 +907,17 @@ static void poll(void) {
     }
 }
 
+static void front_panel(int button);
+
+// A front panel button pressed on another task (the keys'): done by the
+// next line, on the emulator's task (+1; 0 none)
+static atomic_int s_panel_pressed;
+
 static void cdtv_line(void) {
+    const int pressed = atomic_exchange_explicit(&s_panel_pressed, 0, memory_order_acquire);
+    if (pressed > 0) {
+        front_panel(pressed - 1);
+    }
     if (s_change_wait > 0 && --s_change_wait == 0 && !s_change_disc) {
         s_disc = false;
     }
@@ -1078,8 +1089,15 @@ bool cdtv_front_panel(int button) {
     if (!cv.frontpanel) {
         return false;
     }
-    if (button < 0) {
-        return true;
+    if (button >= 0) {
+        atomic_store_explicit(&s_panel_pressed, button + 1, memory_order_release);
+    }
+    return true;
+}
+
+static void front_panel(int button) {
+    if (!cv.frontpanel) {
+        return;
     }
     switch (button) {
     case 0:
@@ -1104,7 +1122,6 @@ bool cdtv_front_panel(int button) {
         }
         break;
     }
-    return true;
 }
 
 void cdtv_debug(int* last_command, int* data_lsn, unsigned* errors) {
