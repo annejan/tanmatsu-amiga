@@ -24,6 +24,7 @@
 // HT_HDRO=1: opened as the menu's "HD writes: off" does, write protected),
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
+// HT_PANEL=<frame>:<button> (the CDTV's front panel: 0 stop, 1 play/pause, 2 back, 3 forward),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
 // HT_CDTV=<the CDTV's extended ROM> (with HT_CD: the CDTV; HT_CDTVLOG: the
 // drive's last command and sector each 250 frames),
@@ -396,6 +397,10 @@ int main(int argc, char** argv) {
     }
 
     const char* lmb = getenv("HT_LMB");
+    int panel_at = -1, panel_button = 0;
+    if (getenv("HT_PANEL") && sscanf(getenv("HT_PANEL"), "%d:%d", &panel_at, &panel_button) != 2) {
+        panel_at = -1;
+    }
     int         lmb_left = 0;
     // The restart (port.c, start_machine()): the most memory allocated once
     int         restart_at = 0;
@@ -492,6 +497,10 @@ int main(int argc, char** argv) {
             printf("frame %d: CD %s%s\n", f, *path ? path : "(none)", ok ? "" : ": cannot use it");
         }
 #endif
+        if (panel_at == f) {
+            printf("frame %d: CDTV front panel %d %s\n", f, panel_button,
+                   cdtv_front_panel(panel_button) ? "taken" : "not taken");
+        }
         if (want(lmb, (unsigned)f)) {
             lmb_left = 5;
             amiga_mouse(0, 0, 1);
