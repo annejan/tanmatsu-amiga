@@ -160,7 +160,11 @@ the load. On the badge (debug build, unattended, seen by the camera) a
 state saved and loaded during La Bamba puts the CD player's clock back
 (00:19 to 00:14), and one during Turrican II's first level puts the
 level's timer back; the music had no gaps after it started (the log's
-`miss` count: 6 sectors at the start of the music, 3 after the load). Not
-tested: a disc's subcode (R-W, CD+G) on the CDTV.
+`miss` count: 6 sectors at the start of the music, 3 after the load). A disc's
+subcode (R-W, CD+G) on the CDTV is not known to work: on the PC the CD
+player's TV button with La Bamba (`.cdg` beside the track) gives a grey
+screen, the drive stops the music (play MSF 0 to 0, then play track 0),
+and after about 20 seconds the player comes back at 00:00. Not yet
+compared with a reference emulator.
 
 Kickstarts for the A3000 and the A4000 are refused.
