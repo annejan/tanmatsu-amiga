@@ -26,9 +26,8 @@ unchanged git submodules. The build applies 24 patches to copies of them
 
 - **A500:** the demos measured on the badge run at full speed (50 frames
   a second) with no sound gaps.
-- **A1200 (experimental):** Workbench 3.1, the title of OutrunAGA and
-  Pinball Fantasies (WHDLoad) run at full speed. The race of OutrunAGA
-  runs at 86 to 98 %, with sound gaps.
+- **A1200 (experimental):** Workbench 3.1, OutrunAGA (its title and its
+  race) and Pinball Fantasies (WHDLoad) run at full speed.
 - **CD32:** discs boot from `.cue` images, with their CD music, CD+G
   (karaoke), save states and the menu's CD row. With the FMV card's ROM,
   Video CDs play at 25 pictures a second; the Video CD player waits for
