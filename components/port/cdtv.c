@@ -102,6 +102,8 @@ static struct {
 } cv;
 
 static uint8_t  s_audio[CD_AUDIO_BYTES];    // the sector playing
+static uint8_t  s_audio_sub[CD_SUB_BYTES];  // its subcode (R-W; zeros without a .cdg)
+static int      s_audio_lsn = -1;           // which sector s_audio is (-1: silence)
 static uint8_t  s_sector[CD_AUDIO_BYTES];   // the sector the DMA reads
 static int      s_sector_lsn = -1;
 static bool     s_disc;                     // an image is open
@@ -113,6 +115,132 @@ static uint8_t* s_nvram;
 static uint8_t* s_nvram_saved;
 static char     s_nvram_path[112];
 static int      s_nvram_check;
+
+// ---- The sectors read ahead ----
+//
+// As Akiko's (akiko.c): the reader (cdtv_service(): a task of its own on
+// the badge, in step on the PC) keeps the next RING sectors of the data
+// being read and of the music playing in slots, slot lsn % RING. The
+// emulator's task only copies from them: a DMA waits for a sector that is
+// not there yet, and the music plays silence. A slot's lsn is -1 while the
+// reader writes it.
+
+#define RING      32
+#define DATA_SLOT (CD_DATA_BYTES + CD_MODE2_BYTES)  // cd_read_data()'s, then cd_read_mode2()'s
+#define SLOT_DATA_BAD  1                             // (cd_read_data() failed)
+#define SLOT_MODE2_BAD 2                             // (cd_read_mode2() failed, or not MODE2)
+
+typedef struct {
+    uint8_t*         buf;           // RING sectors of `bytes`
+    int              bytes;
+    volatile int     lsn[RING];
+    volatile uint8_t bad[RING];
+    volatile int     want;          // the next sector the emulator wants (-1: none)
+} ring_t;
+
+static ring_t s_data_ring  = {.bytes = DATA_SLOT};
+static ring_t s_audio_ring = {.bytes = CD_AUDIO_BYTES + CD_SUB_BYTES};  // (its subcode after it)
+static bool   s_async;              // cdtv_service() runs on its own
+static uint8_t s_slot[DATA_SLOT];   // a data slot, taken
+
+static void ring_reset(ring_t* r) {
+    for (int i = 0; i < RING; i++) {
+        r->lsn[i] = -1;
+    }
+    r->want = -1;
+}
+
+static bool ring_alloc(ring_t* r) {
+    if (!r->buf) {
+        r->buf = malloc((size_t)RING * (size_t)r->bytes);
+    }
+    ring_reset(r);
+    return r->buf != NULL;
+}
+
+// Sector lsn from the ring into dst (and its bad bits); false if it isn't
+// there (yet)
+static bool ring_take(ring_t* r, int lsn, uint8_t* dst, uint8_t* bad) {
+    if (!r->buf || lsn < 0) {
+        return false;
+    }
+    const int i = lsn % RING;
+    if (__atomic_load_n(&r->lsn[i], __ATOMIC_ACQUIRE) != lsn) {
+        return false;
+    }
+    memcpy(dst, r->buf + (size_t)i * (size_t)r->bytes, (size_t)r->bytes);
+    *bad = r->bad[i];
+    // (the reader may have started on the slot meanwhile)
+    return __atomic_load_n(&r->lsn[i], __ATOMIC_ACQUIRE) == lsn;
+}
+
+// The reader: up to `most` sectors from want on into their slots. A sector
+// that does not read gets its slot with its bad bits (the DMA then has an
+// error), and nothing more is read ahead of it.
+static int ring_fill(ring_t* r, bool audio, int most) {
+    const int want = r->want;
+    int       done = 0;
+    if (want < 0 || !r->buf) {
+        return 0;
+    }
+    for (int lsn = want; lsn < want + RING && done < most; lsn++) {
+        const int i = lsn % RING;
+        if (r->lsn[i] == lsn) {
+            if (r->bad[i] == (SLOT_DATA_BAD | SLOT_MODE2_BAD)) {
+                break;
+            }
+            continue;
+        }
+        __atomic_store_n(&r->lsn[i], -1, __ATOMIC_RELEASE);
+        uint8_t* p   = r->buf + (size_t)i * (size_t)r->bytes;
+        uint8_t  bad = 0;
+        if (audio) {
+            if (!cd_read_audio(lsn, p)) {
+                memset(p, 0, CD_AUDIO_BYTES);
+                bad = SLOT_DATA_BAD | SLOT_MODE2_BAD;
+            }
+            cd_read_subcode(lsn, p + CD_AUDIO_BYTES);   // (zeros without a .cdg)
+        } else {
+            const int t = cd_track_of(lsn);
+            if (!cd_read_data(lsn, p)) {
+                bad |= SLOT_DATA_BAD;
+            }
+            if (!(t && cd_track(t)->mode2 && cd_read_mode2(lsn, p + CD_DATA_BYTES))) {
+                bad |= SLOT_MODE2_BAD;
+            }
+        }
+        r->bad[i] = bad;
+        __atomic_store_n(&r->lsn[i], lsn, __ATOMIC_RELEASE);
+        done++;
+        if (bad == (SLOT_DATA_BAD | SLOT_MODE2_BAD) || r->want != want) {
+            break;                              // (past the end, or a seek: start again there)
+        }
+    }
+    return done;
+}
+
+int cdtv_service(void) {
+    // the music first: it plays on its own time
+    return ring_fill(&s_audio_ring, true, 4) + ring_fill(&s_data_ring, false, 4);
+}
+
+void cdtv_async(bool on) {
+    s_async = on;
+}
+
+// A slot of `r` for lsn: from the ring; on the PC (the reader in step) read
+// now if it is not there
+static bool take(ring_t* r, int lsn, uint8_t* dst, uint8_t* bad) {
+    r->want = lsn;
+    if (ring_take(r, lsn, dst, bad)) {
+        return true;
+    }
+    if (s_async) {
+        return false;
+    }
+    ring_fill(r, r == &s_audio_ring, RING);
+    return ring_take(r, lsn, dst, bad);
+}
 
 // ---- helpers ----
 
@@ -295,6 +423,7 @@ static void audio_stop(void) {
 static void start_play(int start, int end) {
     cv.play_start = cv.play_at = start;
     cv.play_end   = end;
+    s_audio_ring.want = start;              // (the reader starts there)
     cv.sample     = 588;                    // (the first sector is read at the first sample)
     cv.paused     = false;
     cv.sub_offset = -1;
@@ -499,8 +628,9 @@ static void command_byte(uint8_t b) {
         if (cv.playing) {
             audio_stop();
         }
-        const int start = p[1] << 16 | p[2] << 8 | p[3];
-        cv.data_at      = (int64_t)start * cv.sector_size;
+        const int start  = p[1] << 16 | p[2] << 8 | p[3];
+        cv.data_at       = (int64_t)start * cv.sector_size;
+        s_data_ring.want = start;           // (the reader starts there)
         cv.motor        = true;
         cv.audio_status = AUDIO_NONE;
         break;
@@ -633,20 +763,28 @@ static uint8_t reply_byte(void) {
 
 // ---- the DMA ----
 
-// The sector lsn as sector_size bytes into s_sector; false if it can't be read
-static bool read_sector(int lsn) {
+// The sector lsn as sector_size bytes into s_sector: 1, 0 if it can't be
+// read, -1 if the reader has not read it yet
+static int read_sector(int lsn) {
     if (lsn == s_sector_lsn) {
-        return true;
+        return 1;
     }
     s_sector_lsn = -1;
     if (!has_media() || cv.sector_size < 2048) {
-        return false;
+        return 0;
     }
-    const int track = cd_track_of(lsn);
-    const bool mode2 = track && cd_track(track)->mode2;
-    bool ok;
+    uint8_t bad;
+    if (!take(&s_data_ring, lsn, s_slot, &bad)) {
+        return -1;
+    }
+    const uint8_t* data  = s_slot;
+    const uint8_t* m2    = s_slot + CD_DATA_BYTES;
+    const int      track = cd_track_of(lsn);
+    const bool     mode2 = track && cd_track(track)->mode2;
+    bool           ok;
     if (cv.sector_size == 2048) {
-        ok = cd_read_data(lsn, s_sector);
+        ok = !(bad & SLOT_DATA_BAD);
+        memcpy(s_sector, data, CD_DATA_BYTES);
     } else {
         // (the raw sizes: a 4-byte header, the MSF in BCD and the mode,
         // before the 2048 or 2336 bytes)
@@ -660,22 +798,60 @@ static bool read_sector(int lsn) {
             d[3]             = mode2 ? 2 : 1;
         }
         if (cv.sector_size == 2052) {
-            ok = cd_read_data(lsn, d + 4);
+            ok = !(bad & SLOT_DATA_BAD);
+            memcpy(d + 4, data, CD_DATA_BYTES);
         } else if (mode2) {
-            ok = cd_read_mode2(lsn, d + head);
+            ok = !(bad & SLOT_MODE2_BAD);
+            memcpy(d + head, m2, CD_MODE2_BYTES);
         } else {
             memset(d + head, 0, CD_MODE2_BYTES);
-            ok = cd_read_data(lsn, d + head);
+            ok = !(bad & SLOT_DATA_BAD);
+            memcpy(d + head, data, CD_DATA_BYTES);
         }
     }
     if (!ok) {
         if (s_read_errors < 0xFFFFFFFFu) {
             s_read_errors++;
         }
-        return false;
+        return 0;
     }
     s_sector_lsn = lsn;
-    return true;
+    return 1;
+}
+
+// The DMA's words from the sectors there: on the badge a sector the reader
+// has not read yet is moved by a later line. The end's interrupt comes
+// after the words' time (dma_wait) and after the last word.
+static void dma_step(void) {
+    if (!cv.dma || (cv.cntr & CNTR_PDMD) || cv.sector_size == 0) {
+        return;                             // (the SCSI chip's, or no MODE SET: it never ends)
+    }
+    while (cv.wtc > 0) {
+        const int lsn = (int)(cv.data_at / cv.sector_size);
+        const int got = read_sector(lsn);
+        if (got < 0) {
+            return;                         // (the next line)
+        }
+        if (got == 0) {
+            cv.error         = true;
+            cv.activate_stch = true;
+            cv.wtc           = 0;
+            break;
+        }
+        const int off = (int)(cv.data_at % cv.sector_size);
+        uint32_t  n   = (uint32_t)(cv.sector_size - off);
+        if (n > cv.wtc * 2u) {
+            n = cv.wtc * 2u;
+        }
+        amiga_dma_write(cv.acr & 0xFFFFFF, s_sector + off, n);
+        cv.acr += n;
+        cv.data_at += n;
+        cv.wtc -= n / 2;
+    }
+    cv.dma           = false;
+    cv.dma_finished  = true;
+    cv.finished      = true;
+    s_data_ring.want = (int)(cv.data_at / cv.sector_size);  // (read on ahead)
 }
 
 static void start_dma(void) {
@@ -685,37 +861,8 @@ static void start_dma(void) {
     if (cv.sector_size == 0) {
         return;                             // (no MODE SET yet: the DMA never ends)
     }
-    uint32_t words = cv.wtc;
-    cv.dma_wait += words * 208u + 1;
-    uint8_t  buf[256];
-    uint32_t n = 0, at = cv.acr;
-    while (words > 0 && cv.dma) {
-        const int lsn = (int)(cv.data_at / cv.sector_size);
-        if (!read_sector(lsn)) {
-            cv.error         = true;
-            cv.activate_stch = true;
-            break;
-        }
-        const int off = (int)(cv.data_at % cv.sector_size);
-        buf[n++]      = s_sector[off];
-        buf[n++]      = s_sector[off + 1];
-        cv.data_at += 2;
-        words--;
-        if (n == sizeof(buf)) {
-            amiga_dma_write(at & 0xFFFFFF, buf, n);
-            at += n;
-            n = 0;
-        }
-    }
-    if (n) {
-        amiga_dma_write(at & 0xFFFFFF, buf, n);
-        at += n;
-    }
-    cv.acr          = at;
-    cv.wtc          = 0;
-    cv.dma          = false;
-    cv.dma_finished = true;
-    cv.finished     = true;
+    cv.dma_wait += cv.wtc * 208u + 1;
+    dma_step();
 }
 
 // ---- the board ----
@@ -849,7 +996,11 @@ void cdtv_nvram_flush(void) {
 static void next_packet(void) {
     uint8_t rw[CD_SUB_BYTES], q[12];
     const int lsn = cv.play_at > cv.play_start ? cv.play_at - 1 : cv.play_at;
-    cd_read_subcode(lsn, rw);
+    if (lsn == s_audio_lsn) {
+        memcpy(rw, s_audio_sub, CD_SUB_BYTES);
+    } else {
+        memset(rw, 0, CD_SUB_BYTES);
+    }
     make_q(lsn, q);
     for (int i = 0; i < CD_SUB_BYTES; i++) {
         cv.sub[i] = (uint8_t)((rw[i] & 0x3F) | ((q[i / 8] >> (7 - i % 8)) & 1) << 6);
@@ -925,6 +1076,9 @@ static void cdtv_line(void) {
         s_nvram_check = 0;
         nvram_check();
     }
+    if (cv.dma) {
+        dma_step();
+    }
     cv.hsync++;
     if (cv.dma_wait >= 1024) {
         cv.dma_wait -= 1024;
@@ -995,10 +1149,18 @@ static void cdtv_audio(int32_t* l, int32_t* r) {
             cv.playing        = false;
             return;
         }
-        if (!cd_read_audio(cv.play_at, s_audio)) {
-            memset(s_audio, 0, sizeof(s_audio));
+        static uint8_t sector[CD_AUDIO_BYTES + CD_SUB_BYTES];
+        uint8_t        bad;
+        if (take(&s_audio_ring, cv.play_at, sector, &bad) && !bad) {
+            memcpy(s_audio, sector, CD_AUDIO_BYTES);
+            memcpy(s_audio_sub, sector + CD_AUDIO_BYTES, CD_SUB_BYTES);
+            s_audio_lsn = cv.play_at;
+        } else {
+            memset(s_audio, 0, sizeof(s_audio));    // (not read yet: silence)
+            s_audio_lsn = -1;
         }
         cv.play_at++;
+        s_audio_ring.want = cv.play_at;
         cv.sample = 0;
     }
     const uint8_t* s  = s_audio + cv.sample * 4;
@@ -1035,7 +1197,9 @@ static void cdtv_reset(void) {
 
 typedef struct {
     int32_t change_wait;
+    int32_t audio_lsn;
     uint8_t change_disc, disc;
+    uint8_t audio_sub[CD_SUB_BYTES];
 } cdtv_door_t;
 
 static size_t cdtv_state_size(void) {
@@ -1049,6 +1213,8 @@ static void cdtv_state_save(uint8_t* buf) {
     d.change_wait = s_change_wait;
     d.change_disc = s_change_disc;
     d.disc        = s_disc;
+    d.audio_lsn   = s_audio_lsn;
+    memcpy(d.audio_sub, s_audio_sub, CD_SUB_BYTES);
     memcpy(buf, &version, 4);
     memcpy(buf + 4, &cv, sizeof(cv));
     memcpy(buf + 4 + sizeof(cv), s_audio, sizeof(s_audio));
@@ -1082,6 +1248,11 @@ static bool cdtv_state_load(const uint8_t* buf, size_t len) {
     s_change_wait = d.change_wait;
     s_change_disc = d.change_disc != 0;
     s_sector_lsn  = -1;
+    s_audio_lsn   = d.audio_lsn;
+    memcpy(s_audio_sub, d.audio_sub, CD_SUB_BYTES);
+    // (the reader goes on from where the DMA and the music are)
+    s_data_ring.want  = cv.sector_size ? (int)(cv.data_at / cv.sector_size) : -1;
+    s_audio_ring.want = cv.playing ? cv.play_at : -1;
     atomic_store(&s_panel_pressed, 0);
     return true;
 }
@@ -1132,10 +1303,13 @@ void cdtv_nvram_file(const char* path) {
 
 bool cdtv_insert(const char* path) {
     cd_close();
-    s_disc        = path && cd_open(path);
+    ring_reset(&s_data_ring);
+    ring_reset(&s_audio_ring);
+    s_disc        = path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
     s_change_wait = 0;
     s_change_disc = false;
     s_sector_lsn  = -1;
+    s_audio_lsn   = -1;
     return s_disc;
 }
 
@@ -1144,8 +1318,11 @@ bool cdtv_change(const char* path) {
         audio_stop();
     }
     cd_close();
+    ring_reset(&s_data_ring);
+    ring_reset(&s_audio_ring);
     s_sector_lsn  = -1;
-    s_change_disc = path && cd_open(path);
+    s_audio_lsn   = -1;
+    s_change_disc = path && cd_open(path) && ring_alloc(&s_data_ring) && ring_alloc(&s_audio_ring);
     s_disc        = s_change_disc;
     s_change_wait = CHANGE_LINES;
     return !path || s_change_disc;

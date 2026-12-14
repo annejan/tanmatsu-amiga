@@ -773,6 +773,9 @@ extern bool amiga_jit;
 
 // Sets s_cfg up for memory choice `memory` and the Kickstart in s_kick,
 // and (again) starts the machine. The disks stay in their drives.
+static SemaphoreHandle_t s_cd_lock;  // (the CD's reader: below)
+static void              cd_reader_start(void);
+
 static bool start_machine(int memory) {
     const port_memory_t* m = &port_memory[memory];
     // Fast RAM only when a choice has it: then FAST_MAX_KB once, kept for
@@ -799,7 +802,14 @@ static bool start_machine(int memory) {
         return false;
     }
     if (cdtv) {
+        if (s_cd_lock != NULL) {
+            xSemaphoreTake(s_cd_lock, portMAX_DELAY);  // (not while the reader reads)
+        }
         cdtv_insert(s_cd[0] ? s_cd : NULL);
+        if (s_cd_lock != NULL) {
+            xSemaphoreGive(s_cd_lock);
+        }
+        cd_reader_start();  // (the CDTV's sectors read ahead on core 0)
     }
     s_cdtv_on              = cdtv;
     s_cfg.extension        = cd32 ? s_ext : NULL;
@@ -1084,8 +1094,16 @@ static bool load_state(int slot, char* why, size_t len) {
     }
     // The machine it needs, and its disks, before anything changes (the
     // CD32: the A1200 with the extended ROM)
-    const int memory = port_memory_find(m.ext ? 32 : m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
-                                        (int)(m.slow_size / 1024), (int)(m.fast_size / 1024));
+    int memory = port_memory_find(m.ext ? 32 : m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
+                                  (int)(m.slow_size / 1024), (int)(m.fast_size / 1024));
+    // (the CDTV has the memory of an A500 with 1 MB chip: the choice the
+    // state was saved with says which, when it has the same memory)
+    if (memory >= 0 && h.memory < PORT_MEMORY_COUNT && port_memory[h.memory].model == PORT_MODEL_CDTV &&
+        port_memory[h.memory].chip_kb == port_memory[memory].chip_kb &&
+        port_memory[h.memory].slow_kb == port_memory[memory].slow_kb &&
+        port_memory[h.memory].fast_kb == port_memory[memory].fast_kb && !m.ext && m.model != AMIGA_A1200) {
+        memory = (int)h.memory;
+    }
     int       kick   = -1;
     for (int i = 0; i < s_conf->kick_count; i++) {
         if (strcmp(s_conf->kicks[i], h.kick) == 0) {
@@ -1106,7 +1124,7 @@ static bool load_state(int slot, char* why, size_t len) {
     }
     // The CD32's or the CDTV's disc: the one in its drive now (this run's)
     h.cd[sizeof(h.cd) - 1] = '\0';
-    if ((m.ext || s_cdtv_on) && strcmp(h.cd, s_cd) != 0) {
+    if ((m.ext || port_memory[memory].model == PORT_MODEL_CDTV) && strcmp(h.cd, s_cd) != 0) {
         snprintf(why, len, "It needs the CD %.36s.", h.cd[0] ? base_name(h.cd) : "(none)");
         return false;
     }
@@ -1148,12 +1166,10 @@ static bool load_state(int slot, char* why, size_t len) {
 // The CD's reader (akiko_service()) on core 0: what the drive will want,
 // ahead, so the SD card's time is not the emulator's. s_cd_lock: not while
 // the disc changes.
-static SemaphoreHandle_t s_cd_lock;
-
 static void cd_task(void* arg) {
     while (!s_quit) {
         xSemaphoreTake(s_cd_lock, portMAX_DELAY);
-        const int read = s_cdtv_on ? 0 : akiko_service();
+        const int read = s_cdtv_on ? cdtv_service() : akiko_service();
         xSemaphoreGive(s_cd_lock);
         if (read == 0) {
             vTaskDelay(pdMS_TO_TICKS(5));
@@ -1174,8 +1190,10 @@ static void cd_reader_start(void) {
         return;
     }
     akiko_async(true);
+    cdtv_async(true);
     if (xTaskCreatePinnedToCore(cd_task, "ami-cd", 4096, NULL, 6, NULL, 0) != pdPASS) {
         akiko_async(false);
+        cdtv_async(false);
     }
 }
 

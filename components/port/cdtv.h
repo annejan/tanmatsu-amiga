@@ -25,6 +25,13 @@ bool cdtv_insert(const char* path);
 // cannot be used: the drive is empty then.
 bool cdtv_change(const char* path);
 
+// The reader: reads ahead the sectors that the DMA and the music will want
+// (a few at a time; the number read). On the badge a task of its own calls
+// it, after cdtv_async(true); without that (the PC) the emulator's task
+// reads them when it wants them.
+int  cdtv_service(void);
+void cdtv_async(bool on);
+
 // The front panel's buttons: 0 stop, 1 play/pause, 2 back, 3 forward (4
 // rewind and 5 fast forward do nothing here, as in WinUAE); -1 only asks.
 // False if the CDTV does not take them now (its software has the panel
