@@ -110,16 +110,22 @@ Zorro II board with its ROM, 512 KB of RAM, the CL450 (MPEG-1 video) and
 the L64111 (MPEG sound). The ROM's driver gives the CL450 the video
 packets and the L64111 the whole stream; the app finds the sound's frames
 in it byte by byte. [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (MIT,
-changed to skip B pictures) decodes both. A picture shows where the
+changed to skip B pictures, to read its bits 32 at a time and to make a
+block's prediction with its size a constant) decodes both. A picture shows where the
 Amiga's picture has colour 0. On the badge a task on core 0 decodes the
 pictures and a second one the sound. When the decoder is behind, it
-skips B pictures, so the sound keeps its time; under a video that covers
-the view the PPA gets the decoder's YUV picture and makes the colours.
+skips B pictures, so the sound keeps its time. A picture that is due
+when the stream has not brought it yet stays on the screen, and the card
+does not catch up for it: some clips are muxed faster than the drive
+reads (the demonstration disc's MPEG Killer needs 77 sectors a second,
+and the drive gives 75). Under a video that covers the view the PPA gets
+the decoder's YUV picture and makes the colours.
 On the PC a Video CD's picture is right, its sound matches ffmpeg's
 decode of the track with no frame lost, and a state saved during the
-video loads. On the badge (debug build) two Smurfen Video CDs play at 25
-pictures a second with no sound gaps (one drops to 18 to 22 a second for
-some 15 seconds of heavy scenes), and Jetstrike runs from its start into
+video loads. On the badge (debug build, 0.15.2) Smurfen 2 shows all 125
+pictures each 5 seconds with no sound gaps; it stops once for some 2
+seconds where its player goes to the film's track, as on the PC. MPEG
+Killer shows 118 to 125 of 125 (80 to 96 before 0.15.2). Jetstrike runs from its start into
 the game with its music. The Video CD player shows a black screen until
 the pad's play button (Return): then the film starts.
 Kickstarts for the A3000 and the A4000 are refused.

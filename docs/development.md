@@ -106,7 +106,8 @@ second (the last 6.5 seconds outside the menu) and writes them to
 `/sd/amiga/prof.bin` when you go back to the launcher.
 `tools/prof.py prof.bin build/tanmatsu/application.elf riscv32-esp-elf-nm`
 names the functions; `(translated 68EC020 code, PSRAM)` is the A1200's
-translator's output.
+translator's output. A `profile` file that begins with `0` samples core 0
+in its place (the FMV card's decoder runs there).
 
 ## PC checks
 
@@ -171,6 +172,10 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   (patch 49), held at those `AMIGA_JOY_*` bits. A boot block that writes a
   sector through `trackdisk.device` (or reads JOY0DAT, CIA-A and POTGOR
   into one) shows both on the PC.
+- With `HT_FMV=<the FMV card's ROM>` the host program's CD32 has the FMV
+  card; `HT_FMVLOG=1` then prints the card's counts every 250 frames
+  (pictures decoded, shown, late, dry sound, B pictures left out, pictures
+  dropped) and how far Akiko's reader is.
 - `hosttest/packedtest.sh <kickstart> <frames> <disk> <disk> ...` checks
   the packed floppy images (patch 48): the same disk as `.adf`, `.adz`
   and `.dms` runs in DF0 on the app's build, and each frame's picture,
