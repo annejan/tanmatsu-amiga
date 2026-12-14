@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
     CHECK(settings_parse(&t, "model=1200\n") == 1 && t.model == 1200, "model=1200 read");
     settings_defaults(&t);
     CHECK(settings_parse(&t, "model=600\nchip=1024\n") == 1 && t.model == 500, "model=600 refused");
+    CHECK(settings_parse(&t, "model=1991\ncd=cdtv-demo.cue\n") == 2 && t.model == 1991, "model=1991 (the CDTV) read");
     // A file of 0.2.0 (draw=1, 2 or 4). That app wrote draw=1 at every
     // start, also when nobody chose it: draw=1 gives auto
     settings_defaults(&t);
