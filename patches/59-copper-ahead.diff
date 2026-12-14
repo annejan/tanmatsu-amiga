@@ -1,0 +1,47 @@
+# (tune) the copper's own registers (COP1LC, COP2LC, COPJMP1, COPJMP2) written ahead of the 68000 as the display's are, and a WAIT before such a write ends ahead too: a list that calls a sub-list on each line no longer stops the CPU's slice four times a line
+diff -ruN -x .git a/esp32ami/components/amiga/copper.c b/esp32ami/components/amiga/copper.c
+--- a/esp32ami/components/amiga/copper.c	2026-12-14 21:04:11.815238426 +0100
++++ b/esp32ami/components/amiga/copper.c	2026-12-14 21:04:11.798533994 +0100
+@@ -96,6 +96,22 @@
+            (reg >= 0x110 && reg <= 0x1BE);         /* BPLxDAT, sprites, colours */
+ }
+ 
++/* Registers only the copper reads (COP1LC, COP2LC, COPJMP1, COPJMP2):
++ * written ahead of the 68000 too, a list that calls another and comes
++ * back on each line runs on without stopping it */
++static bool copper_only(uint32_t reg)
++{
++    return reg >= 0x080 && reg <= 0x08A;
++}
++
++/* After a WAIT: the next instruction a MOVE that may be written ahead */
++static bool ahead_after_wait(void)
++{
++    uint16_t ir1 = chip_read16(cop.pc);
++    uint32_t reg = ir1 & 0x1FE;
++    return !(ir1 & 1) && (display_only(reg) || copper_only(reg));
++}
++
+ /* The beam's position at time t compared with a WAIT's (masked) */
+ static bool reached(uint16_t ir1, uint16_t ir2, int line, int h)
+ {
+@@ -178,7 +194,9 @@
+ {
+     while (copper_next() < limit) {
+         if (cop.state == COP_WAIT) {
+-            if (cop.at > now) {
++            /* (a WAIT that doesn't wait for the blitter, before a write
++             * that may go ahead: ends ahead of the 68000 too) */
++            if (cop.at > now && (!(cop.ir2 & 0x8000) || !ahead_after_wait())) {
+                 return;
+             }
+             /* blitter-finished disable clear: also wait for the blitter */
+@@ -201,7 +219,7 @@
+             /* MOVE: the write lands as its second word arrives */
+             uint32_t reg = ir1 & 0x1FE;
+             int when = cop.at + 4;
+-            if (when > now && !display_only(reg)) {
++            if (when > now && !display_only(reg) && !copper_only(reg)) {
+                 return;
+             }
+             if (!legal(reg)) {

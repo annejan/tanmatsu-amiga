@@ -59,11 +59,17 @@ hard disk with WHDLoad):
 |---|---|---|---|
 | Workbench 3.1, the title of OutrunAGA | 99 to 100 % | 18 to 50 % | up to 28 |
 | The race of OutrunAGA | 86 to 98 % | 100 % | about 12 |
+| The race of OutrunAGA, with patch 59 | 100 % | 89 to 93 % | |
 
-- In the race the sound has gaps (about 230 short periods every 5
-  seconds). The 68EC020's translator works there as it should: hardly any
-  new translations and no flushes. The time goes to the game's code and
-  the chipset.
+- Before patch 59 the race's sound had gaps (about 230 short periods
+  every 5 seconds). The 68EC020's translator works there as it should:
+  hardly any new translations and no flushes. The time went to the
+  game's code, the chipset, and the CPU's slices: the race's copper list
+  calls a sub-list on each line (COP1LC, COPJMP2, back with COPJMP1), and
+  each of these writes ended the CPU's slice, about 1900 slices a frame.
+  Patch 59 lets these writes run ahead of the CPU: about 940 slices a
+  frame. On the badge (debug build, 6.6 s of the race sampled at 10 kHz)
+  core 1 was then idle 9 % of the time, and the sound had no gaps.
 - Once (with the first 0.6.0 test build) the race stood still after its
   start, with the music going on, right after a USB gamepad came back.
   This did not happen again on the badge, and not on the PC.

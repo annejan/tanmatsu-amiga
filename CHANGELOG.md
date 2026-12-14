@@ -4,6 +4,17 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.16.1
+
+Version 0.16.1 makes the A1200 faster where a copper list calls a
+sub-list on each line. The copper's writes to its own registers (COP1LC,
+COP2LC, COPJMP1, COPJMP2) change only where it reads next, so they are
+now done ahead of the 68000, as its colour writes are, and a WAIT before
+such a write ends ahead too (patch 59). In OutrunAGA's race each of these
+writes ended the CPU's slice: about 1900 slices a frame, now about 940.
+On the badge the race runs at full speed with no sound gaps (it ran at 86
+to 98 %, with about 230 gaps every 5 seconds).
+
 ## 0.16.0
 
 Version 0.16.0 adds the Commodore CDTV: an A500 (68000, 1 MB chip RAM)
