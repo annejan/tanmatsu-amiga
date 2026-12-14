@@ -24,7 +24,11 @@
 // HT_HDRO=1: opened as the menu's "HD writes: off" does, write protected),
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
+// HT_KEY=<frame>:<Amiga key code>[,...] (that key down for 5 frames there),
+// HT_PANEL=<frame>:<button> (the CDTV's front panel: 0 stop, 1 play/pause, 2 back, 3 forward),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
+// HT_CDTV=<the CDTV's extended ROM> (with HT_CD: the CDTV; HT_CDTVLOG: the
+// drive's last command and sector each 250 frames),
 // HT_FMV=<cd32fmv.rom> (with HT_CD: the CD32's FMV card; HT_FMVLOG: its
 // counts each 250 frames),
 // HT_CDSWAP=<frame>:<.cue> (another disc at that frame, as the menu's CD row; nothing after the colon: none),
@@ -61,6 +65,7 @@
 #include "views.h"
 #ifdef HT_CD32
 #include "akiko.h"
+#include "cdtv.h"
 #include "fmv.h"
 #endif
 
@@ -242,7 +247,22 @@ int main(int argc, char** argv) {
 #ifdef HT_CD32
     // The CD32 (HT_CD=<.cue or .iso>, HT_EXT=<the extended ROM>,
     // HT_NVRAM=<file>, else none): an A1200 with the app's Akiko
-    if (set("HT_CD")) {
+    // HT_CDTV=<the CDTV's extended ROM> with HT_CD: the CDTV (an A500, 1 MB
+    // of chip RAM, the app's cdtv.c; HT_NVRAM: its bookmark RAM's file)
+    static bool cdtv;
+    if (set("HT_CD") && set("HT_CDTV")) {
+        uint32_t rom_size = 0;
+        uint8_t* rom      = load(getenv("HT_CDTV"), &rom_size);
+        cdtv              = true;
+        cfg.model         = AMIGA_A500;
+        cfg.ecs           = true;
+        cfg.cdtv          = rom && rom_size == 256 * 1024 ? cdtv_hooks(rom) : NULL;
+        cdtv_nvram_file(getenv("HT_NVRAM"));
+        if (!cfg.cdtv || !cdtv_insert(getenv("HT_CD"))) {
+            fprintf(stderr, "HT_CDTV: needs the extended ROM (256 KB) and a disc it can read\n");
+            return 1;
+        }
+    } else if (set("HT_CD")) {
         uint32_t ext_size = 0;
         cfg.model         = AMIGA_A1200;
         cfg.ecs         = true;
@@ -378,6 +398,13 @@ int main(int argc, char** argv) {
     }
 
     const char* lmb = getenv("HT_LMB");
+    const char* key_at = getenv("HT_KEY");
+    int         key_up = -1, key_code = 0;
+    int panel_at = -1, panel_button = 0;  // (CD32 builds: the CDTV's front panel)
+    (void)panel_button;
+    if (getenv("HT_PANEL") && sscanf(getenv("HT_PANEL"), "%d:%d", &panel_at, &panel_button) != 2) {
+        panel_at = -1;
+    }
     int         lmb_left = 0;
     // The restart (port.c, start_machine()): the most memory allocated once
     int         restart_at = 0;
@@ -460,14 +487,40 @@ int main(int argc, char** argv) {
                    c[1] - was[1], c[2] - was[2], c[3] - was[3], c[4] - was[4], c[7] - was[7], dw);
             memcpy(was, c, sizeof(was));
         }
+        if (cdtv && getenv("HT_CDTVLOG") && f % 250 == 0) {
+            int      cmd, lsn;
+            unsigned errs, misses, waits;
+            cdtv_debug(&cmd, &lsn, &errs, &misses, &waits);
+            printf("cdtv %d: last command %02X, next sector %d, read errors %u, music misses %u, DMA waits %u\n", f,
+                   cmd, lsn, errs, misses, waits);
+        }
         // HT_CDSWAP=<frame>:<.cue>: another disc at that frame, as the menu does
         const char* swap = getenv("HT_CDSWAP");
         if (swap && (unsigned)f == (unsigned)strtoul(swap, NULL, 10) && strchr(swap, ':')) {
             const char* path = strchr(swap, ':') + 1;
-            const bool  ok   = akiko_change(*path ? path : NULL);
+            const bool  ok   = cdtv ? cdtv_change(*path ? path : NULL) : akiko_change(*path ? path : NULL);
             printf("frame %d: CD %s%s\n", f, *path ? path : "(none)", ok ? "" : ": cannot use it");
         }
 #endif
+#ifdef HT_CD32
+        if (panel_at == f) {
+            printf("frame %d: CDTV front panel %d %s\n", f, panel_button,
+                   cdtv_front_panel(panel_button) ? "taken" : "not taken");
+        }
+#endif
+        if (key_at) {
+            for (const char* q = key_at; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : NULL) {
+                int kf, kc;
+                if (sscanf(q, "%d:%i", &kf, &kc) == 2 && kf == f) {
+                    amiga_key((uint8_t)kc, true);
+                    key_code = kc;
+                    key_up   = f + 5;
+                }
+            }
+            if (key_up == f) {
+                amiga_key((uint8_t)key_code, false);
+            }
+        }
         if (want(lmb, (unsigned)f)) {
             lmb_left = 5;
             amiga_mouse(0, 0, 1);

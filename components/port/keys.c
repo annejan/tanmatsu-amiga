@@ -107,6 +107,15 @@ static uint16_t fn_layer(uint8_t sc) {
         case 0x0E: return AK_DEL + 1;         // Backspace: Del
         case 0x0F: return AK_HELP + 1;        // Tab: Help
         case 0x38: return AK_LAMIGA + 1;      // left Alt: left Amiga
+        // The CDTV's front panel and remote keys, as WinUAE gives them: the
+        // codes $72 to $77 (the port gives them to the drive while its
+        // front panel is on, to the Amiga when not)
+        case 0x1F: return 0x72 + 1;           // S: stop
+        case 0x19: return 0x73 + 1;           // P: play/pause
+        case 0x1A: return 0x74 + 1;           // [: the track before
+        case 0x1B: return 0x75 + 1;           // ]: the next track
+        case 0x33: return 0x76 + 1;           // ,: rewind
+        case 0x34: return 0x77 + 1;           // .: fast forward
         case 0x21: return FN_CMD | KEYS_CMD_STATS;      // F
         case 0x20: return FN_CMD | KEYS_CMD_DRAW;       // D
         case 0x2F: return FN_CMD | KEYS_CMD_VIEW;       // V

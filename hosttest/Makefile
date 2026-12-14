@@ -66,7 +66,7 @@ $(1)_M68K := $(2)/esp32emu/components/musashi
 $(1)_INC  := -I$$($(1)_AMI)/include -I$$($(1)_AMI) -I$$($(1)_M68K) -I$$($(1)_M68K)/musashi -I$$($(1)_M68K)/generated -I$(2)/esp32emu/components/emudbg/include
 $(1)_DEFS := $(BASE) $(4)
 # (HT_CD32: the app's Akiko and CD reader too)
-$(1)_CD32 := $(if $(findstring HT_CD32,$(4)),$(PORT)/akiko.c $(PORT)/cdimage.c $(PORT)/fmv.c)
+$(1)_CD32 := $(if $(findstring HT_CD32,$(4)),$(PORT)/akiko.c $(PORT)/cdtv.c $(PORT)/cdimage.c $(PORT)/fmv.c)
 $(B)/ht-$(1): $(B)/.trees $$(wildcard $$($(1)_AMI)/*.[ch] $$($(1)_AMI)/include/*.h $$($(1)_M68K)/*.[ch] $$($(1)_M68K)/musashi/*.[ch] $$($(1)_M68K)/generated/*.[ch]) $(HERE)hosttest.c $(PORT)/views.c $(PORT)/overlay.c $(PORT)/stats.c $(PORT)/rofiles.c $(PAX_LIB) $$($(1)_CD32)
 	mkdir -p $(B)/obj-$(1)
 	set -e; cd $(B)/obj-$(1); \

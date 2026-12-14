@@ -59,6 +59,8 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `54-reset-akiko.diff` | The CPU's RESET instruction resets Akiko too, as the reset line of a CD32 does. Before, a CD32 that restarted itself (exec's `ColdReboot()`) sent its first drive command to an Akiko whose place in the command ring was still the old one: the drive answered no more. | A CD32 program that restarts the machine gets its CD drive back. On the PC, Pinball Fantasies gives the same 3000 frames and sound. |
 | `55-cd32-fmv.diff` | The CD32's FMV card: `amiga_fmv_t` (its ROM, RAM and registers through the host's hooks, each line, its sound) and `amiga_config_t.fmv`; the board first in the autoconfig chain; its interrupt on level 2 with Akiko's; its sound added to the CD's; an optional "FMVC" section in a save state; `amiga_screen_line_colour0()` for the host's picture. | Video CDs and the MPEG clips of CD32 discs. Without the card the CD32 is as before: Pinball Fantasies gives the same 3000 frames and sound. |
 | `56-diw-hstop-before-hstart.diff` | The display window is a flip-flop: a HSTOP before its HSTART (ECS's and AGA's DIWHIGH can give one) closes it only on the next line, so the window runs to the line's end. | Amiga Power's InterPlay player writes DIWHIGH $0100: Techno Nation and Amiga CD32 Magazine Spring 1994 showed a blank screen. Pinball Fantasies gives the same 3000 frames and sound. |
+| `57-cdtv.diff` | The CDTV's hooks: `amiga_cdtv_t` (the DMAC's registers, each line, the CD sound, a reset) and `amiga_config_t.cdtv`; the DMAC first in the autoconfig chain; the extended ROM at $F00000 (not mirrored); the bookmark RAM (16 KB, every byte) at $DC8000. No save states with the CDTV. | The Commodore CDTV (`cdtv.c`). Without it the machines are as before. |
+| `58-states-cdtv.diff` | Save states with the CDTV: `state_size`, `state_save` and `state_load` in `amiga_cdtv_t`, and a `CDTV` section (the DMAC's place, then the host's state as Akiko's). | The DMAC, the TPI and the drive go in a state; a load gives the same frames and sound as the run without it. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -172,6 +174,12 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   (patch 49), held at those `AMIGA_JOY_*` bits. A boot block that writes a
   sector through `trackdisk.device` (or reads JOY0DAT, CIA-A and POTGOR
   into one) shows both on the PC.
+- With `HT_CDTV=<the CDTV's extended ROM>` the host program's A500 is a
+  CDTV with the disc `HT_CD`; `HT_CDTVLOG=1` prints the drive's last
+  command and sector every 250 frames, and `HT_PANEL=<frame>:<button>`
+  presses a front panel button (0 stop, 1 play/pause, 2 back, 3 forward).
+  `HT_KEY=<frame>:<Amiga key code>` holds an Amiga key for 5 frames (the
+  CDTV's remote: $72 stop, $73 play/pause).
 - With `HT_FMV=<the FMV card's ROM>` the host program's CD32 has the FMV
   card; `HT_FMVLOG=1` then prints the card's counts every 250 frames
   (pictures decoded, shown, late, dry sound, B pictures left out, pictures

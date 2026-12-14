@@ -4,7 +4,7 @@
 # The badge side of the app: esp32ami's Amiga (core/esp32ami/components/amiga,
 # patched from the submodule by tools/get-core.sh) on the Tanmatsu's panel,
 # codec, keyboard and USB host, with the in-game menu. stats.c, keys.c,
-# views.c, overlay.c, menu.c, settings.c, drawrate.c, rofiles.c, akiko.c, cdimage.c and fmv.c are
+# views.c, overlay.c, menu.c, settings.c, drawrate.c, rofiles.c, akiko.c, cdtv.c, cdimage.c and fmv.c are
 # plain C and also built on the PC (hosttest/).
 idf_component_register(
     SRCS
@@ -25,6 +25,7 @@ idf_component_register(
         crashlog.c
         prof.c
         akiko.c
+        cdtv.c
         cdimage.c
         fmv.c
     INCLUDE_DIRS .

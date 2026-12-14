@@ -1,6 +1,6 @@
 # Amiga emulator for Tanmatsu
 
-An Amiga 500, Amiga 1200 or Amiga CD32 on the
+An Amiga 500, Amiga 1200, Amiga CD32 or Commodore CDTV on the
 [Tanmatsu](https://tanmatsu.cloud), the ESP32-P4 badge of badge.team. The A500 has a 68000 and the OCS chipset
 (with the ECS Agnus for 1 or 2 MB of chip RAM, as Commodore's
 [Amiga 500 Plus](https://en.wikipedia.org/wiki/Amiga_500#Amiga_500_Plus)).
@@ -11,13 +11,15 @@ the A1200 and the CD32 also have save states. The CD32 is an A1200 with
 Akiko and a CD drive: it plays CD images (`.cue` with `.iso` and `.wav`
 files, or an `.iso`), with their CD music, and has the CD32's pad. With
 the ROM of the CD32's FMV card it also plays Video CDs and the MPEG clips
-of CD32 discs.
+of CD32 discs. The CDTV is an A500 with 1 MB of chip RAM, the CDTV's
+extended ROM and its CD drive: it plays CDTV discs and audio CDs from the
+same CD images.
 
 The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies 22 patches to copies of them
+unchanged git submodules. The build applies 24 patches to copies of them
 (see [The emulator and the patches](docs/development.md#the-emulator-and-the-patches)).
 
 ## Status
@@ -32,6 +34,10 @@ unchanged git submodules. The build applies 22 patches to copies of them
   Video CDs play at 25 pictures a second; the Video CD player waits for
   the pad's play button (Return). On the PC all 23 CD32 discs tried reach
   their menu or title.
+- **CDTV:** the CDTV Demo Disc, Lemmings, Turrican II and the 17 Bit
+  Collection load and play from `.cue` images, and an audio CD plays in
+  the CDTV's CD player, with save states. logo+P is play/pause (see
+  [Keys](#keys)).
 - **Not there:** Kickstarts for the A3000 and the A4000 are refused.
 
 The figures and the full test status: [docs/status.md](docs/status.md).
@@ -52,6 +58,7 @@ folder `/amiga`:
 | CD32: Kickstart and extended ROM | The CD32's Kickstart 3.1 (40.60), for example `kick-cd32.rom`, and its extended ROM (512 KB, for example `cd32-ext.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. |
 | `*.cue`, `*.iso` | CD images for the CD32: a `.cue` sheet with its files next to it (the data track as `.iso` or `.bin` with MODE1/2048 or MODE1/2352, audio tracks as `.wav`, 44.1 kHz 16-bit stereo, or `.bin`, and MODE2/2352 or MODE2/2336 tracks as `.bin`: the video of those tracks plays with the FMV card's ROM), or a single `.iso` (no music). An `.iso` that a `.cue` names is not listed apart. |
 | CD32: the FMV card's ROM | The ROM of the CD32's FMV card (256 KB, for example `cd32fmv.rom`), `.rom`: the CD32 then has the card, for Video CDs and the MPEG clips of CD32 discs. The app finds it by its contents and does not list it as a Kickstart. |
+| CDTV: Kickstart and extended ROM | Kickstart 1.3 (34.5), for example `kick13.rom`, and the CDTV's extended ROM 1.0 (256 KB, for example `cdtv-ext10.rom`), both `.rom`. The app finds the extended ROM by its contents and does not list it as a Kickstart. The CDTV takes the same `*.cue` and `*.iso` images as the CD32. |
 | `*.cdg` | CD+G graphics (karaoke) for an audio track: next to the track's file, with the same name (`song.wav` and `song.cdg`). The CD32's CD player shows them when the track plays. |
 
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
@@ -74,9 +81,10 @@ The app writes these files in the same folder:
 
 | File | What |
 |---|---|
-| `amiga500.cfg` | The last choices: Kickstart, disks (`fdwrite=on` or `off`), hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200` or `32`, the CD32) and memory (`chip=`, `slow=`, `fast=` in KB), port 1 (`port1=mouse` or `joystick`), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
+| `amiga500.cfg` | The last choices: Kickstart, disks (`fdwrite=on` or `off`), hard disk (`hd=`, `hdwrite=on` or `off`), the CD32's CD (`cd=`), machine (`model=500`, `1200`, `32`, the CD32, or `1991`, the CDTV) and memory (`chip=`, `slow=`, `fast=` in KB), port 1 (`port1=mouse` or `joystick`), view, colours (`colours=monitor` or `direct`), draw rate (`drawrate=auto`, `1`, `2` or `4`), volume. |
 | `harddisk-<size>mb.hdf` | A new blank hard disk, made by the menu. |
 | `cd32.nvr` | The CD32's NVRAM (1 KB): the games' saved settings and high scores. |
+| `cdtv.nvr` | The CDTV's bookmark RAM (16 KB): the games' saved settings and high scores, and the CDTV's own settings. |
 | `figures.txt` | The speed figures, one line every 5 seconds. The release build writes them only while the figures are on the screen (logo+F); the debug build always. |
 | `log.txt`, `log.old.txt` | The debug build's log, of this run and the run before. It holds the crash report of the run before, if there was a crash. |
 
@@ -92,13 +100,15 @@ To choose again, the app asks in turn:
    512 KB chip + 512 KB slow + 2 MB fast, 1 MB chip + 512 KB slow + 4 MB
    fast. The A500 Plus: 2 MB chip (with its A501+ trapdoor card), or
    2 MB chip + 4 MB fast. The A1200: 2 MB chip, 2 MB chip + 4 MB fast, or
-   2 MB chip + 8 MB fast. The CD32: 2 MB chip, with a CD.
+   2 MB chip + 8 MB fast. The CD32: 2 MB chip, with a CD. The CDTV: 1 MB
+   chip (68000), with a CD.
 2. Which Kickstart (only with more than one). It must fit the machine: the
    A1200's ROMs (39.106, 40.68) only on the A1200, an A500's only on the
-   A500, the CD32's (40.60) only on the CD32. Kickstart 3.1.4 and 3.2 (45
+   A500, the CD32's (40.60) only on the CD32. The CDTV needs an A500's
+   Kickstart (1.3) and the CDTV's extended ROM on the card. Kickstart 3.1.4 and 3.2 (45
    and up) go on the A500 and the A1200. If it does not fit, the app says so
    and asks again.
-3. On the CD32: which CD ("(none)" is the first line). No floppy or hard
+3. On the CD32 and the CDTV: which CD ("(none)" is the first line). No floppy or hard
    disk. To change the CD, choose again at the next start.
 4. Which disk in DF0 ("(none)" is the last line).
 5. Which disk in DF1 ("(none)" is the first line).
@@ -241,6 +251,9 @@ press F.
 | logo+V | The next view |
 | logo+R | Reset the Amiga |
 | logo+N | The next disk image into DF0 |
+| logo+P, logo+S | The CDTV: play/pause, stop (its front panel, or its remote in the CD player) |
+| logo+[, logo+] | The CDTV: the track before, the next track |
+| logo+comma, logo+period | The CDTV: rewind, fast forward |
 
 Esc alone is the Amiga's Esc. Caps Lock latches, as on the Amiga: press
 logo+right Shift once to set it, and once more to release it.

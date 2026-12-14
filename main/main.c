@@ -461,6 +461,15 @@ void app_main(void) {
             }
             memmove(s_roms[i], s_roms[i + 1], (size_t)(rom_count - i - 1) * NAME_MAX_LEN);
             rom_count--;
+        } else if (port_is_cdtv_ext(path)) {
+            static bool have_cdtv;
+            if (!have_cdtv) {
+                port_set_cdtv_ext(path);
+                have_cdtv = true;
+                ESP_LOGI(TAG, "the CDTV's extended ROM: %s", path);
+            }
+            memmove(s_roms[i], s_roms[i + 1], (size_t)(rom_count - i - 1) * NAME_MAX_LEN);
+            rom_count--;
         } else if (port_is_cd32_ext(path)) {
             static bool have_ext;
             if (!have_ext) {
@@ -536,7 +545,7 @@ void app_main(void) {
     // With last choices whose Kickstart is still there: start with them, or choose again
     bool ask_all = true;
     if (had_settings && rom >= 0) {
-        if (port_memory[mem].model == 32) {
+        if (port_model_cd(port_memory[mem].model)) {
             snprintf(s_message, sizeof(s_message), "Machine    %s\nKickstart  %.40s\nCD         %.40s", s_memory[mem],
                      s_roms[rom], cd >= 0 ? s_cds[cd + 1] : "(none)");
         } else {
@@ -580,7 +589,7 @@ void app_main(void) {
                 leave();
                 return;
             }
-            cd32_kick = port_memory[mem].model == 32;
+            cd32_kick = port_model_cd(port_memory[mem].model);  // (the CD32 or the CDTV)
             const bool floppies = !cd32_kick && (disk_count > 0 || hd_count > 0);
             const bool last_step = !floppies && !(cd32_kick && cd_count > 0);
             // A Kickstart this machine runs on (an A1200 ROM only on the
@@ -693,7 +702,7 @@ void app_main(void) {
                 "unless FD writes is on (menu); a hard disk (.hdf) is\n"
                 "written: keep a copy of it.",
                 "Amiga " APP_VERSION);
-    const bool on_cd32 = port_memory[mem].model == 32;
+    const bool on_cd32 = port_model_cd(port_memory[mem].model);
     if (on_cd32) {
         df0 = df1 = hd = -1;
     }

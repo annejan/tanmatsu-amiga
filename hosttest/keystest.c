@@ -91,6 +91,16 @@ int main(void) {
     o = sc(&k, 0x0F);
     CHECK(o.n == 1 && o.code[0] == 0x5F, "Fn+Tab is Help");
     sc(&k, 0x0F | 0x80);
+    o = sc(&k, 0x19);
+    CHECK(o.n == 1 && o.code[0] == 0x73 && o.down[0], "Fn+P is the CDTV's play/pause ($73)");
+    o = sc(&k, 0x19 | 0x80);
+    CHECK(o.n == 1 && o.code[0] == 0x73 && !o.down[0], "P up after Fn: $73 up");
+    o = sc(&k, 0x1F);
+    CHECK(o.n == 1 && o.code[0] == 0x72, "Fn+S is the CDTV's stop ($72)");
+    sc(&k, 0x1F | 0x80);
+    o = sc(&k, 0x1B);
+    CHECK(o.n == 1 && o.code[0] == 0x75, "Fn+] is the CDTV's next track ($75)");
+    sc(&k, 0x1B | 0x80);
     o = sc(&k, 0x38);
     CHECK(o.n == 1 && o.code[0] == 0x66, "Fn+left Alt is left Amiga");
     sc(&k, 0x38 | 0x80);

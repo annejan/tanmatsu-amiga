@@ -23,19 +23,26 @@
 #define PORT_NEW_HDS   8                        // hard disks the menu may make in one run
 
 // The machine and memory choices: the A500 (68000, OCS or ECS), the
-// A1200 (68EC020, AGA) or the CD32 (an A1200 with Akiko and a CD drive, no
-// Gayle), chip RAM, the trapdoor's slow RAM, and fast RAM (a Zorro II
+// A1200 (68EC020, AGA), the CD32 (an A1200 with Akiko and a CD drive, no
+// Gayle) or the CDTV (an A500 with its DMAC and a CD drive), chip RAM, the trapdoor's slow RAM, and fast RAM (a Zorro II
 // autoconfig board that Kickstart puts at $200000)
 typedef struct {
     const char* name;
-    int         model;    // 500, 1200 or 32 (the CD32)
+    int         model;    // 500, 1200, 32 (the CD32) or PORT_MODEL_CDTV
     uint32_t    chip_kb;  // 512, 1024 (the ECS Agnus) or 2048
     uint32_t    slow_kb;  // 0 or 512
     uint32_t    fast_kb;  // 0, 2048, 4096 or 8192
 } port_memory_t;
 
-#define PORT_MEMORY_COUNT 11
+#define PORT_MEMORY_COUNT 12
+#define PORT_MODEL_CDTV   1991                   // (the model number of the CDTV: its year)
 #define PORT_CD32_NVRAM   PORT_DIR "/cd32.nvr"   // the CD32's 1 KB NVRAM (high scores, settings)
+#define PORT_CDTV_NVRAM   PORT_DIR "/cdtv.nvr"   // the CDTV's 16 KB bookmark RAM
+
+// Whether the model has a CD drive and no floppy disks: the CD32, the CDTV
+static inline bool port_model_cd(int model) {
+    return model == 32 || model == PORT_MODEL_CDTV;
+}
 extern const port_memory_t port_memory[PORT_MEMORY_COUNT];
 
 // The choice with this model and these sizes, or -1
@@ -80,6 +87,12 @@ void port_set_cd32_ext(const char* path);
 // port_set_cd32_fmv()) the CD32 has the card: Video CDs and MPEG clips play.
 bool port_is_cd32_fmv(const char* path);
 void port_set_cd32_fmv(const char* path);
+
+// Whether the file is the CDTV's extended ROM (256 KB, its code for the CD
+// at $F00000): not a Kickstart to choose. The first such file found is the
+// one the CDTV takes (port_set_cdtv_ext()).
+bool port_is_cdtv_ext(const char* path);
+void port_set_cdtv_ext(const char* path);
 
 // Loads the Kickstart and checks it. False with a message for the user
 // when it cannot be used.

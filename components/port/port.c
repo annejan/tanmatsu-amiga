@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "akiko.h"
+#include "cdtv.h"
 #include "cdimage.h"
 #include "fmv.h"
 #include "amiga.h"
@@ -98,6 +99,7 @@ const port_memory_t port_memory[PORT_MEMORY_COUNT] = {
     {"A1200: 2 MB chip + 4 MB fast", 1200, 2048, 0, 4096},
     {"A1200: 2 MB chip + 8 MB fast", 1200, 2048, 0, 8192},
     {"CD32: 2 MB chip (68EC020, AGA, CD)", 32, 2048, 0, 0},
+    {"CDTV: 1 MB chip (68000, CD)", PORT_MODEL_CDTV, 1024, 0, 0},
 };
 
 // A choice in at most 33 characters, for the notice: "A1200 2M chip+8M fast"
@@ -106,6 +108,7 @@ static const char* memory_short(int memory) {
     const port_memory_t* m = &port_memory[memory];
     int                  n = m->model == 1200 ? snprintf(text, sizeof(text), "A1200 ")
                              : m->model == 32 ? snprintf(text, sizeof(text), "CD32 ")
+                             : m->model == PORT_MODEL_CDTV ? snprintf(text, sizeof(text), "CDTV ")
                                               : 0;
     n += m->chip_kb >= 1024
              ? snprintf(text + n, sizeof(text) - n, "%luM chip", (unsigned long)m->chip_kb / 1024)
@@ -394,6 +397,50 @@ static bool load_cd32_ext(void) {
     return ok;
 }
 
+// ---- The CDTV's extended ROM ----
+
+static char          s_cdtv_path[112];
+static uint8_t*      s_cdtv_rom;    // as dumped, 256 KB
+static volatile bool s_cdtv_on;     // the machine is the CDTV: its drive reads on the emulator's task
+static char          s_cd[256];     // (the disc in the drive: below)
+
+bool port_is_cdtv_ext(const char* path) {
+    uint8_t h[8];
+    FILE*   f = fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    bool ok = fread(h, 1, sizeof(h), f) == sizeof(h) && fseek(f, 0, SEEK_END) == 0 && ftell(f) == 256 * 1024;
+    fclose(f);
+    // (a 256 KB ROM whose start jumps into $F00000-$F3FFFF)
+    return ok && h[0] == 0x11 && h[1] == 0x11 && h[2] == 0x4E && h[3] == 0xF9 && h[4] == 0x00 && h[5] == 0xF0;
+}
+
+void port_set_cdtv_ext(const char* path) {
+    snprintf(s_cdtv_path, sizeof(s_cdtv_path), "%s", path ? path : "");
+}
+
+static bool load_cdtv_ext(void) {
+    if (s_cdtv_rom) {
+        return true;
+    }
+    if (!s_cdtv_path[0]) {
+        return false;
+    }
+    s_cdtv_rom = heap_caps_malloc(256 * 1024, MALLOC_CAP_SPIRAM);
+    FILE* f    = s_cdtv_rom ? fopen(s_cdtv_path, "rb") : NULL;
+    bool  ok   = f && fread(s_cdtv_rom, 1, 256 * 1024, f) == 256 * 1024;
+    if (f) {
+        fclose(f);
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "the CDTV's extended ROM: cannot read %s", s_cdtv_path);
+        free(s_cdtv_rom);
+        s_cdtv_rom = NULL;
+    }
+    return ok;
+}
+
 // ---- The CD32's FMV card ----
 //
 // With its ROM on the card (256 KB; main.c finds it) the CD32 has the card:
@@ -545,6 +592,18 @@ bool port_memory_fits(int memory, char* message, size_t len) {
         }
         if (!s_ext_path[0]) {
             snprintf(message, len, "The CD32 needs its extended ROM too\n(512 KB, a .rom file in " PORT_DIR ").");
+            return false;
+        }
+        return true;
+    }
+    if (port_memory[memory].model == PORT_MODEL_CDTV) {
+        if (a1200_rom(s_ks_major, s_ks_minor)) {
+            snprintf(message, len, "KS %d.%d is the A1200's: the CDTV needs an A500's (34.5).", s_ks_major,
+                     s_ks_minor);
+            return false;
+        }
+        if (!s_cdtv_path[0]) {
+            snprintf(message, len, "The CDTV needs its extended ROM too\n(256 KB, a .rom file in " PORT_DIR ").");
             return false;
         }
         return true;
@@ -714,6 +773,9 @@ extern bool amiga_jit;
 
 // Sets s_cfg up for memory choice `memory` and the Kickstart in s_kick,
 // and (again) starts the machine. The disks stay in their drives.
+static SemaphoreHandle_t s_cd_lock;  // (the CD's reader: below)
+static void              cd_reader_start(void);
+
 static bool start_machine(int memory) {
     const port_memory_t* m = &port_memory[memory];
     // Fast RAM only when a choice has it: then FAST_MAX_KB once, kept for
@@ -730,6 +792,26 @@ static bool start_machine(int memory) {
     if (cd32 && !load_cd32_ext()) {
         return false;
     }
+    // The CDTV: an A500 with its DMAC, its extended ROM and its disc
+    const bool cdtv = m->model == PORT_MODEL_CDTV;
+    if (cdtv && !load_cdtv_ext()) {
+        return false;
+    }
+    s_cfg.cdtv = cdtv ? cdtv_hooks(s_cdtv_rom) : NULL;
+    if (cdtv && s_cfg.cdtv == NULL) {
+        return false;
+    }
+    if (cdtv) {
+        if (s_cd_lock != NULL) {
+            xSemaphoreTake(s_cd_lock, portMAX_DELAY);  // (not while the reader reads)
+        }
+        cdtv_insert(s_cd[0] ? s_cd : NULL);
+        if (s_cd_lock != NULL) {
+            xSemaphoreGive(s_cd_lock);
+        }
+        cd_reader_start();  // (the CDTV's sectors read ahead on core 0)
+    }
+    s_cdtv_on              = cdtv;
     s_cfg.extension        = cd32 ? s_ext : NULL;
     s_cfg.ext_rom          = cd32 ? s_ext_rom : NULL;
     s_cfg.akiko            = cd32 ? akiko_hooks() : NULL;
@@ -737,7 +819,7 @@ static bool start_machine(int memory) {
     vcd_arm();
     usb_hid_cd32(cd32);
     s_cfg.model            = m->model == 1200 || cd32 ? AMIGA_A1200 : AMIGA_A500;
-    s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus (the A1200: AGA)
+    s_cfg.ecs              = m->chip_kb > 512;  // 1 MB of chip RAM needs the ECS Agnus (the A1200: AGA; the CDTV's 8372A)
     s_cfg.chip_size        = m->chip_kb * 1024;
     s_cfg.slow_size        = m->slow_kb * 1024;
     s_cfg.slow             = m->slow_kb ? s_slow : NULL;
@@ -866,7 +948,7 @@ static bool file_io(int fd, uint8_t* buf, size_t n, bool out) {
 static void state_path(int slot, char* path, size_t len) {
     char        name[64];
     const char* disk = s_df[0] >= 0 ? disk_name(s_df[0]) : "no-disk";
-    if (port_memory[s_memory].model == 32) {
+    if (port_model_cd(port_memory[s_memory].model)) {
         disk = s_cd[0] ? base_name(s_cd) : "no-cd";
     }
     snprintf(name, sizeof(name), "%.63s", disk);
@@ -906,7 +988,7 @@ static bool save_state(int slot, char* why, size_t len) {
     for (int d = 0; d < 2; d++) {
         snprintf(h.df[d], sizeof(h.df[d]), "%s", amiga_floppy_path(d) ? amiga_floppy_path(d) : "");
     }
-    if (port_memory[s_memory].model == 32) {
+    if (port_model_cd(port_memory[s_memory].model)) {
         snprintf(h.cd, sizeof(h.cd), "%s", s_cd);
     }
     const size_t head = amiga_state_save(s_state + sizeof(h), s_state_cap - sizeof(h) - STATE_RAM_ALIGN);
@@ -1012,8 +1094,16 @@ static bool load_state(int slot, char* why, size_t len) {
     }
     // The machine it needs, and its disks, before anything changes (the
     // CD32: the A1200 with the extended ROM)
-    const int memory = port_memory_find(m.ext ? 32 : m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
-                                        (int)(m.slow_size / 1024), (int)(m.fast_size / 1024));
+    int memory = port_memory_find(m.ext ? 32 : m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),
+                                  (int)(m.slow_size / 1024), (int)(m.fast_size / 1024));
+    // (the CDTV has the memory of an A500 with 1 MB chip: the choice the
+    // state was saved with says which, when it has the same memory)
+    if (memory >= 0 && h.memory < PORT_MEMORY_COUNT && port_memory[h.memory].model == PORT_MODEL_CDTV &&
+        port_memory[h.memory].chip_kb == port_memory[memory].chip_kb &&
+        port_memory[h.memory].slow_kb == port_memory[memory].slow_kb &&
+        port_memory[h.memory].fast_kb == port_memory[memory].fast_kb && !m.ext && m.model != AMIGA_A1200) {
+        memory = (int)h.memory;
+    }
     int       kick   = -1;
     for (int i = 0; i < s_conf->kick_count; i++) {
         if (strcmp(s_conf->kicks[i], h.kick) == 0) {
@@ -1032,9 +1122,9 @@ static bool load_state(int slot, char* why, size_t len) {
             return false;
         }
     }
-    // The CD32's disc: the one in its drive now (this run's)
+    // The CD32's or the CDTV's disc: the one in its drive now (this run's)
     h.cd[sizeof(h.cd) - 1] = '\0';
-    if (m.ext && strcmp(h.cd, s_cd) != 0) {
+    if ((m.ext || port_memory[memory].model == PORT_MODEL_CDTV) && strcmp(h.cd, s_cd) != 0) {
         snprintf(why, len, "It needs the CD %.36s.", h.cd[0] ? base_name(h.cd) : "(none)");
         return false;
     }
@@ -1076,12 +1166,10 @@ static bool load_state(int slot, char* why, size_t len) {
 // The CD's reader (akiko_service()) on core 0: what the drive will want,
 // ahead, so the SD card's time is not the emulator's. s_cd_lock: not while
 // the disc changes.
-static SemaphoreHandle_t s_cd_lock;
-
 static void cd_task(void* arg) {
     while (!s_quit) {
         xSemaphoreTake(s_cd_lock, portMAX_DELAY);
-        const int read = akiko_service();
+        const int read = s_cdtv_on ? cdtv_service() : akiko_service();
         xSemaphoreGive(s_cd_lock);
         if (read == 0) {
             vTaskDelay(pdMS_TO_TICKS(5));
@@ -1102,8 +1190,10 @@ static void cd_reader_start(void) {
         return;
     }
     akiko_async(true);
+    cdtv_async(true);
     if (xTaskCreatePinnedToCore(cd_task, "ami-cd", 4096, NULL, 6, NULL, 0) != pdPASS) {
         akiko_async(false);
+        cdtv_async(false);
     }
 }
 
@@ -1117,7 +1207,7 @@ static bool change_cd(int index) {
     if (s_cd_lock != NULL) {
         xSemaphoreTake(s_cd_lock, portMAX_DELAY);
     }
-    const bool ok = akiko_change(path);
+    const bool ok = s_cdtv_on ? cdtv_change(path) : akiko_change(path);
     if (s_cd_lock != NULL) {
         xSemaphoreGive(s_cd_lock);
     }
@@ -1665,7 +1755,14 @@ static void measure(int64_t now) {
             memcpy(last, c, sizeof(last));
         }
         append_figures(line);
-        if (cd_is_open()) {
+        if (cd_is_open() && s_cdtv_on) {
+            int      cmd, lsn;
+            unsigned errs, misses, waits;
+            cdtv_debug(&cmd, &lsn, &errs, &misses, &waits);
+            const size_t n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, " cdtv=%02X/%d cderr=%u/%d miss=%u dmawait=%u", cmd, lsn, errs,
+                     cd_errno(), misses, waits);
+        } else if (cd_is_open()) {
             int      dw, aw;
             unsigned errs;
             akiko_debug(&dw, &aw, &errs);
@@ -1721,6 +1818,7 @@ static void leave(void) {
     speaker_stop();
     usb_hid_stop();
     if (s_emu_done) {
+        cdtv_nvram_flush();    // the CDTV's bookmarks, if they changed
         amiga_floppy_flush();  // the written tracks to the .adf (the emulation task has stopped)
         amiga_hd_eject(0);     // closes the image
     }
@@ -2018,7 +2116,7 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     m->draw_now = s_auto_now;  // shown when the menu chooses auto
     m->volume  = speaker_get_volume();
     m->figures = s_stats_on;
-    m->cd32    = port_memory[s_memory].model == 32;
+    m->cd32    = port_model_cd(port_memory[s_memory].model);  // (a CD row in DF0's place)
     m->cd      = s_cd_index;
     slot_notes(m);
     menu_open(m);
@@ -2292,8 +2390,13 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     // The CD32's NVRAM and disc (kept over its restarts); the CD's reader
     // on core 0, so the SD card's time is not the emulator's
     akiko_nvram_file(PORT_CD32_NVRAM);
+    cdtv_nvram_file(PORT_CDTV_NVRAM);
     const char* cd = c->cd >= 0 && c->cd < c->cd_count ? c->cds[c->cd] : NULL;
-    if (cd != NULL && !akiko_insert(cd)) {
+    if (cd != NULL && port_memory[c->memory].model == PORT_MODEL_CDTV) {
+        // (start_machine() puts it in the CDTV's drive)
+        snprintf(s_cd, sizeof(s_cd), "%s", cd);
+        s_cd_index = c->cd;
+    } else if (cd != NULL && !akiko_insert(cd)) {
         ESP_LOGW(TAG, "CD: cannot use %s", cd);
     } else if (cd != NULL) {
         snprintf(s_cd, sizeof(s_cd), "%s", cd);
@@ -2514,7 +2617,22 @@ void port_run(const port_config_t* c, char* message, size_t len) {
             }
         }
         for (int i = 0; i < out.n; i++) {
-            amiga_key(out.code[i], out.down[i]);
+            const uint8_t code = out.code[i];
+            if (code >= 0x72 && code <= 0x77) {
+                // The CDTV's front panel keys (logo+S, P, [, ], comma, period):
+                // to its drive while the front panel is on, else to the Amiga
+                // as the remote's keys. Not on the other machines.
+                if (!s_cdtv_on) {
+                    continue;
+                }
+                if (cdtv_front_panel(-1)) {
+                    if (out.down[i]) {
+                        cdtv_front_panel(code - 0x72);
+                    }
+                    continue;
+                }
+            }
+            amiga_key(code, out.down[i]);
         }
         bool joy_changed   = out.joy_changed;
         bool mouse_changed = out.mouse_changed;

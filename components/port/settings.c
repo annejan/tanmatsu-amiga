@@ -74,7 +74,8 @@ static bool one(settings_t* s, const char* key, const char* v) {
     if (strcmp(key, "view") == 0) {
         return v[0] != '\0' && name(v, s->view, sizeof(s->view));
     }
-    if (strcmp(key, "model") == 0 && number(v, 32, 1200, &n) && (n == 500 || n == 1200 || n == 32)) {
+    // (1991: the CDTV, port.h's PORT_MODEL_CDTV)
+    if (strcmp(key, "model") == 0 && number(v, 32, 1991, &n) && (n == 500 || n == 1200 || n == 32 || n == 1991)) {
         s->model = n;
         return true;
     }
