@@ -1672,7 +1672,24 @@ int plm_buffer_has(plm_buffer_t *self, size_t count) {
 	return FALSE;
 }
 
+// (port) 32 bits of the stream from bit_index on, at the top: valid for
+// at least 25 bits. Only while 32 bits or more are in the buffer.
+static inline int plm_buffer_has32(plm_buffer_t *self) {
+	return ((self->length << 3) - self->bit_index) >= 32;
+}
+
+static inline uint32_t plm_buffer_peek32(plm_buffer_t *self) {
+	const uint8_t *p = self->bytes + (self->bit_index >> 3);
+	uint32_t w = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+	return w << (self->bit_index & 7);
+}
+
 int plm_buffer_read(plm_buffer_t *self, int count) {
+	if (count > 0 && count <= 25 && plm_buffer_has32(self)) {
+		int value = (int)(plm_buffer_peek32(self) >> (32 - count));
+		self->bit_index += count;
+		return value;
+	}
 	if (!plm_buffer_has(self, count)) {
 		return 0;
 	}
@@ -1768,6 +1785,20 @@ int plm_buffer_peek_non_zero(plm_buffer_t *self, int bit_count) {
 
 int16_t plm_buffer_read_vlc(plm_buffer_t *self, const plm_vlc_t *table) {
 	plm_vlc_t state = {0, 0};
+	if (plm_buffer_has32(self)) {
+		// (port) the code's bits from one word: MPEG-1's longest code is 17 bits
+		uint32_t w = plm_buffer_peek32(self);
+		int n = 0;
+		do {
+			state = table[state.index + (int)(w >> 31)];
+			w <<= 1;
+			n++;
+		} while (state.index > 0 && n < 25);
+		self->bit_index += n;
+		if (state.index <= 0) {
+			return state.value;
+		}
+	}
 	do {
 		state = table[state.index + plm_buffer_read(self, 1)];
 	} while (state.index > 0);
@@ -3355,6 +3386,41 @@ void plm_video_interpolate_macroblock(plm_video_t *self, plm_frame_t *s, int mot
 		DEST_INDEX += dest_scan; \
 	}} while(FALSE)
 
+// (port) one block's prediction with its size a constant (16: luma, 8:
+// chroma), so the compiler unrolls the rows; the same values as
+// PLM_BLOCK_SET's loops
+#define PLM_MC_ROWS(BS, OP) do { \
+	for (int y = 0; y < BS; y++, sp += dw, dp += dw) { \
+		for (int x = 0; x < BS; x++) { \
+			dp[x] = (uint8_t)(OP); \
+		} \
+	}} while(FALSE)
+
+static inline __attribute__((always_inline)) void plm_video_mc_block(
+	const uint8_t *sp, uint8_t *dp, int dw, int bs, int mode
+) {
+	#define PLM_MC_MODES(BS) \
+		switch (mode) { \
+			case 0: PLM_MC_ROWS(BS, sp[x]); break; \
+			case 1: PLM_MC_ROWS(BS, (sp[x] + sp[x + dw] + 1) >> 1); break; \
+			case 2: PLM_MC_ROWS(BS, (sp[x] + sp[x + 1] + 1) >> 1); break; \
+			case 3: PLM_MC_ROWS(BS, (sp[x] + sp[x + 1] + sp[x + dw] + sp[x + dw + 1] + 2) >> 2); break; \
+			case 4: PLM_MC_ROWS(BS, (dp[x] + sp[x] + 1) >> 1); break; \
+			case 5: PLM_MC_ROWS(BS, (dp[x] + ((sp[x] + sp[x + dw] + 1) >> 1) + 1) >> 1); break; \
+			case 6: PLM_MC_ROWS(BS, (dp[x] + ((sp[x] + sp[x + 1] + 1) >> 1) + 1) >> 1); break; \
+			default: PLM_MC_ROWS(BS, (dp[x] + ((sp[x] + sp[x + 1] + sp[x + dw] + sp[x + dw + 1] + 2) >> 2) + 1) >> 1); break; \
+		}
+	if (bs == 16) {
+		PLM_MC_MODES(16)
+	}
+	else {
+		PLM_MC_MODES(8)
+	}
+	#undef PLM_MC_MODES
+}
+
+#undef PLM_MC_ROWS
+
 void plm_video_process_macroblock(
 	plm_video_t *self, uint8_t *s, uint8_t *d,
 	int motion_h, int motion_v, int block_size, int interpolate
@@ -3374,24 +3440,7 @@ void plm_video_process_macroblock(
 		return; // corrupt video
 	}
 
-	#define PLM_MB_CASE(INTERPOLATE, ODD_H, ODD_V, OP) \
-		case ((INTERPOLATE << 2) | (ODD_H << 1) | (ODD_V)): \
-			PLM_BLOCK_SET(d, di, dw, si, dw, block_size, OP); \
-			break
-
-	switch ((interpolate << 2) | (odd_h << 1) | (odd_v)) {
-		PLM_MB_CASE(0, 0, 0, (s[si]));
-		PLM_MB_CASE(0, 0, 1, (s[si] + s[si + dw] + 1) >> 1);
-		PLM_MB_CASE(0, 1, 0, (s[si] + s[si + 1] + 1) >> 1);
-		PLM_MB_CASE(0, 1, 1, (s[si] + s[si + 1] + s[si + dw] + s[si + dw + 1] + 2) >> 2);
-
-		PLM_MB_CASE(1, 0, 0, (d[di] + (s[si]) + 1) >> 1);
-		PLM_MB_CASE(1, 0, 1, (d[di] + ((s[si] + s[si + dw] + 1) >> 1) + 1) >> 1);
-		PLM_MB_CASE(1, 1, 0, (d[di] + ((s[si] + s[si + 1] + 1) >> 1) + 1) >> 1);
-		PLM_MB_CASE(1, 1, 1, (d[di] + ((s[si] + s[si + 1] + s[si + dw] + s[si + dw + 1] + 2) >> 2) + 1) >> 1);
-	}
-
-	#undef PLM_MB_CASE
+	plm_video_mc_block(s + si, d + di, dw, block_size, (interpolate << 2) | (odd_h << 1) | (odd_v));
 }
 
 void plm_video_decode_block(plm_video_t *self, int block) {
