@@ -25,7 +25,8 @@
 // HT_FDWRITE=1 (the menu's "FD writes: on": .adf disks open writable, and
 // what the Amiga wrote goes to the file at the end),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
-// HT_FMV=<cd32fmv.rom> (with HT_CD: the CD32's FMV card),
+// HT_FMV=<cd32fmv.rom> (with HT_CD: the CD32's FMV card; HT_FMVLOG: its
+// counts each 250 frames),
 // HT_CDSWAP=<frame>:<.cue> (another disc at that frame, as the menu's CD row; nothing after the colon: none),
 // HT_PAD=<frame>:<joy>:<cd32>[,...] (the pad in port 2: AMIGA_JOY_* and
 // AMIGA_CD32_* bits held for 5 frames from there; CD32 builds),
@@ -445,6 +446,19 @@ int main(int argc, char** argv) {
         if (pad_left > 0 && --pad_left == 0) {
             amiga_joystick(0);
             amiga_cd32_pad(0);
+        }
+        // HT_FMVLOG: the FMV card's counts each 250 frames (decoded, shown,
+        // late, sound dry, B skipped, dropped)
+        if (getenv("HT_FMVLOG") && getenv("HT_FMV") && f % 250 == 0) {
+            static uint32_t was[8];
+            uint32_t        c[8];
+            fmv_counts(c);
+            int      dw, aw;
+            unsigned errs;
+            akiko_debug(&dw, &aw, &errs);
+            printf("fmv %d: decoded %u shown %u late %u dry %u skipped %u dropped %u cd %d\n", f, c[0] - was[0],
+                   c[1] - was[1], c[2] - was[2], c[3] - was[3], c[4] - was[4], c[7] - was[7], dw);
+            memcpy(was, c, sizeof(was));
         }
         // HT_CDSWAP=<frame>:<.cue>: another disc at that frame, as the menu does
         const char* swap = getenv("HT_CDSWAP");

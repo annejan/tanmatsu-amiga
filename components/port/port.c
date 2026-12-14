@@ -1742,12 +1742,13 @@ static int  answer(void);
 // Debug builds: /sd/amiga/autorun runs the Amiga without keys, for tests on
 // the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
 // <frame>", "play <frame>" (the CD32 pad's play button, for 10 frames),
-// "fire <frame>" (the joystick's fire button in port 2, for 10 frames) and
+// "fire <frame>" (the joystick's fire button in port 2, for 10 frames),
+// "up", "down", "left" or "right <frame>" (the joystick, the same way) and
 // "leave <frame>" (slots 1-3; frames of this run), in order.
 // The start (main.c) takes the last choices without asking.
 #define AUTORUN_STEPS 16
 static struct {
-    char     kind;  // 's', 'l', 'q', 'p', 'f'
+    char     kind;  // 's', 'l', 'q', 'p', 'f', 'j' (slot: the joystick's bits)
     int      slot;
     uint32_t frame;
 } s_auto[AUTORUN_STEPS];
@@ -1774,6 +1775,15 @@ static void autorun_read(void) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){'p', 0, frame};
         } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "fire") == 0) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){'f', 0, frame};
+        } else if (sscanf(line, "%7s %u", word, &frame) == 2) {
+            const int bits = !strcmp(word, "up")     ? AMIGA_JOY_UP
+                             : !strcmp(word, "down")  ? AMIGA_JOY_DOWN
+                             : !strcmp(word, "left")  ? AMIGA_JOY_LEFT
+                             : !strcmp(word, "right") ? AMIGA_JOY_RIGHT
+                                                      : 0;
+            if (bits) {
+                s_auto[s_auto_n++] = (typeof(s_auto[0])){'j', bits, frame};
+            }
         }
     }
     fclose(f);
@@ -1814,9 +1824,9 @@ static bool autorun_step(void) {
     if (s_auto_at >= s_auto_n || s_frames < s_auto[s_auto_at].frame) {
         return false;
     }
-    if (s_auto[s_auto_at].kind == 'f') {
-        autorun_log("fire");
-        amiga_joystick(AMIGA_JOY_FIRE);
+    if (s_auto[s_auto_at].kind == 'f' || s_auto[s_auto_at].kind == 'j') {
+        autorun_log(s_auto[s_auto_at].kind == 'f' ? "fire" : "joystick");
+        amiga_joystick(s_auto[s_auto_at].kind == 'f' ? AMIGA_JOY_FIRE : (uint8_t)s_auto[s_auto_at].slot);
         s_auto_fire_until = s_frames + 10;
         s_auto_at++;
         return false;

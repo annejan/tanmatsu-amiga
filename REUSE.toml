@@ -170,7 +170,8 @@ SPDX-License-Identifier = "CC0-1.0"
 
 # pl_mpeg, the MPEG-1 decoder of the CD32's FMV card (fmv.c), as its author
 # gives it; its own header names the licence but has no copyright tag. Changed
-# here: the decoder can skip B pictures (skip_b, skipped_b).
+# here: the decoder can skip B pictures (skip_b, skipped_b), reads its bits
+# 32 at a time, and makes a block's prediction with its size a constant.
 [[annotations]]
 path = "components/port/pl_mpeg.h"
 precedence = "override"

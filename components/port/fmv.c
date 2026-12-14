@@ -103,7 +103,11 @@ enum {
 
 #define A_SLOTS         64              // the channel buffer's frames (layer II)
 #define A_SAMPLES       1152            // a frame's, each channel
-#define A_START         4               // frames ready before the sound starts
+// Frames ready before the sound starts: the stream's packets bring them
+// in bursts (a sector's 3 or 4), and its multiplexer may send them up to
+// its audio buffer (4 KB, 6 frames) early or late: 4 ran dry a few lines
+// before the next burst
+#define A_START         8
 #define A_FRAME_MAX     2048            // a frame's bytes at most
 
 // The parser of what the driver sends
@@ -594,7 +598,7 @@ static uint8_t* s_in;
 #define RING_BYTES  (1u << 17)
 #define VBUF_BYTES  (1u << 17)          // pl_mpeg's own buffer: a whole picture and more
 #define VBUF_FEED   (48 * 1024)         // fed when it holds less
-#define QUEUE       4
+#define QUEUE       8                 // (as WinUAE's 8: 7 pictures ahead, 280 ms)
 #define PIC_W       352
 #define PIC_H       288
 
@@ -634,6 +638,7 @@ static volatile uint32_t s_q_w, s_q_r;
 static volatile int      s_shown = -1;              // the queue's picture on the screen (-1: none yet)
 static volatile uint32_t s_serial;
 static volatile bool     s_behind;                  // a picture was due and none was ready: B pictures are skipped
+static volatile bool     s_starved;                 // the decoder's last try had no whole picture in the stream
 static uint32_t          s_n_skip, s_n_drop;
 static uint8_t*          s_sets[SETS];
 static bool              s_dec_ours;                // the decoder's frames are sets
@@ -671,6 +676,7 @@ static void cl_flush(bool fresh) {
     cl.scan = 0xFFFFFFFFu;
     cl.scan_want = 0;
     s_owe        = 0;
+    s_starved    = false;
 }
 
 static void cl_reset(void) {
@@ -986,10 +992,17 @@ static void cl_show_next(void) {
     uint32_t r = s_q_r, w = LOAD(s_q_w);
     if (r == w) {
         if (cl.play > 0 && LOAD(s_shown) >= 0) {
-            s_n_late++;                 // (the decoder is behind: the picture stays)
-            STORE(s_behind, true);
-            if (s_owe < 8 && (cl.in_len > 0 || s_ring_w != LOAD(s_ring_r))) {
-                s_owe++;
+            s_n_late++;                 // (the picture stays)
+            // Only a decoder that had the stream and is slow catches up: it
+            // skips B pictures, and the screen leaves out one for each late
+            // one. When the stream itself came late (the CD gives it at its
+            // pace) the picture only stays: leaving one out later would make
+            // the next one late again, and so on.
+            if (!LOAD(s_starved) || s_ring_w != LOAD(s_ring_r)) {
+                STORE(s_behind, true);
+                if (s_owe < 8) {
+                    s_owe++;
+                }
             }
         }
         return;
@@ -1290,6 +1303,7 @@ int fmv_service(void) {
 #endif
     frame_for_decode();
     plm_frame_t* f = plm_video_decode(s_vdec);
+    STORE(s_starved, f == NULL);
     if (!f) {
         return 0;
     }

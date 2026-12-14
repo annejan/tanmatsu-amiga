@@ -4,6 +4,18 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.15.2
+
+Version 0.15.2 plays the FMV card's video more smoothly. When the stream
+from the CD came late, the card left out pictures to catch up, and each
+picture it left out made the next one late, up to the end of the clip.
+Now a picture that comes late just stays, and only a decoder that is
+slow catches up. The card keeps up to 8 pictures ready (as WinUAE's), its
+sound starts with 8 frames ready, and the MPEG decoder is about 10 %
+faster. On the badge a Video CD shows all 25 pictures a second with no
+sound gaps, and the demonstration disc's MPEG Killer shows 118 to 125 of
+125 pictures each 5 seconds (it was 80 to 96).
+
 ## 0.15.1
 
 Version 0.15.1 fixes the display window when its horizontal stop comes
