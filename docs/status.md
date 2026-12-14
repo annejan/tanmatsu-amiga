@@ -140,9 +140,13 @@ title with no read errors, and an audio CD in the CDTV's CD player gives
 the track's sound sample for sample, with no drift after 30 seconds. On
 the badge (release build) the Demo Disc's Psygnosis demo has its sound,
 Lemmings and Turrican II (with a USB pad) play, 17 Bit A shows its copier
-menu, and La Bamba plays in the CD player with its clock counting. Not
-yet: save states (the menu refuses them), the front panel's keys (the CD
-player takes the joystick: fire is play), and a disc's subcode
-(R-W, CD+G) on the CDTV is untested.
+menu, and La Bamba plays in the CD player with its clock counting. The
+front panel's keys give the Amiga key codes $72 to $77, as WinUAE's: the
+drive takes them while its front panel is on; the CD player turns it off
+and reads them as the remote's keys (on the PC $73 starts La Bamba and $72
+stops it). Save states (patch 58): on the PC, after a load of a state
+saved during the Demo Disc (1000 frames) and during La Bamba (600
+frames), the pictures and the sound are the same as in the run without
+the load. Not tested: a disc's subcode (R-W, CD+G) on the CDTV.
 
 Kickstarts for the A3000 and the A4000 are refused.

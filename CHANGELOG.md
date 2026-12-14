@@ -14,8 +14,13 @@ WinUAE's description of them), and the bookmark RAM (16 KB) in
 `/amiga/cdtv.nvr`. The CDTV plays the same `.cue` images as the CD32,
 and the menu's CD row changes the disc. On the badge the CDTV Demo Disc,
 Lemmings, Turrican II and the 17 Bit Collection load and play, and an
-audio CD plays in the CDTV's own CD player (fire starts it). The CDTV has
-no save states yet, and the badge has no keys for its front panel.
+audio CD plays in the CDTV's own CD player (fire starts it). The front
+panel's keys are logo+S (stop), logo+P (play/pause), logo+[ and logo+]
+(the track before, the next track), logo+comma and logo+period (rewind,
+fast forward): the drive takes them while its front panel is on, and the
+CD player gets them as the remote's keys. The CDTV has save states
+(patch 58): the drive's state and the CD sound that plays go in, and a
+state needs the same disc. The bookmark RAM stays in its file.
 
 ## 0.15.2
 

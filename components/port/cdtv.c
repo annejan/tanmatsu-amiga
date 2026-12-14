@@ -1023,15 +1023,81 @@ static void cdtv_reset(void) {
 
 // ---- the host's ----
 
+// ---- Save states ----
+//
+// The DMAC, the TPI and the drive (cv), the CD sound's sector that plays
+// and the door. The disc is not in it: the app puts the same one in (its
+// name in the app's state). The bookmark RAM is not in it either: it is
+// the CDTV's battery memory, kept in its own file. The DMA's sector is
+// read again.
+
+#define STATE_VERSION 1
+
+typedef struct {
+    int32_t change_wait;
+    uint8_t change_disc, disc;
+} cdtv_door_t;
+
+static size_t cdtv_state_size(void) {
+    return 4 + sizeof(cv) + sizeof(s_audio) + sizeof(cdtv_door_t);
+}
+
+static void cdtv_state_save(uint8_t* buf) {
+    const uint32_t version = STATE_VERSION;
+    cdtv_door_t    d;
+    memset(&d, 0, sizeof(d));
+    d.change_wait = s_change_wait;
+    d.change_disc = s_change_disc;
+    d.disc        = s_disc;
+    memcpy(buf, &version, 4);
+    memcpy(buf + 4, &cv, sizeof(cv));
+    memcpy(buf + 4 + sizeof(cv), s_audio, sizeof(s_audio));
+    memcpy(buf + 4 + sizeof(cv) + sizeof(s_audio), &d, sizeof(d));
+}
+
+static bool cdtv_state_load(const uint8_t* buf, size_t len) {
+    uint32_t    version;
+    cdtv_door_t d;
+    if (len != cdtv_state_size()) {
+        return false;
+    }
+    memcpy(&version, buf, 4);
+    memcpy(&d, buf + 4 + sizeof(cv) + sizeof(s_audio), sizeof(d));
+    if (version != STATE_VERSION || d.change_wait < 0 || d.change_wait > CHANGE_LINES) {
+        return false;
+    }
+    if ((d.disc != 0) != s_disc) {
+        // (a state with a disc into an empty drive, or the other way round)
+        cdtv_reset();
+        return false;
+    }
+    memcpy(&cv, buf + 4, sizeof(cv));
+    memcpy(s_audio, buf + 4 + sizeof(cv), sizeof(s_audio));
+    if (cv.cnt_in < 0 || cv.cnt_in > (int)sizeof(cv.cmd_in) || cv.cnt_out >= (int)sizeof(cv.out) ||
+        cv.size_out < 0 || cv.size_out > (int)sizeof(cv.out) || cv.sub_offset < -2 ||
+        cv.sub_offset > CD_SUB_BYTES || cv.sample < 0 || cv.sample > 588) {
+        cdtv_reset();
+        return false;
+    }
+    s_change_wait = d.change_wait;
+    s_change_disc = d.change_disc != 0;
+    s_sector_lsn  = -1;
+    atomic_store(&s_panel_pressed, 0);
+    return true;
+}
+
 const amiga_cdtv_t* cdtv_hooks(const uint8_t* rom) {
     static amiga_cdtv_t hooks = {
-        .read8   = cdtv_read8,
-        .write8  = cdtv_write8,
-        .read16  = cdtv_read16,
-        .write16 = cdtv_write16,
-        .line    = cdtv_line,
-        .audio   = cdtv_audio,
-        .reset   = cdtv_reset,
+        .read8      = cdtv_read8,
+        .write8     = cdtv_write8,
+        .read16     = cdtv_read16,
+        .write16    = cdtv_write16,
+        .line       = cdtv_line,
+        .audio      = cdtv_audio,
+        .reset      = cdtv_reset,
+        .state_size = cdtv_state_size,
+        .state_save = cdtv_state_save,
+        .state_load = cdtv_state_load,
     };
     if (s_nvram == NULL) {
         s_nvram = calloc(1, AMIGA_CDTV_NVRAM_SIZE);

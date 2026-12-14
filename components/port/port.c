@@ -1104,9 +1104,9 @@ static bool load_state(int slot, char* why, size_t len) {
             return false;
         }
     }
-    // The CD32's disc: the one in its drive now (this run's)
+    // The CD32's or the CDTV's disc: the one in its drive now (this run's)
     h.cd[sizeof(h.cd) - 1] = '\0';
-    if (m.ext && strcmp(h.cd, s_cd) != 0) {
+    if ((m.ext || s_cdtv_on) && strcmp(h.cd, s_cd) != 0) {
         snprintf(why, len, "It needs the CD %.36s.", h.cd[0] ? base_name(h.cd) : "(none)");
         return false;
     }

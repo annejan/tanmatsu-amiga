@@ -1,0 +1,76 @@
+# (port) save states with the CDTV: state hooks in amiga_cdtv_t and a CDTV section (where its DMAC is, then the host's state)
+diff -ruN -x .git a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-14 13:09:18.094368219 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-14 16:26:47.421475165 +0100
+@@ -141,6 +141,10 @@
+     void (*line)(void);                     /* at each line's end */
+     void (*audio)(int32_t *l, int32_t *r);  /* the CD's sound, as Akiko's */
+     void (*reset)(void);                    /* a cold or a warm reset */
++    /* For save states, as Akiko's (NULL: the machine can't be saved) */
++    size_t (*state_size)(void);
++    void (*state_save)(uint8_t *buf);
++    bool (*state_load)(const uint8_t *buf, size_t len);
+ } amiga_cdtv_t;
+ 
+ #define AMIGA_CDTV_NVRAM_SIZE   (16 * 1024)
+diff -ruN -x .git a/esp32ami/components/amiga/state.c b/esp32ami/components/amiga/state.c
+--- a/esp32ami/components/amiga/state.c	2026-12-14 13:09:18.094730341 +0100
++++ b/esp32ami/components/amiga/state.c	2026-12-14 16:26:47.421572779 +0100
+@@ -225,6 +225,34 @@
+     st_end(st);
+ }
+ 
++/* The CDTV: where autoconfig put its DMAC, then its host's state (the
++ * DMAC, the TPI, the drive) as Akiko's. The machine has it at the save
++ * and at the load: the host's state names the machine.
++ */
++static void cdtv_state(ami_state_t *st)
++{
++    ST(st, ami.cdtv_base);
++    uint32_t n = (uint32_t)ami.cdtv->state_size();
++    const uint32_t want = n;
++    ST(st, n);
++    if (st->bad) {
++        return;
++    }
++    if (st->load) {
++        if (n != want || n > st->cap - st->at || !ami.cdtv->state_load(st->buf + st->at, n)) {
++            st->bad = true;
++            return;
++        }
++    } else if (st->buf) {
++        if (n > st->cap - st->at) {
++            st->bad = true;
++            return;
++        }
++        ami.cdtv->state_save(st->buf + st->at);
++    }
++    st->at += n;
++}
++
+ /* Every unit, in the order a load needs: the memory map's inputs (ami,
+  * the boards, the memory) before the CPU's section rebuilds the map. In
+  * version 3 the RAM is not in a section: a "RAM " tag and its length end
+@@ -254,6 +282,10 @@
+         /* (the CD32's: Akiko in the host, as a block of its own length) */
+         st_begin(st, "AKIK"); akiko_state(st); st_end(st);
+     }
++    if (ami.cdtv) {
++        /* (the CDTV's: the DMAC, the TPI and the drive in the host) */
++        st_begin(st, "CDTV"); cdtv_state(st); st_end(st);
++    }
+     if (gayle_present()) {
+         /* (the A600's and the A1200's: the machine says it, the same on
+          * the load; the A500's states have no such section) */
+@@ -280,8 +312,9 @@
+         }
+     }
+     /* (the CD32's Akiko: its host has to save it) */
+-    /* (the CDTV: not yet) */
+-    return !ami.cpu_running && !hdboard_wanted() && !ami.cdtv &&
++    /* (the CDTV's DMAC and drive: its host has to save them) */
++    return !ami.cpu_running && !hdboard_wanted() &&
++           (!ami.cdtv || (ami.cdtv->state_size && ami.cdtv->state_save && ami.cdtv->state_load)) &&
+            (!ami.akiko || (ami.akiko->state_size && ami.akiko->state_save && ami.akiko->state_load)) &&
+            (!ami.fmv || (ami.fmv->state_size && ami.fmv->state_save && ami.fmv->state_load));
+ }

@@ -19,7 +19,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies 23 patches to copies of them
+unchanged git submodules. The build applies 24 patches to copies of them
 (see [The emulator and the patches](docs/development.md#the-emulator-and-the-patches)).
 
 ## Status
@@ -36,7 +36,8 @@ unchanged git submodules. The build applies 23 patches to copies of them
   their menu or title.
 - **CDTV:** the CDTV Demo Disc, Lemmings, Turrican II and the 17 Bit
   Collection load and play from `.cue` images, and an audio CD plays in
-  the CDTV's CD player. No save states yet; no keys for the front panel.
+  the CDTV's CD player, with save states. logo+P is play/pause (see
+  [Keys](#keys)).
 - **Not there:** Kickstarts for the A3000 and the A4000 are refused.
 
 The figures and the full test status: [docs/status.md](docs/status.md).
@@ -250,6 +251,9 @@ press F.
 | logo+V | The next view |
 | logo+R | Reset the Amiga |
 | logo+N | The next disk image into DF0 |
+| logo+P, logo+S | The CDTV: play/pause, stop (its front panel, or its remote in the CD player) |
+| logo+[, logo+] | The CDTV: the track before, the next track |
+| logo+comma, logo+period | The CDTV: rewind, fast forward |
 
 Esc alone is the Amiga's Esc. Caps Lock latches, as on the Amiga: press
 logo+right Shift once to set it, and once more to release it.
