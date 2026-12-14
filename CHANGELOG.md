@@ -20,7 +20,10 @@ panel's keys are logo+S (stop), logo+P (play/pause), logo+[ and logo+]
 fast forward): the drive takes them while its front panel is on, and the
 CD player gets them as the remote's keys. The CDTV has save states
 (patch 58): the drive's state and the CD sound that plays go in, and a
-state needs the same disc. The bookmark RAM stays in its file.
+state needs the same disc. The bookmark RAM stays in its file. A task on
+core 0 reads the CD's next 32 sectors ahead, for the data and for the
+music, as the CD32's reader does, so the music does not wait for the SD
+card.
 
 ## 0.15.2
 

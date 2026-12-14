@@ -132,9 +132,12 @@ The CDTV (0.16.0, patch 57, `cdtv.c`), after WinUAE's description of
 it: the DMAC (a Zorro II board of 64 KB, first in the autoconfig chain,
 its interrupt on level 2), the 6525 TPI (the subcode bytes, the CD
 sound's volume, the drive's signals) and the Matsushita drive's commands;
-the extended ROM at $F00000 and the bookmark RAM at $DC8000. The drive
-reads its sectors on the emulator's task, from the same `cdimage.c` as
-the CD32's. On the PC the CDTV Demo Disc, Lemmings, Turrican II and the
+the extended ROM at $F00000 and the bookmark RAM at $DC8000. A task on
+core 0 reads the drive's next 32 sectors ahead (`cdtv_service()`), for
+the data and for the music, from the same `cdimage.c` as the CD32's; a
+DMA moves its words a sector at a time as they arrive. On the PC the
+reader runs in step, and the output is the same as with the reads on the
+emulator's task. On the PC the CDTV Demo Disc, Lemmings, Turrican II and the
 17 Bit Collection (A, B and the Continuation disc) reach their menu or
 title with no read errors, and an audio CD in the CDTV's CD player gives
 the track's sound sample for sample, with no drift after 30 seconds. On
@@ -147,6 +150,11 @@ and reads them as the remote's keys (on the PC $73 starts La Bamba and $72
 stops it). Save states (patch 58): on the PC, after a load of a state
 saved during the Demo Disc (1000 frames) and during La Bamba (600
 frames), the pictures and the sound are the same as in the run without
-the load. Not tested: a disc's subcode (R-W, CD+G) on the CDTV.
+the load. On the badge (debug build, unattended, seen by the camera) a
+state saved and loaded during La Bamba puts the CD player's clock back
+(00:19 to 00:14), and one during Turrican II's first level puts the
+level's timer back; the music had no gaps after it started (the log's
+`miss` count: 6 sectors at the start of the music, 3 after the load). Not
+tested: a disc's subcode (R-W, CD+G) on the CDTV.
 
 Kickstarts for the A3000 and the A4000 are refused.
