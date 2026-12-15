@@ -161,10 +161,16 @@ state saved and loaded during La Bamba puts the CD player's clock back
 (00:19 to 00:14), and one during Turrican II's first level puts the
 level's timer back; the music had no gaps after it started (the log's
 `miss` count: 6 sectors at the start of the music, 3 after the load). A disc's
-subcode (R-W, CD+G) on the CDTV is not known to work: on the PC the CD
-player's TV button with La Bamba (`.cdg` beside the track) gives a grey
-screen, the drive stops the music (play MSF 0 to 0, then play track 0),
-and after about 20 seconds the player comes back at 00:00. Not yet
-compared with a reference emulator.
+subcode (R-W, CD+G) on the CDTV is not known to work. On the PC, the CD
+player's TV button with La Bamba (`.cdg` beside the track) shows a small
+play/stop panel on a grey screen, but no CD+G pictures. With extended ROM
+1.0 the drive then stops the music (play MSF 0 to 0, then play track 0),
+and after about 20 seconds the player comes back at 00:00. With extended
+ROM 2.30 the music stops for about 6 seconds and then plays on, and the
+screen stays plain grey. FS-UAE 3.2.35 does the same with the same disc
+(as a CloneCD image with a `.sub`): the music stops with ROM 1.0 and
+plays on with ROM 2.30, and it shows no CD+G pictures either (its screen
+is black). So the two emulators agree, and there is no reference yet
+for what a real CDTV shows.
 
 Kickstarts for the A3000 and the A4000 are refused.
