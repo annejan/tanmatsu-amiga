@@ -39,10 +39,14 @@ each run.
   periods (with 4 MB fast RAM), until the draw rate `auto` went to every
   2nd frame.
 
+The figures above are from the debug build. The release build has run on
+the badge since 0.11.0 (the person who tested it played OutrunAGA's race
+with 0.16.1). A USB mouse worked with 0.1.0, and a USB gamepad works as the
+joystick and as the CD32 pad (Turrican II on the CDTV, 0.16.0).
+
 Not tested on a badge yet:
 
-- The release build. The figures above are from the debug build.
-- A USB keyboard and a USB gamepad. A USB mouse worked with 0.1.0.
+- A USB keyboard.
 - The speed figures with fast RAM. Fast RAM itself works on the badge
   (0.3.0 debug build, 4 MB).
 
