@@ -1,0 +1,188 @@
+# (tune) the dispatcher's two looks into PSRAM at each interpreted instruction (a translated block there? one to resume?) answered by one table in internal RAM (4 KB), and the interpreter runs straight on through code in sequence while it says no: code that a program makes and runs once (Arte's zoomer)
+diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/jit.c
+--- a/esp32ami/components/amiga/jit.c	2026-12-14 21:11:02.777506478 +0100
++++ b/esp32ami/components/amiga/jit.c	2026-12-16 10:15:27.199984496 +0100
+@@ -16,7 +16,7 @@
+ #include "esp_timer.h"
+ #endif
+ 
+-#define HASH_SIZE       4096
++#define HASH_SIZE       JIT_HASH_SIZE
+ /* The arena: the shared routines (jit_rv.c) in its middle, in STUB_ROOM, so
+  * a jump (1 MB either way) reaches all of them from anywhere in it: 2 MB
+  * less that room at most. Smaller ones while PSRAM is short (ready()). */
+@@ -34,6 +34,7 @@
+ uint32_t jit_rs[JIT_RS_N] AMI_SDATA;
+ 
+ static jit_block_t *s_hash[HASH_SIZE];
++uint8_t jit_loud[HASH_SIZE];                /* (jit.h: jit_quiet()) */
+ /* Where slices ended inside blocks (an exit's PC and the pending flags'
+  * registers there), by the PC's hash: the next slice from there resumes
+  * that block's code (a slice ends anywhere: a block made at each such PC
+@@ -284,7 +285,7 @@
+ 
+ static inline uint32_t hash(uint32_t pc)
+ {
+-    return (pc >> 1) & (HASH_SIZE - 1);
++    return jit_hash(pc);
+ }
+ 
+ /* Code written through the data cache, run through the instruction cache */
+@@ -379,6 +380,7 @@
+ {
+     STAT(flushes)++;
+     memset(s_hash, 0, sizeof(s_hash));
++    memset(jit_loud, 0, sizeof(jit_loud));
+     if (s_dir) {
+         memset(s_dir, 0, BANKS * sizeof(*s_dir));
+         memset(s_res, 0, RES_SLOTS * sizeof(*s_res));
+@@ -786,6 +788,7 @@
+         uint32_t h = hash(pc);
+         b->hash_next = s_hash[h];
+         s_hash[h] = b;
++        jit_loud[h] |= jit_loud_bit(pc);
+         page_add(b, 0);
+         if (b->page[1] != b->page[0]) {
+             page_add(b, 1);
+@@ -849,6 +852,25 @@
+     return &s_res[(pc >> 1) & (RES_SLOTS - 1)];
+ }
+ 
++/* Nothing was found at pc: its hash's bits as they should be (blocks go and
++ * resume slots are taken over without it) */
++static void loud_again(uint32_t pc)
++{
++    uint32_t h = hash(pc);
++    if (s_failed[h >> 3] & (1u << (h & 7))) {
++        return;                             /* (all of them) */
++    }
++    uint8_t bits = 0;
++    for (const jit_block_t *c = s_hash[h]; c; c = c->hash_next) {
++        bits |= jit_loud_bit(c->pc);
++    }
++    const jit_res_t *r = s_res ? res_slot(pc) : NULL;
++    if (r && r->b && hash(r->pc) == h) {
++        bits |= jit_loud_bit(r->pc);
++    }
++    jit_loud[h] = bits;
++}
++
+ /* The block whose exit e is (links may have gone on from the one run): of
+  * the blocks from its first longword (s2 as it left: jit_rf[3]) the last
+  * made before e. (Any block with an instruction at the PC would do: a
+@@ -952,6 +974,7 @@
+                 code = b ? b->code : NULL;
+                 if (!b) {
+                     s_failed[hash(a) >> 3] |= (uint8_t)(1u << (hash(a) & 7));
++                    jit_loud[hash(a)] = 0xFF;
+                 }
+ #ifndef ESP_PLATFORM
+                 how = b ? 3 : 2;
+@@ -991,8 +1014,18 @@
+             jit_interp_total++;
+ #endif
+             s_cont = a <= 0xFFFFFF && (s_failed[hash(a) >> 3] & (1u << (hash(a) & 7)));
++            if (a <= 0xFFFFFF && !jit_quiet(a)) {
++                loud_again(a);
++            }
+             mem_interp_one();
+             from = NULL;
++            if (!s_cont
++#ifndef ESP_PLATFORM
++                && !jit_heat_all
++#endif
++               ) {
++                mem_interp_on();
++            }
+ #ifndef ESP_PLATFORM
+             s_why = 3;
+             s_last_end = 4;
+@@ -1025,6 +1058,7 @@
+             if (x && pc - x->pc - 1 < x->end - x->pc - 1 && !x->dead) {
+                 jit_res_t *r = res_slot(pc);
+                 r->pc = pc;
++                jit_loud[hash(pc)] |= jit_loud_bit(pc);
+                 r->b = x;
+                 memcpy(r->f, jit_rf, sizeof(r->f));
+                 r->j = JIT_EXIT_RES(e);
+diff -ruN -x .git a/esp32ami/components/amiga/jit.h b/esp32ami/components/amiga/jit.h
+--- a/esp32ami/components/amiga/jit.h	2026-12-02 16:25:07.000000000 +0100
++++ b/esp32ami/components/amiga/jit.h	2026-12-16 10:15:27.196718484 +0100
+@@ -127,6 +127,29 @@
+ #define JIT_FLUSH()             ((void)0)
+ #endif
+ 
++/* Where jit_run() may find something (a block, a place in one to resume, a
++ * PC translate() failed at), in internal RAM (those are in PSRAM): per hash
++ * of the PC a bit by the PC's next three bits. A bit may be set with nothing
++ * there any more (jit_run() looks, and clears it), never the reverse. */
++#define JIT_HASH_SIZE       4096
++extern uint8_t jit_loud[JIT_HASH_SIZE];
++
++static inline uint32_t jit_hash(uint32_t pc)
++{
++    return (pc >> 1) & (JIT_HASH_SIZE - 1);
++}
++
++static inline uint8_t jit_loud_bit(uint32_t pc)
++{
++    return (uint8_t)(1u << ((pc >> 13) & 7));
++}
++
++/* Nothing at pc: the interpreter goes on over it */
++static inline bool jit_quiet(uint32_t pc)
++{
++    return !((jit_loud[jit_hash(pc)] >> ((pc >> 13) & 7)) & 1);
++}
++
+ /* the CPU's write of bytes at a: into translated code? */
+ static inline void jit_check_write(uint32_t a, int bytes)
+ {
+@@ -142,6 +165,7 @@
+ void mem_fetch_reset(void);
+ void mem_jit_env(jit_env_t *e);
+ void mem_interp_one(void);
++void mem_interp_on(void);                       /* on through code in sequence while jit_quiet() */
+ const uint16_t *mem_code_ptr(uint32_t a, uint8_t *wait);
+ 
+ /* jit_rv.c: the block at pc translated into code at *at (up to end; moved
+diff -ruN -x .git a/esp32ami/components/amiga/mem.c b/esp32ami/components/amiga/mem.c
+--- a/esp32ami/components/amiga/mem.c	2026-12-14 21:11:02.830226910 +0100
++++ b/esp32ami/components/amiga/mem.c	2026-12-16 10:15:27.200376463 +0100
+@@ -1214,6 +1214,36 @@
+ }
+ 
+ #ifdef AMI_JIT
++/* The interpreter on from there, an instruction in sequence after the
++ * other, while the dispatcher (jit_run()) would find nothing at them: the
++ * code a program makes and runs once (Arte's zoomer: 15000 instructions
++ * and more a frame, each looked up in PSRAM twice) */
++void AMI_HOT mem_interp_on(void)
++{
++    unsigned int *pc = m68k_loop.pc, *ppc = m68k_loop.ppc, *ir = m68k_loop.ir;
++    int *remaining = m68k_loop.remaining;
++    const unsigned int *tracing = m68k_loop.tracing;
++    while (*remaining > 0 && !*tracing) {
++        uint32_t a = *pc;
++        if (a != s_ic.next || (a & 0xFF000001) || !jit_quiet(a)) {
++            return;
++        }
++        HOST_HOOK(a);
++#ifndef ESP_PLATFORM
++        extern uint32_t jit_interp_count[65536];
++        extern unsigned long jit_interp_total;
++        jit_interp_count[amiga_peek16(a)]++;
++        jit_interp_total++;
++#endif
++        *ppc = a;
++        *pc = a + 2;
++        uint32_t op = fetch_next(a);
++        *ir = op;
++        (*m68k_loop.handlers)[op]();
++        *remaining -= (*m68k_loop.cycles)[op];
++    }
++}
++
+ bool amiga_jit = true;                  /* (the host's AMI_NOJIT: the interpreter) */
+ 
+ /* An instruction a translated block leaves to its handler, as the loop
