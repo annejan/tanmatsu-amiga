@@ -64,6 +64,10 @@ hard disk with WHDLoad):
 | Workbench 3.1, the title of OutrunAGA | 99 to 100 % | 18 to 50 % | up to 28 |
 | The race of OutrunAGA | 86 to 98 % | 100 % | about 12 |
 | The race of OutrunAGA, with patch 59 | 100 % | 89 to 93 % | |
+| Arte (Sanity, WHDLoad), most parts | 94 to 100 % | 38 to 100 % | |
+| Arte, 25 to 65 seconds after the start | 78 to 93 % | 95 to 100 % | about 10 |
+| Arte, the part from 195 seconds | 68 to 75 % | 100 % | about 9 |
+| the same, with patch 60 | 82 to 88 % | | |
 
 - Before patch 59 the race's sound had gaps (about 230 short periods
   every 5 seconds). The 68EC020's translator works there as it should:
@@ -78,8 +82,16 @@ hard disk with WHDLoad):
   start, with the music going on, right after a USB gamepad came back.
   This did not happen again on the badge, and not on the PC.
 - Without the translator (a debug test) the race runs at 72 to 74 %.
+- In its last part Arte writes about 30000 instructions of new code for
+  each picture and runs them once: they are interpreted. A third of core 1
+  went to looking for translated code at each of them, in PSRAM; patch 60
+  answers that from a table in internal RAM. (Debug builds, three
+  unattended runs of 9330 frames.) Why the part from 25 to 65 seconds runs
+  at about 80 % is not known yet.
 - Not measured on the badge yet: Nexus 7 and other AGA demos. On the PC
-  (no speed figures) Nexus 7 runs 12000 frames from the hard disk.
+  Nexus 7, Desert Dream, Enigma, Mental Hangover and State of the Art run
+  12000 frames from the hard disk. Nexus 7 takes about a third of Arte's
+  work a frame, the other four about a tenth or less.
 - Pinball Fantasies (the CD32 version through WHDLoad, from the hard disk,
   0.6.1 debug build): 100 % in every 5-second period while a table plays,
   no sound gaps, core 1 75 to 82 % busy, 25 to 36 pictures a second.
