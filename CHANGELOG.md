@@ -4,12 +4,14 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
-## Not released yet
+## 0.16.2
 
-The A1200 and the CD32 (the machines with the translated 68EC020) are faster
-where a program writes code and runs it only once or twice (patch 60). On
-the badge the slowest part of the A1200 demo Arte runs at 82 to 88 % of
-full speed; it ran at 68 to 75 %.
+Version 0.16.2 makes the A1200 and the CD32 (the machines with the
+translated 68EC020) faster where a program writes code and runs it only
+once or twice. The dispatcher looked twice into PSRAM at each such
+instruction; a small table in internal RAM now answers that (patch 60).
+On the badge the slowest part of the A1200 demo Arte runs at 82 to 88 %
+of full speed (it ran at 68 to 75 %).
 
 ## 0.16.1
 
