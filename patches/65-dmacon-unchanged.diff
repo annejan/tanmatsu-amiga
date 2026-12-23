@@ -1,0 +1,25 @@
+# (fix) display, copper: a DMACON write that leaves their DMA as it was plans nothing again (a fetch already due was lost)
+diff -ruN -x .git a/esp32ami/components/amiga/custom.c b/esp32ami/components/amiga/custom.c
+--- a/esp32ami/components/amiga/custom.c	2026-12-23 19:15:58.360593675 +0100
++++ b/esp32ami/components/amiga/custom.c	2026-12-23 20:01:38.928054246 +0100
+@@ -376,9 +376,18 @@
+         uint16_t old = ami.dmacon;
+         ami.dmacon = set_clr(ami.dmacon, v, 0x07FF);
+         if (old != ami.dmacon) {
+-            copper_dma_changed(at);
++            /* (`at` can be lines past the copper's and the bitplanes' next
++             * event: with BLTPRI the 68000 waits for a blit's end inside one
++             * instruction. A write that leaves their DMA as it was must not
++             * plan them again from there: a fetch already due would be lost) */
++            uint16_t diff = old ^ ami.dmacon;
++            if (diff & (DMA_EN | DMA_COP)) {
++                copper_dma_changed(at);
++            }
+             blitter_dma_changed(at);
+-            display_dma_changed(at);
++            if (diff & (DMA_EN | DMA_BPL)) {
++                display_dma_changed(at);
++            }
+             audio_dma_changed();
+         }
+         break;
