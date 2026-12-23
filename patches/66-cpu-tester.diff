@@ -1,0 +1,6110 @@
+# (fix) CPU: what WinUAE's CPU tester found (bit fields in memory, PACK, UNPK, CHK2, CAS2, MULx.L, MOVEM and LINK with their own register, BCD, flags of DIVx and CHK, exception frames, trace, address errors)
+diff -ruN -x .git a/esp32ami/components/amiga/jit_rv.c b/esp32ami/components/amiga/jit_rv.c
+--- a/esp32ami/components/amiga/jit_rv.c	2026-12-23 20:41:17.142688323 +0100
++++ b/esp32ami/components/amiga/jit_rv.c	2026-12-23 20:41:17.145998593 +0100
+@@ -1410,14 +1410,15 @@
+ static void handler_case(void);
+ 
+ /* DIVU.W, DIVS.W <ea>,Dn by a data register or an immediate, as Musashi's
+- * handler: a quotient past 16 bits sets V alone (the others as they were:
+- * the pending ones to memory first); else Dn gets the quotient and the
+- * remainder, N from bit 15, Z the quotient, V and C clear (to memory too:
+- * both ways meet with no flags pending). A zero divisor (the trap) and
+- * DIVS's $80000000 / -1 (Musashi's own result) are its handler's, called
+- * before anything changed or was fetched past the opcode (an immediate's
+- * fetch after those checks: the division touches no bus). A divisor in
+- * memory: the handler's (its read would come twice) */
++ * handler: a quotient past 16 bits sets V, clears C and has the 68020's own
++ * N and Z (m68ki_divu_overflow(), m68ki_divs_overflow()); else Dn gets the
++ * quotient and the remainder, N from bit 15, Z the quotient, V and C clear
++ * (to memory: both ways set all four, no flags pending). DIVS's
++ * $80000000 / -1 is an overflow too: div gives $80000000. A zero divisor
++ * (the trap) is its handler's, called before anything changed or was
++ * fetched past the opcode (an immediate's fetch after that check: the
++ * division touches no bus). A divisor in memory: the handler's (its read
++ * would come twice) */
+ static bool t_div16(uint16_t op)
+ {
+     bool sign = op & 0x100;
+@@ -1430,7 +1431,7 @@
+     if (imm && !iv) {
+         return false;                       /* (a zero divisor) */
+     }
+-    int slow = rv_new_label(R), go = rv_new_label(R), ovf = rv_new_label(R), done = rv_new_label(R);
++    int ovf = rv_new_label(R), done = rv_new_label(R);
+     if (imm) {
+         rv_li(R, RS_, sign ? (uint32_t)(int32_t)(int16_t)iv : iv);
+     } else {
+@@ -1440,21 +1441,12 @@
+         } else {
+             mask_reg(RS_, RS_, 2);
+         }
+-        rv_beqz(R, RS_, slow);
+-    }
+-    rv_lw(R, RA_, DREG(dn), S0);
+-    if (sign && (!imm || iv == 0xFFFF)) {
+-        rv_li(R, T0, 0x80000000u);          /* ($80000000 / -1) */
+-        rv_bcc(R, RV_BNE, RA_, T0, go);
+-        rv_li(R, T0, 0xFFFFFFFFu);
+-        rv_bcc(R, RV_BEQ, RS_, T0, slow);
+-    }
+-    if (!imm || (sign && iv == 0xFFFF)) {
+-        rv_jl(R, go);
+-        rv_place(R, slow);
++        int go = rv_new_label(R);
++        rv_bnez(R, RS_, go);
+         handler_case();
++        rv_place(R, go);
+     }
+-    rv_place(R, go);
++    rv_lw(R, RA_, DREG(dn), S0);
+     if (imm) {
+         ext16();                            /* (its fetch) */
+     }
+@@ -1481,9 +1473,25 @@
+     st_flag(X0, OFF(c_flag));
+     rv_jl(R, done);
+     rv_place(R, ovf);
+-    materialize();
+-    rv_li(R, T1, 0x80);
+-    st_flag(T1, OFF(v_flag));
++    rv_li(R, T0, 0x80);
++    st_flag(T0, OFF(v_flag));
++    st_flag(X0, OFF(c_flag));
++    if (sign) {
++        rv_srai(R, T1, RD_, 31);            /* (the quotient without its sign) */
++        rv_xor(R, RD_, RD_, T1);
++        rv_sub(R, RD_, RD_, T1);
++        rv_srli(R, T1, RD_, 16);
++        rv_sltu(R, T1, X0, T1);             /* (1: past 16 bits too, N and Z clear) */
++        rv_addi(R, RR_, T1, -1);
++        rv_and(R, RD_, RD_, RR_);
++        rv_andi(R, RD_, RD_, 0xFF);         /* (else its low byte's) */
++        st_flag(RD_, OFF(n_flag));
++        rv_or(R, T0, RD_, T1);
++    } else {
++        rv_srli(R, T1, RA_, 24);
++        st_flag(T1, OFF(n_flag));
++    }
++    st_flag(T0, OFF(not_z_flag));
+     rv_place(R, done);
+     T.pk = PK_NONE;
+     return true;
+@@ -1492,7 +1500,8 @@
+ /* MULU.L, MULS.L <ea>,Dl (Dh:Dl): the product's 64 bits from mul and
+  * mulh(u), the flags to memory as Musashi's (C clear; the 32-bit form's V
+  * when the product doesn't fit, N and Z of its low long; the 64-bit form's
+- * N its top bit, Z both longs, V clear); Dh written before Dl */
++ * N its top bit, Z both longs, V clear); Dl written before Dh (the same
++ * register twice keeps the high long) */
+ static bool t_mull(uint16_t op)
+ {
+     uint32_t w2 = ext16();                  /* (before the operand's words) */
+@@ -1524,7 +1533,6 @@
+         st_flag(T1, OFF(n_flag));
+         st_flag(RD_, OFF(not_z_flag));
+     } else {
+-        rv_sw(R, RR_, DREG(dh), S0);
+         st_flag(X0, OFF(v_flag));
+         rv_srli(R, T1, RR_, 24);
+         st_flag(T1, OFF(n_flag));
+@@ -1533,15 +1541,18 @@
+     }
+     st_flag(X0, OFF(c_flag));
+     rv_sw(R, RD_, DREG(dl), S0);
++    if (wide) {
++        rv_sw(R, RR_, DREG(dh), S0);
++    }
+     T.pk = PK_NONE;                         /* (all four set: the pending ones superseded) */
+     return true;
+ }
+ 
+ /* DIVU.L, DIVS.L <ea>,Dq (DIVUL.L, DIVSL.L Dr:Dq) of a 32-bit dividend by
+- * a data register or an immediate: div and rem as Musashi's 64-bit
+- * arithmetic has them ($80000000 / -1 too: $80000000, no overflow); a zero
+- * divisor the handler's, before the extension word's fetch. A 64-bit
+- * dividend (no 64-bit division here) or a divisor in memory: the handler's */
++ * a data register or an immediate: div and rem; a zero divisor and
++ * $80000000 / -1 (the only overflow) are the handler's, before the
++ * extension word's fetch. A 64-bit dividend (no 64-bit division here) or
++ * a divisor in memory: the handler's */
+ static bool t_divl(uint16_t op)
+ {
+     uint16_t w2 = T.u->host[1];
+@@ -1555,11 +1566,25 @@
+         return false;
+     }
+     int dq = (w2 >> 12) & 7, dr = w2 & 7;
+-    bool sign = w2 & 0x800;
+-    if (!imm) {
+-        int go = rv_new_label(R);
+-        rv_lw(R, RS_, DREG(reg), S0);
+-        rv_bnez(R, RS_, go);
++    bool sign = w2 & 0x800, minus1 = sign && (!imm || iv == 0xFFFFFFFFu);
++    if (!imm || minus1) {
++        int slow = rv_new_label(R), go = rv_new_label(R);
++        if (!imm) {
++            rv_lw(R, RS_, DREG(reg), S0);
++        }
++        if (minus1) {
++            if (!imm) {
++                rv_beqz(R, RS_, slow);
++                rv_addi(R, T1, RS_, 1);
++                rv_bnez(R, T1, go);
++            }
++            rv_lw(R, T0, DREG(dq), S0);
++            rv_li(R, T1, 0x80000000u);
++            rv_bcc(R, RV_BNE, T0, T1, go);
++        } else {
++            rv_bnez(R, RS_, go);
++        }
++        rv_place(R, slow);
+         handler_case();
+         rv_place(R, go);
+     }
+@@ -1747,6 +1772,9 @@
+             }
+             rv_addi(R, RA_, RA_, -step);
+             rv_lw(R, RS_, DREG(15 - i), S0);
++            if (15 - i == 8 + reg) {
++                rv_addi(R, RS_, RS_, -step);    /* (An itself: less one transfer, as the handler) */
++            }
+             if (l) {
+                 rv_slli(R, A1, RS_, 16);
+                 rv_srli(R, A1, A1, 16);
+diff -ruN -x .git a/esp32emu/components/musashi/generated/m68kops.c b/esp32emu/components/musashi/generated/m68kops.c
+--- a/esp32emu/components/musashi/generated/m68kops.c	2026-12-23 20:17:36.738694154 +0100
++++ b/esp32emu/components/musashi/generated/m68kops.c	2026-12-23 20:27:53.561829643 +0100
+@@ -46,26 +46,8 @@
+ static void m68k_op_abcd_8_rr(void)
+ {
+ 	uint* r_dst = &DX;
+-	uint src = DY;
+-	uint dst = *r_dst;
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+ 
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
++	*r_dst = MASK_OUT_BELOW_8(*r_dst) | m68ki_abcd(DY, *r_dst);
+ }
+ 
+ 
+@@ -74,24 +56,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+ 
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -100,24 +66,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+ 
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -126,24 +76,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+ 
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -152,24 +86,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+ 
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -3411,6 +3329,7 @@
+ 
+ static void m68k_op_andi_16_toc(void)
+ {
++	m68ki_trace_t0_ccr();			   /* auto-disable (see m68kcpu.h) */
+ 	m68ki_set_ccr(m68ki_get_ccr() & OPER_I_8());
+ }
+ 
+@@ -5381,7 +5300,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte ^ mask_byte);
+@@ -5435,7 +5354,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte ^ mask_byte);
+@@ -5489,7 +5408,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte ^ mask_byte);
+@@ -5543,7 +5462,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte ^ mask_byte);
+@@ -5597,7 +5516,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte ^ mask_byte);
+@@ -5688,7 +5607,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte & ~mask_byte);
+@@ -5742,7 +5661,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte & ~mask_byte);
+@@ -5796,7 +5715,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte & ~mask_byte);
+@@ -5850,7 +5769,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte & ~mask_byte);
+@@ -5904,7 +5823,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte & ~mask_byte);
+@@ -6664,10 +6583,10 @@
+ 		if(BIT_5(word2))
+ 			width = REG_D[width&7];
+ 
+-		offset &= 31;
++		/* the result counts from the whole offset, also one above 31 or below 0 */
+ 		width = ((width-1) & 31) + 1;
+ 
+-		data = ROL_32(data, offset);
++		data = ROL_32(data, offset & 31);
+ 		FLAG_N = NFLAG_32(data);
+ 		data >>= 32 - width;
+ 
+@@ -7141,10 +7060,9 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
+-			insert_byte = MASK_OUT_ABOVE_8(insert_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
++			insert_byte = MASK_OUT_ABOVE_8(insert_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+-			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, (data_byte & ~mask_byte) | insert_byte);
+ 		}
+ 		return;
+@@ -7202,10 +7120,9 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
+-			insert_byte = MASK_OUT_ABOVE_8(insert_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
++			insert_byte = MASK_OUT_ABOVE_8(insert_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+-			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, (data_byte & ~mask_byte) | insert_byte);
+ 		}
+ 		return;
+@@ -7263,10 +7180,9 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
+-			insert_byte = MASK_OUT_ABOVE_8(insert_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
++			insert_byte = MASK_OUT_ABOVE_8(insert_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+-			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, (data_byte & ~mask_byte) | insert_byte);
+ 		}
+ 		return;
+@@ -7324,10 +7240,9 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
+-			insert_byte = MASK_OUT_ABOVE_8(insert_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
++			insert_byte = MASK_OUT_ABOVE_8(insert_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+-			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, (data_byte & ~mask_byte) | insert_byte);
+ 		}
+ 		return;
+@@ -7385,10 +7300,9 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
+-			insert_byte = MASK_OUT_ABOVE_8(insert_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
++			insert_byte = MASK_OUT_ABOVE_8(insert_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+-			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, (data_byte & ~mask_byte) | insert_byte);
+ 		}
+ 		return;
+@@ -7478,7 +7392,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte | mask_byte);
+@@ -7533,7 +7447,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte | mask_byte);
+@@ -7588,7 +7502,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte | mask_byte);
+@@ -7643,7 +7557,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte | mask_byte);
+@@ -7698,7 +7612,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte | mask_byte);
+@@ -7785,7 +7699,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -7836,7 +7750,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -7887,7 +7801,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -7938,7 +7852,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -7989,7 +7903,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -8040,7 +7954,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -8091,7 +8005,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -8740,7 +8654,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8769,7 +8683,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8798,7 +8712,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8827,7 +8741,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8856,7 +8770,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8885,7 +8799,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8914,7 +8828,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8943,7 +8857,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -8972,7 +8886,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -9001,7 +8915,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9030,7 +8944,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9059,7 +8973,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9088,7 +9002,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9117,7 +9031,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9146,7 +9060,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9175,7 +9089,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -9204,7 +9118,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9233,7 +9147,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9262,7 +9176,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9291,7 +9205,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9320,7 +9234,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9349,7 +9263,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9378,7 +9292,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -9411,7 +9325,7 @@
+ 		uint dest2 = m68ki_read_16(ea2);
+ 		uint res2;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res1);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res1);
+ 		FLAG_V = VFLAG_SUB_16(*compare1, dest1, res1);
+@@ -9429,13 +9343,14 @@
+ 			if(COND_EQ())
+ 			{
+ 				USE_CYCLES(3);
+-				m68ki_write_16(ea1, REG_D[(word2 >> 22) & 7]);
+ 				m68ki_write_16(ea2, REG_D[(word2 >> 6) & 7]);
++				m68ki_write_16(ea1, REG_D[(word2 >> 22) & 7]);
+ 				return;
+ 			}
+ 		}
+-		*compare1 = BIT_1F(word2) ? (uint)MAKE_INT_16(dest1) : MASK_OUT_BELOW_16(*compare1) | dest1;
+-		*compare2 = BIT_F(word2) ? (uint)MAKE_INT_16(dest2) : MASK_OUT_BELOW_16(*compare2) | dest2;
++		/* the same register twice: it takes the first operand */
++		*compare2 = MASK_OUT_BELOW_16(*compare2) | dest2;
++		*compare1 = MASK_OUT_BELOW_16(*compare1) | dest1;
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9456,7 +9371,7 @@
+ 		uint dest2 = m68ki_read_32(ea2);
+ 		uint res2;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res1);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res1);
+ 		FLAG_V = VFLAG_SUB_32(*compare1, dest1, res1);
+@@ -9474,13 +9389,14 @@
+ 			if(COND_EQ())
+ 			{
+ 				USE_CYCLES(3);
+-				m68ki_write_32(ea1, REG_D[(word2 >> 22) & 7]);
+ 				m68ki_write_32(ea2, REG_D[(word2 >> 6) & 7]);
++				m68ki_write_32(ea1, REG_D[(word2 >> 22) & 7]);
+ 				return;
+ 			}
+ 		}
+-		*compare1 = dest1;
++		/* the same register twice: it takes the first operand */
+ 		*compare2 = dest2;
++		*compare1 = dest1;
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9489,199 +9405,100 @@
+ 
+ static void m68k_op_chk_16_d(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(DY);
+-
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(DY << 16);
+ 
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_ai(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AY_AI_16());
+-
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AY_AI_16() << 16);
+ 
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_pi(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AY_PI_16());
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AY_PI_16() << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_pd(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AY_PD_16());
+-
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AY_PD_16() << 16);
+ 
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_di(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AY_DI_16());
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AY_DI_16() << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_ix(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AY_IX_16());
+-
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AY_IX_16() << 16);
+ 
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_aw(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AW_16());
+-
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AW_16() << 16);
+ 
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_al(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_AL_16());
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_AL_16() << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_pcdi(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_PCDI_16());
+-
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_PCDI_16() << 16);
+ 
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_pcix(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_PCIX_16());
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_PCIX_16() << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ static void m68k_op_chk_16_i(void)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(OPER_I_16());
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(OPER_I_16() << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+@@ -9692,16 +9509,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(DY);
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9715,16 +9523,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AY_AI_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9738,16 +9537,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AY_PI_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9761,16 +9551,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AY_PD_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9784,16 +9565,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AY_DI_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9807,16 +9579,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AY_IX_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9830,16 +9593,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AW_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9853,16 +9607,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_AL_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9876,16 +9621,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_PCDI_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9899,16 +9635,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_PCIX_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9922,16 +9649,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(OPER_I_32());
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -9943,24 +9661,13 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_PCDI_8();
+-		sint lower_bound = m68ki_read_pcrel_8(ea);
+-		sint upper_bound = m68ki_read_pcrel_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea + 1));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+-
+-      
+ 	m68ki_exception_illegal();
+ }
+ 
+@@ -9970,21 +9677,12 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_PCIX_8();
+-		sint lower_bound = m68ki_read_pcrel_8(ea);
+-		sint upper_bound = m68ki_read_pcrel_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||, faster operation short circuits
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea + 1));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+-
+ 	}
+ 	m68ki_exception_illegal();
+ }
+@@ -9995,20 +9693,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_AY_AI_8();
+-		sint lower_bound = (int8)m68ki_read_8(ea);
+-		sint upper_bound = (int8)m68ki_read_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_8(m68ki_read_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_8(ea + 1));
+ 
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10020,20 +9709,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_AY_DI_8();
+-		sint lower_bound = (int8)m68ki_read_8(ea);
+-		sint upper_bound = (int8)m68ki_read_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_8(m68ki_read_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_8(ea + 1));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10045,20 +9725,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_AY_IX_8();
+-		sint lower_bound = (int8)m68ki_read_8(ea);
+-		sint upper_bound = (int8)m68ki_read_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_8(m68ki_read_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_8(ea + 1));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10070,20 +9741,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_AW_8();
+-		sint lower_bound = (int8)m68ki_read_8(ea);
+-		sint upper_bound = (int8)m68ki_read_8(ea + 1);
++		sint lower_bound = MAKE_INT_8(m68ki_read_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_8(ea + 1));
+ 
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10095,20 +9757,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_AL_8();
+-		sint lower_bound = (int8)m68ki_read_8(ea);
+-		sint upper_bound = (int8)m68ki_read_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_8(m68ki_read_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_8(ea + 1));
+ 
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10120,19 +9773,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_PCDI_16();
+-		sint lower_bound = (int16)m68ki_read_pcrel_16(ea);
+-		sint upper_bound = (int16)m68ki_read_pcrel_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea + 2));
+ 
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10144,19 +9789,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_PCIX_16();
+-		sint lower_bound = (int16)m68ki_read_pcrel_16(ea);
+-		sint upper_bound = (int16)m68ki_read_pcrel_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea + 2));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10168,19 +9805,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_AY_AI_16();
+-		sint lower_bound = (int16)m68ki_read_16(ea);
+-		sint upper_bound = (int16)m68ki_read_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_16(m68ki_read_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_16(ea + 2));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10192,19 +9821,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_AY_DI_16();
+-		sint lower_bound = (int16)m68ki_read_16(ea);
+-		sint upper_bound = (int16)m68ki_read_16(ea + 2);
++		sint lower_bound = MAKE_INT_16(m68ki_read_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_16(ea + 2));
+ 
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10216,19 +9837,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_AY_IX_16();
+-		sint lower_bound = (int16)m68ki_read_16(ea);
+-		sint upper_bound = (int16)m68ki_read_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_16(m68ki_read_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_16(ea + 2));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10240,19 +9853,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_AW_16();
+-		sint lower_bound = (int16)m68ki_read_16(ea);
+-		sint upper_bound = (int16)m68ki_read_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_16(m68ki_read_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_16(ea + 2));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10264,19 +9869,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_AL_16();
+-		sint lower_bound = (int16)m68ki_read_16(ea);
+-		sint upper_bound = (int16)m68ki_read_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_16(m68ki_read_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_16(ea + 2));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10288,17 +9885,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_PCDI_32();
+-		sint lower_bound = m68ki_read_pcrel_32(ea);
+-		sint upper_bound = m68ki_read_pcrel_32(ea + 4);
+-
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea + 4));
+ 
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10310,17 +9901,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_PCIX_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
++		sint lower_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea + 4));
+ 
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10330,20 +9915,13 @@
+ static void m68k_op_chk2cmp2_32_ai(void)
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{   
++	{
+ 		uint word2 = OPER_I_16();
+-		// JFF changed the logic. chk2/cmp2 uses signed values, not unsigned
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_AY_AI_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
+-
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_32(m68ki_read_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_32(ea + 4));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10353,20 +9931,13 @@
+ static void m68k_op_chk2cmp2_32_di(void)
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{   
++	{
+ 		uint word2 = OPER_I_16();
+-		// JFF changed the logic. chk2/cmp2 uses signed values, not unsigned
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_AY_DI_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
+-
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_32(m68ki_read_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_32(ea + 4));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10376,20 +9947,13 @@
+ static void m68k_op_chk2cmp2_32_ix(void)
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{   
++	{
+ 		uint word2 = OPER_I_16();
+-		// JFF changed the logic. chk2/cmp2 uses signed values, not unsigned
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_AY_IX_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
+-
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_32(m68ki_read_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_32(ea + 4));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10399,20 +9963,13 @@
+ static void m68k_op_chk2cmp2_32_aw(void)
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{   
++	{
+ 		uint word2 = OPER_I_16();
+-		// JFF changed the logic. chk2/cmp2 uses signed values, not unsigned
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_AW_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
++		sint lower_bound = MAKE_INT_32(m68ki_read_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_32(ea + 4));
+ 
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10422,20 +9979,13 @@
+ static void m68k_op_chk2cmp2_32_al(void)
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{   
++	{
+ 		uint word2 = OPER_I_16();
+-		// JFF changed the logic. chk2/cmp2 uses signed values, not unsigned
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_AL_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
++		sint lower_bound = MAKE_INT_32(m68ki_read_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_32(ea + 4));
+ 
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -12048,67 +11598,30 @@
+ 
+ static void m68k_op_cpbcc_32(void)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ static void m68k_op_cpdbcc_32(void)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ static void m68k_op_cpgen_32(void)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ static void m68k_op_cpscc_32(void)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ static void m68k_op_cptrapcc_32(void)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-        // JFF: unsupported, but at least if the trap doesn't occur, app should still work, so at least PC increase is correct
+-        REG_PC += 4;  
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+@@ -12501,11 +12014,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12521,9 +12030,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12540,11 +12050,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12560,9 +12066,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12579,11 +12086,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12599,9 +12102,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12618,11 +12122,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12638,9 +12138,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12657,11 +12158,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12677,9 +12174,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12696,11 +12194,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12716,9 +12210,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12735,11 +12230,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12755,9 +12246,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12774,11 +12266,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12794,9 +12282,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12813,11 +12302,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12833,9 +12318,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12852,11 +12338,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12872,9 +12354,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12891,11 +12374,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -12911,9 +12390,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12938,9 +12418,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12965,9 +12446,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -12992,9 +12474,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13019,9 +12502,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13046,9 +12530,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13073,9 +12558,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13100,9 +12586,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13127,9 +12614,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13154,9 +12642,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13181,9 +12670,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13208,9 +12698,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -13237,11 +12728,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -13250,7 +12746,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -13261,13 +12757,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -13280,6 +12781,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -13448,11 +12950,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -13461,7 +12968,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -13472,13 +12979,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -13491,6 +13003,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -13659,11 +13172,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -13672,7 +13190,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -13683,13 +13201,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -13702,6 +13225,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -13870,11 +13394,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -13883,7 +13412,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -13894,13 +13423,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -13913,6 +13447,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -14081,11 +13616,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -14094,7 +13634,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -14105,13 +13645,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -14124,6 +13669,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -14292,11 +13838,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -14305,7 +13856,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -14316,13 +13867,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -14335,6 +13891,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -14503,11 +14060,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -14516,7 +14078,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -14527,13 +14089,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -14546,6 +14113,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -14714,11 +14282,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -14727,7 +14300,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -14738,13 +14311,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -14757,6 +14335,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -14925,11 +14504,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -14938,7 +14522,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -14949,13 +14533,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -14968,6 +14557,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -15136,11 +14726,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -15149,7 +14744,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -15160,13 +14755,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -15179,6 +14779,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -15347,11 +14948,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -15360,7 +14966,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -15371,13 +14977,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -15390,6 +15001,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -16271,6 +15883,7 @@
+ 
+ static void m68k_op_eori_16_toc(void)
+ {
++	m68ki_trace_t0_ccr();			   /* auto-disable (see m68kcpu.h) */
+ 	m68ki_set_ccr(m68ki_get_ccr() ^ OPER_I_8());
+ }
+ 
+@@ -16538,8 +16151,10 @@
+ 
+ static void m68k_op_link_16_a7(void)
+ {
+-	REG_A[7] -= 4;
+-	m68ki_write_32(REG_A[7], REG_A[7]);
++	/* (A7 as it was goes on the stack; the 68040 alone has it less 4) */
++	uint a7 = REG_A[7];
++
++	m68ki_push_32(a7);
+ 	REG_A[7] = MASK_OUT_ABOVE_32(REG_A[7] + MAKE_INT_16(OPER_I_16()));
+ }
+ 
+@@ -16558,8 +16173,9 @@
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+-		REG_A[7] -= 4;
+-		m68ki_write_32(REG_A[7], REG_A[7]);
++		uint a7 = REG_A[7];
++
++		m68ki_push_32(a7);
+ 		REG_A[7] = MASK_OUT_ABOVE_32(REG_A[7] + OPER_I_32());
+ 		return;
+ 	}
+@@ -22049,6 +21665,7 @@
+ {
+ 	if(FLAG_S)
+ 	{
++		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
+ 		m68ki_set_sr(DY);
+ 		return;
+ 	}
+@@ -22201,7 +21818,7 @@
+ {
+ 	if(FLAG_S)
+ 	{
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		REG_USP = AY;
+ 		return;
+ 	}
+@@ -22217,7 +21834,7 @@
+ 		{
+ 			uint word2 = OPER_I_16();
+ 
+-			m68ki_trace_t0();		   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();		   /* auto-disable (see m68kcpu.h) */
+ 			switch (word2 & 0xfff)
+ 			{
+ 			case 0x000:			   /* SFC */
+@@ -22229,7 +21846,8 @@
+ 			case 0x002:			   /* CACR */
+ 				if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 				{
+-					REG_DA[(word2 >> 12) & 15] = REG_CACR;
++					/* (the 68020's two clear bits read as 0) */
++					REG_DA[(word2 >> 12) & 15] = CPU_TYPE_IS_030_PLUS(CPU_TYPE) ? REG_CACR : REG_CACR & 3;
+ 					return;
+ 				}
+ 				return;
+@@ -22347,7 +21965,7 @@
+ 		{
+ 			uint word2 = OPER_I_16();
+ 
+-			m68ki_trace_t0();		   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();		   /* auto-disable (see m68kcpu.h) */
+ 			switch (word2 & 0xfff)
+ 			{
+ 			case 0x000:			   /* SFC */
+@@ -22501,6 +22119,11 @@
+ 	uint ea = AY;
+ 	uint count = 0;
+ 
++	/* The 68020 and up store the address register itself less the size of
++	 * one transfer (the 68000 and 68010 as it was) */
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++		AY = ea - 2;
++
+ 	for(; i < 16; i++)
+ 		if(register_list & (1 << i))
+ 		{
+@@ -22616,6 +22239,9 @@
+ 	uint ea = AY;
+ 	uint count = 0;
+ 
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++		AY = ea - 4;
++
+ 	for(; i < 16; i++)
+ 		if(register_list & (1 << i))
+ 		{
+@@ -23080,7 +22706,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_AI_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23115,7 +22741,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_PI_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23150,7 +22776,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_A7_PI_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23185,7 +22811,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_PD_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23220,7 +22846,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_A7_PD_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23255,7 +22881,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_DI_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23290,7 +22916,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_IX_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23325,7 +22951,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AW_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23360,7 +22986,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AL_8();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -23395,7 +23021,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_AI_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23430,7 +23056,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_PI_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23465,7 +23091,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_PD_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23500,7 +23126,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_DI_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23535,7 +23161,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_IX_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23570,7 +23196,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AW_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23605,7 +23231,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AL_16();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -23640,7 +23266,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_AI_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -23670,7 +23296,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_PI_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -23700,7 +23326,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_PD_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -23730,7 +23356,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_DI_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -23760,7 +23386,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AY_IX_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -23790,7 +23416,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AW_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -23820,7 +23446,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = EA_AL_32();
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -24445,8 +24071,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -24462,8 +24088,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -24569,8 +24195,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -24586,8 +24212,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -24693,8 +24319,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -24710,8 +24336,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -24817,8 +24443,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -24834,8 +24460,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -24941,8 +24567,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -24958,8 +24584,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25065,8 +24691,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -25082,8 +24708,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25189,8 +24815,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -25206,8 +24832,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25313,8 +24939,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -25330,8 +24956,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25437,8 +25063,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -25454,8 +25080,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25561,8 +25187,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -25578,8 +25204,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25685,8 +25311,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -25702,8 +25328,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -25785,330 +25411,80 @@
+ static void m68k_op_nbcd_8_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint dst = *r_dst;
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+ 
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	*r_dst = MASK_OUT_BELOW_8(*r_dst) | m68ki_sbcd(*r_dst, 0);
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_ai(void)
+ {
+ 	uint ea = EA_AY_AI_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+ 
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_pi(void)
+ {
+ 	uint ea = EA_AY_PI_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+ 
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_pi7(void)
+ {
+ 	uint ea = EA_A7_PI_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+ 
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_pd(void)
+ {
+ 	uint ea = EA_AY_PD_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+ 
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_pd7(void)
+ {
+ 	uint ea = EA_A7_PD_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+ 
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_di(void)
+ {
+ 	uint ea = EA_AY_DI_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+ 
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_ix(void)
+ {
+ 	uint ea = EA_AY_IX_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+ 
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_aw(void)
+ {
+ 	uint ea = EA_AW_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+ 
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+ static void m68k_op_nbcd_8_al(void)
+ {
+ 	uint ea = EA_AL_8();
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+ 
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+@@ -26940,7 +26316,7 @@
+ 
+ static void m68k_op_nop(void)
+ {
+-	m68ki_trace_t0();				   /* auto-disable (see m68kcpu.h) */
++	m68ki_trace_t0_040();				   /* auto-disable (see m68kcpu.h) */
+ }
+ 
+ 
+@@ -28393,6 +27769,7 @@
+ 
+ static void m68k_op_ori_16_toc(void)
+ {
++	m68ki_trace_t0_ccr();			   /* auto-disable (see m68kcpu.h) */
+ 	m68ki_set_ccr(m68ki_get_ccr() | OPER_I_8());
+ }
+ 
+@@ -28430,10 +27807,10 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		/* Note: AX and AY are reversed in Motorola's docs */
+-		uint ea_src = EA_AY_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_AY_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint ea_src = EA_AY_PD_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_A7_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -28448,9 +27825,9 @@
+ 	{
+ 		/* Note: AX and AY are reversed in Motorola's docs */
+ 		uint ea_src = EA_A7_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_A7_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_AX_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -28464,9 +27841,9 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint ea_src = EA_A7_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_A7_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_A7_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -28480,10 +27857,10 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		/* Note: AX and AY are reversed in Motorola's docs */
+-		uint ea_src = EA_AY_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_AY_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint ea_src = EA_AY_PD_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_AX_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -29858,8 +29235,21 @@
+ 				CPU_INSTR_MODE = INSTRUCTION_YES;
+ 				CPU_RUN_MODE = RUN_MODE_NORMAL;
+ 				return;
++			case 9:  /* Coprocessor mid-instruction (10 words) */
++			case 10: /* Short bus fault (16 words) */
++			case 11: /* Long bus fault, address error (46 words) */
++				/* (the 68020's and 68030's; on from the PC, no cycle run again) */
++				if(CPU_TYPE_IS_040_PLUS(CPU_TYPE))
++					break;
++				new_sr = m68ki_pull_16();
++				new_pc = m68ki_pull_32();
++				REG_SP = MASK_OUT_ABOVE_32(REG_SP + (format_word == 9 ? 14 : format_word == 10 ? 26 : 86));
++				m68ki_jump(new_pc);
++				m68ki_set_sr(new_sr);
++				CPU_INSTR_MODE = INSTRUCTION_YES;
++				CPU_RUN_MODE = RUN_MODE_NORMAL;
++				return;
+ 		}
+-		/* Not handling long or short bus fault */
+ 		CPU_INSTR_MODE = INSTRUCTION_YES;
+ 		CPU_RUN_MODE = RUN_MODE_NORMAL;
+ 		m68ki_exception_format_error();
+@@ -29901,26 +29291,8 @@
+ static void m68k_op_sbcd_8_rr(void)
+ {
+ 	uint* r_dst = &DX;
+-	uint src = DY;
+-	uint dst = *r_dst;
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+ 
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
++	*r_dst = MASK_OUT_BELOW_8(*r_dst) | m68ki_sbcd(DY, *r_dst);
+ }
+ 
+ 
+@@ -29929,24 +29301,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+ 
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -29955,24 +29311,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+ 
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -29981,24 +29321,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+ 
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -30007,24 +29331,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+ 
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -34686,9 +33994,11 @@
+ static void m68k_op_unlk_32(void)
+ {
+ 	uint* r_dst = &AY;
++	uint new_sp = *r_dst;
+ 
+-	REG_A[7] = *r_dst;
+-	*r_dst = m68ki_pull_32();
++	/* (A7 after the read: an address error leaves it as it was) */
++	*r_dst = m68ki_read_32(new_sp);
++	REG_A[7] = MASK_OUT_ABOVE_32(new_sp + 4);
+ }
+ 
+ 
+@@ -34717,9 +34027,7 @@
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+ 		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -34735,10 +34043,8 @@
+ 		uint ea_dst;
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		ea_dst = EA_AX_PD_16();
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -34754,9 +34060,7 @@
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+ 		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -34772,10 +34076,8 @@
+ 		uint ea_dst;
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		ea_dst = EA_AX_PD_16();
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+diff -ruN -x .git a/esp32emu/components/musashi/musashi/m68kcpu.c b/esp32emu/components/musashi/musashi/m68kcpu.c
+--- a/esp32emu/components/musashi/musashi/m68kcpu.c	2026-12-23 20:17:36.740630508 +0100
++++ b/esp32emu/components/musashi/musashi/m68kcpu.c	2026-12-23 20:27:53.563918491 +0100
+@@ -167,6 +167,7 @@
+ uint    m68ki_aerr_address;
+ uint    m68ki_aerr_write_mode;
+ uint    m68ki_aerr_fc;
++uint    m68ki_aerr_vector;	/* the odd exception vector the PC came from (0: none) */
+ 
+ #if M68K_BUS_ERR_ENABLE
+ jmp_buf m68ki_bus_error_jmp_buf;
+@@ -1059,6 +1060,7 @@
+ 	do
+ 	{
+ 		M68K_QUICK_CALLBACK(REG_PC);
++		m68ki_check_opcode_address();
+ 		REG_PPC = REG_PC;
+ 		uint ir = m68ki_read_opcode_16();
+ 		REG_IR = ir;
+@@ -1083,17 +1085,24 @@
+ 	SET_CYCLES(num_cycles);
+ 	m68ki_initial_cycles = num_cycles;
+ 
++	/* Return point if we had an address error. Before the interrupts: one's
++	 * frame goes to a stack that may be odd, and the longjmp() then took the
++	 * last slice's jmp_buf */
++	volatile int started = 0;
++	m68ki_set_address_error_trap(); /* auto-disable (see m68kcpu.h) */
++
++	m68ki_check_bus_error_trap();
++
+ 	/* See if interrupts came in */
+-	m68ki_check_interrupts();
++	if(!started)
++	{
++		started = 1;
++		m68ki_check_interrupts();
++	}
+ 
+ 	/* Make sure we're not stopped */
+ 	if(!CPU_STOPPED)
+ 	{
+-		/* Return point if we had an address error */
+-		m68ki_set_address_error_trap(); /* auto-disable (see m68kcpu.h) */
+-
+-		m68ki_check_bus_error_trap();
+-
+ #if M68K_BUS_ERR_ENABLE
+ 		/* Record previous D/A register state (in case of bus error).
+ 		 * The 68000 does not restore registers, so it needs no copy.
+@@ -1127,6 +1136,7 @@
+ 				while(!m68ki_tracing && GET_CYCLES() > 0)
+ 				{
+ 					M68K_QUICK_CALLBACK(REG_PC);
++					m68ki_check_opcode_address();
+ 					REG_PPC = REG_PC;
+ 					uint ir = m68ki_read_opcode_16();
+ 					REG_IR = ir;
+@@ -1158,6 +1168,7 @@
+ 			do
+ 			{
+ 				M68K_QUICK_CALLBACK(REG_PC);
++				m68ki_check_opcode_address();
+ 				REG_PPC = REG_PC;
+ 				m68ki_save_da();
+ 				uint ir = m68ki_read_opcode_16();
+@@ -1191,6 +1202,7 @@
+ 			m68ki_instr_hook(REG_PC); /* auto-disable (see m68kcpu.h) */
+ 
+ 			/* Record previous program counter */
++			m68ki_check_opcode_address();
+ 			REG_PPC = REG_PC;
+ 
+ 			m68ki_save_da();
+@@ -1208,8 +1220,10 @@
+ done:
+ #endif
+ 
+-		/* set previous PC to current PC for the next entry into the loop */
+-		REG_PPC = REG_PC;
++		/* set previous PC to current PC for the next entry into the loop
++		 * (an odd one's address error is still to come: the jump's) */
++		if(!(REG_PC & 1))
++			REG_PPC = REG_PC;
+ 	}
+ 	else
+ 		SET_CYCLES(0);
+diff -ruN -x .git a/esp32emu/components/musashi/musashi/m68kcpu.h b/esp32emu/components/musashi/musashi/m68kcpu.h
+--- a/esp32emu/components/musashi/musashi/m68kcpu.h	2026-12-23 20:17:36.740700059 +0100
++++ b/esp32emu/components/musashi/musashi/m68kcpu.h	2026-12-23 20:27:53.563966972 +0100
+@@ -625,6 +625,11 @@
+ 	#define m68ki_trace_t1() m68ki_tracing = FLAG_T1
+ 	/* adds t0 to trace checking if we encounter change of flow */
+ 	#define m68ki_trace_t0() if(FLAG_T0) m68ki_tracing |= FLAG_T0
++	/* NOP, CAS, CAS2, MOVES, MOVEC and MOVE to USP: the 68040 alone counts
++	 * them as a change of flow */
++	#define m68ki_trace_t0_040() if(CPU_TYPE_IS_040_PLUS(CPU_TYPE)) m68ki_trace_t0()
++	/* ANDI, EORI and ORI to CCR: the 68020 and 68030 do, the 68040 doesn't */
++	#define m68ki_trace_t0_ccr() if(!CPU_TYPE_IS_040_PLUS(CPU_TYPE)) m68ki_trace_t0()
+ 	/* Clear all tracing */
+ 	#define m68ki_clear_trace() m68ki_tracing = 0
+ 	/* m68k_execute()'s quick loop runs while T1 and T0 are clear: an SR
+@@ -640,6 +645,8 @@
+ #else
+ 	#define m68ki_trace_t1()
+ 	#define m68ki_trace_t0()
++	#define m68ki_trace_t0_040()
++	#define m68ki_trace_t0_ccr()
+ 	#define m68ki_clear_trace()
+ 	#define m68ki_trace_sr()
+ 	#define m68ki_exception_if_trace()
+@@ -703,6 +710,7 @@
+ 			} \
+ 			break; \
+ 		default: \
++			m68ki_address_error_state(); \
+ 			m68ki_exception_address_error(); \
+ 			if(CPU_STOPPED) \
+ 			{ \
+@@ -1059,8 +1067,9 @@
+ 
+ /* Map PC-relative reads */
+ #define m68ki_read_pcrel_8(A) m68k_read_pcrelative_8(A)
+-#define m68ki_read_pcrel_16(A) m68k_read_pcrelative_16(A)
+-#define m68ki_read_pcrel_32(A) m68k_read_pcrelative_32(A)
++/* (esp32emu: an odd address is the 68000's address error here too) */
++#define m68ki_read_pcrel_16(A) m68ki_read_pcrel_16_checked(A)
++#define m68ki_read_pcrel_32(A) m68ki_read_pcrel_32_checked(A)
+ 
+ /* Read from the program space */
+ #define m68ki_read_program_8(A) 	m68ki_read_8_fc(A, FLAG_S | FUNCTION_CODE_USER_PROGRAM)
+@@ -1314,6 +1323,7 @@
+ extern uint           m68ki_aerr_address;
+ extern uint           m68ki_aerr_write_mode;
+ extern uint           m68ki_aerr_fc;
++extern uint           m68ki_aerr_vector;
+ 
+ /* Forward declarations to keep some of the macros happy */
+ static inline uint m68ki_read_16_fc (uint address, uint fc);
+@@ -1469,11 +1479,17 @@
+ #endif /* M68K_EMULATE_PREFETCH */
+ }
+ 
++/* An odd PC, found before an instruction is fetched and before REG_PPC moves
++ * on to it: the address error's frame needs the address of the instruction
++ * that jumped there (m68ki_address_error_state())
++ */
++#define m68ki_check_opcode_address() \
++	m68ki_check_address_error(REG_PC, MODE_READ, FLAG_S | FUNCTION_CODE_USER_PROGRAM) /* auto-disable (see m68kcpu.h) */
++
+ /* Read an opcode.  Properties:  always aligned! */
+ static inline uint m68ki_read_opcode_16(void)
+ {
+-	/* FIXME: fc, check PMMU, etc. */
+-	m68ki_check_address_error(REG_PC, MODE_READ, FLAG_S | FUNCTION_CODE_USER_PROGRAM); /* auto-disable (see m68kcpu.h) */
++	/* FIXME: fc, check PMMU, etc. (the address: m68ki_check_opcode_address()) */
+ #if M68K_EMULATE_PREFETCH
+ 	/* the opcode from the prefetch too: an instruction writing over the
+ 	 * next one runs the old word */
+@@ -1595,6 +1611,19 @@
+ 	return m68k_read_memory_32(ADDRESS_68K(address));
+ }
+ 
++/* PC relative operands (program space; inline in OPER_PCDI_16() and the
++ * others, one call for them all as before) */
++static inline __attribute__((always_inline)) uint m68ki_read_pcrel_16_checked(uint address)
++{
++	m68ki_check_address_error_010_less(address, MODE_READ, FLAG_S | FUNCTION_CODE_USER_PROGRAM); /* auto-disable (see m68kcpu.h) */
++	return m68k_read_pcrelative_16(address);
++}
++static inline __attribute__((always_inline)) uint m68ki_read_pcrel_32_checked(uint address)
++{
++	m68ki_check_address_error_010_less(address, MODE_READ, FLAG_S | FUNCTION_CODE_USER_PROGRAM); /* auto-disable (see m68kcpu.h) */
++	return m68k_read_pcrelative_32(address);
++}
++
+ static inline void m68ki_write_8_fc(uint address, uint fc, uint value)
+ {
+ 	(void)fc;
+@@ -1927,6 +1956,8 @@
+ #endif
+ 	REG_PC = (vector<<2) + REG_VBR;
+ 	REG_PC = m68ki_read_data_32(REG_PC);
++	if(REG_PC & 1)
++		m68ki_aerr_vector = vector;	/* (for its address error's frame) */
+ 	m68ki_pc_changed(REG_PC);
+ }
+ 
+@@ -2256,7 +2287,7 @@
+ 	m68ki_push_32(0);
+ 
+ 	/* STAGE B ADDRESS (2 words) */
+-	m68ki_push_32(0);
++	m68ki_push_32(m68ki_aerr_address);
+ 
+ 	/* INTERNAL REGISTER (4 words) */
+ 	m68ki_push_32(0);
+@@ -2305,9 +2336,11 @@
+  * exceptions; Hatari's core has it: the Atari ST's European Demos' trace
+  * decoder divides by zero and steps into the handler. esp32emu,
+  * 2026-11-30: m68ki_init_exception() cleared the pending trace)
++ * The 68020's T0 traces a trap too, a change of flow
+  */
+ static inline void m68ki_exception_trap(uint vector)
+ {
++	m68ki_trace_t0();
+ 	m68ki_keep_trace(tracing);
+ 	uint sr = m68ki_init_exception();
+ 
+@@ -2323,9 +2356,216 @@
+ 	USE_CYCLES(CYC_EXCEPTION[vector] - CYC_INSTRUCTION(REG_IR));
+ }
+ 
++/* CHK2 and CMP2: the bounds and the register, sign-extended to 32 bits. The
++ * register is within when it lies in the circle from the lower bound up to the
++ * upper one, so signed and unsigned bounds need no telling apart (the manual:
++ * the smaller value of either kind is the lower bound). N and V are undefined
++ * in the manual; here they are what WinUAE's CPU tester found on real chips.
++ */
++static __attribute__((noinline, unused)) void m68ki_chk2_cmp2(uint word2, uint lower, uint upper, uint reg)
++{
++	sint l = MAKE_INT_32(lower), u = MAKE_INT_32(upper), r = MAKE_INT_32(reg);
++	uint n = 0, v = 0, out = MASK_OUT_ABOVE_32(reg - lower) > MASK_OUT_ABOVE_32(upper - lower);
++
++	if(r != l && r != u)
++	{
++		if((l ^ u) >= 0)			/* bounds of one sign */
++		{
++			if((r ^ l) >= 0)
++				n = out;
++			else
++			{
++				v = r >= 0 ? MAKE_INT_32(reg - lower) < 0 : MAKE_INT_32((l > u ? lower : upper) - reg) < 0;
++				n = v ^ (l > u);
++			}
++		}
++		else if(l < 0)
++		{
++			v = r >= 0 && MAKE_INT_32(lower - reg) >= 0;
++			n = r < 0 ? r < l : v == (r > u);
++		}
++		else
++		{
++			v = r > l && MAKE_INT_32(upper - reg) >= 0;
++			n = r < 0 ? r > u : !v;
++		}
++	}
++	FLAG_N = n << 7;
++	FLAG_V = v << 7;
++	FLAG_Z = !(r == l || r == u);
++	FLAG_C = out << 8;
++
++	if(out && BIT_B(word2))
++		m68ki_exception_trap(EXCEPTION_CHK);
++}
++
++/* DIVU.L and DIVS.L, the quotient too large: the registers stay, V is set and
++ * C cleared. N and Z are undefined in the manual; here they are what WinUAE's
++ * CPU tester found on real chips (the 68020 and the 68030).
++ */
++static __attribute__((noinline, unused)) void m68ki_divl_overflow(uint word2, uint high, uint low, uint divisor)
++{
++	FLAG_V = VFLAG_SET;
++	FLAG_C = CFLAG_CLEAR;
++	FLAG_N = NFLAG_32(low);
++	FLAG_Z = low;
++	if(BIT_A(word2) && BIT_B(word2))	   /* signed, 64 bit */
++	{
++		if(high == 0)
++		{
++			FLAG_N = NFLAG_CLEAR;
++			FLAG_Z = ZFLAG_SET;
++		}
++		else if(GET_MSB_32(high) && GET_MSB_32(divisor) && high > divisor)
++		{
++			FLAG_N = NFLAG_CLEAR;
++			FLAG_Z = ZFLAG_CLEAR;
++		}
++		else if(low != 0)
++			FLAG_N = NFLAG_32(low ^ high);
++	}
++}
++
++/* The same by zero, before the exception: C is cleared, N, Z and V undefined
++ * (a signed one's V is not stable on a real chip: it stays)
++ */
++static __attribute__((noinline, unused)) void m68ki_divl_zero_flags(uint word2)
++{
++	uint low = BIT_B(word2) ? 0 : REG_D[(word2 >> 12) & 7];
++
++	FLAG_N = NFLAG_32(low);
++	FLAG_Z = low;
++	FLAG_C = CFLAG_CLEAR;
++	if(!BIT_B(word2))
++		FLAG_V = VFLAG_SET;
++}
++
++/* ----------------------- Divide, CHK and BCD flags ---------------------- */
++
++/* The flags Motorola calls undefined, as WinUAE's CPU tester measured them on
++ * real chips (its newcpu_common.cpp and gencpu.cpp). A quotient past 16 bits
++ * sets V and clears C (documented); N and Z differ between the CPUs.
++ * CHK's and the BCD ones are always inline: left to GCC they came to count
++ * against its limit for the unit's growth, and LINK, MOVE.B to an absolute
++ * address and some more got calls for their memory accesses instead.
++ */
++static inline void m68ki_divu_overflow(uint dividend)
++{
++	FLAG_V = VFLAG_SET;
++	FLAG_C = CFLAG_CLEAR;
++	FLAG_Z = ZFLAG_CLEAR;
++	FLAG_N = CPU_TYPE_IS_EC020_PLUS(CPU_TYPE) ? NFLAG_32(dividend) : NFLAG_SET;
++}
++
++/* DIVS: the 68020's N and Z are the low byte's of the quotient without its
++ * sign, or both clear if that is past 16 bits too
++ */
++static inline void m68ki_divs_overflow(uint quotient)
++{
++	FLAG_V = VFLAG_SET;
++	FLAG_C = CFLAG_CLEAR;
++	FLAG_Z = ZFLAG_CLEAR;
++	FLAG_N = NFLAG_SET;
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++	{
++		if(GET_MSB_32(quotient))
++			quotient = 0 - quotient;
++		FLAG_N = NFLAG_CLEAR;
++		if(quotient < 0x10000)
++		{
++			FLAG_N = NFLAG_8(quotient);
++			FLAG_Z = ZFLAG_8(quotient);
++		}
++	}
++}
++
++/* A zero divisor: DIVS sets Z alone (the 68020's V varies on real chips);
++ * DIVU has N and Z of the dividend's high word, and the 68020's V set
++ */
++static inline void m68ki_divu_by_zero(uint dividend)
++{
++	FLAG_N = NFLAG_32(dividend);
++	FLAG_Z = dividend >> 16;
++	FLAG_V = CPU_TYPE_IS_EC020_PLUS(CPU_TYPE) ? VFLAG_SET : VFLAG_CLEAR;
++	FLAG_C = CFLAG_CLEAR;
++}
++
++static inline void m68ki_divs_by_zero(void)
++{
++	FLAG_N = NFLAG_CLEAR;
++	FLAG_Z = ZFLAG_SET;
++	FLAG_V = VFLAG_CLEAR;
++	FLAG_C = CFLAG_CLEAR;
++}
++
++/* CHK, a word's operands in the high words: N and Z of the register, V and C
++ * clear; the 68020 has the V and C of bound - src when it traps
++ */
++static inline __attribute__((always_inline)) void m68ki_chk(sint src, sint bound)
++{
++	FLAG_N = NFLAG_32((uint)src);
++	FLAG_Z = src;
++	FLAG_V = VFLAG_CLEAR;
++	FLAG_C = CFLAG_CLEAR;
++
++	if(src >= 0 && src <= bound)
++		return;
++
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++	{
++		uint res = (uint)bound - (uint)src;
++		FLAG_V = VFLAG_SUB_32((uint)src, (uint)bound, res);
++		FLAG_C = ((uint)src > (uint)bound) << 8;
++	}
++	m68ki_exception_trap(EXCEPTION_CHK);
++}
++
++/* ABCD, SBCD: the digits as the chips add and subtract them, invalid ones
++ * (A-F) too; V clear on the 68020. NBCD is SBCD from 0. The result byte.
++ */
++static inline __attribute__((always_inline)) uint m68ki_abcd(uint src, uint dst)
++{
++	uint low = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
++	uint sum = low + HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
++	uint res = sum;
++
++	if(low > 9)
++		res += 6;
++	FLAG_X = FLAG_C = (res > 0x9f) << 8;
++	if(FLAG_C)
++		res += 0x60;
++
++	FLAG_V = CPU_TYPE_IS_EC020_PLUS(CPU_TYPE) ? VFLAG_CLEAR : ~sum & res;
++	FLAG_N = NFLAG_8(res);
++	res = MASK_OUT_ABOVE_8(res);
++	FLAG_Z |= res;
++	return res;
++}
++
++static inline __attribute__((always_inline)) uint m68ki_sbcd(uint src, uint dst)
++{
++	uint low = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
++	uint sum = low + HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
++	uint res = sum;
++
++	if(GET_MSB_32(low))
++		res -= 6;
++	FLAG_X = FLAG_C = GET_MSB_32(res) >> 23;	/* (the borrow, the low digit's 6 with it) */
++	if(GET_MSB_32(sum))
++		res -= 0x60;
++
++	FLAG_V = CPU_TYPE_IS_EC020_PLUS(CPU_TYPE) ? VFLAG_CLEAR : sum & ~res;
++	FLAG_N = NFLAG_8(res);
++	res = MASK_OUT_ABOVE_8(res);
++	FLAG_Z |= res;
++	return res;
++}
++
++
+ /* Trap#n stacks a 0 frame but behaves like group2 otherwise (its trace too) */
+ static inline void m68ki_exception_trapN(uint vector)
+ {
++	m68ki_trace_t0();
+ 	m68ki_keep_trace(tracing);
+ 	uint sr = m68ki_init_exception();
+ 	m68ki_stack_frame_0000(REG_PC, sr, vector);
+@@ -2339,6 +2579,9 @@
+ /* Exception for trace mode */
+ static inline void m68ki_exception_trace(void)
+ {
++	/* (a traced jump to an odd address: its address error, no trace) */
++	m68ki_check_opcode_address();
++
+ 	uint sr = m68ki_init_exception();
+ 
+ 	if(CPU_TYPE_IS_010_LESS(CPU_TYPE))
+@@ -2505,11 +2748,32 @@
+ 	USE_CYCLES(CYC_EXCEPTION[EXCEPTION_1010] - CYC_INSTRUCTION(REG_IR));
+ }
+ 
++/* cpSAVE or cpRESTORE, with an address mode it has */
++static inline uint m68ki_is_cpsave_cprestore(uint op)
++{
++	uint mode = (op >> 3) & 7, reg = op & 7;
++
++	if((op & 0xf1c0) == 0xf100)		/* cpSAVE: control alterable, -(An) */
++		return mode == 2 || (mode >= 4 && mode <= 6) || (mode == 7 && reg <= 1);
++	if((op & 0xf1c0) == 0xf140)		/* cpRESTORE: control, (An)+ */
++		return mode == 2 || mode == 3 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3);
++	return 0;
++}
++
+ /* Exception for F-Line instructions */
+ static inline void m68ki_exception_1111(void)
+ {
+ 	uint sr;
+ 
++	/* Privileged, and the 68020 looks at that before it asks for the
++	 * coprocessor
++	 */
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE) && !FLAG_S && m68ki_is_cpsave_cprestore(REG_IR))
++	{
++		m68ki_exception_privilege_violation();
++		return;
++	}
++
+ #if M68K_LOG_1010_1111 == OPT_ON
+ 	M68K_DO_LOG_EMU((M68K_LOG_FILEHANDLE "%s at %08x: called 1111 instruction %04x (%s)\n",
+ 					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PPC), REG_IR,
+@@ -2559,15 +2823,168 @@
+ static inline void m68ki_exception_format_error(void)
+ {
+ 	uint sr = m68ki_init_exception();
+-	m68ki_stack_frame_0000(REG_PC, sr, EXCEPTION_FORMAT_ERROR);
++	m68ki_stack_frame_0000(REG_PPC, sr, EXCEPTION_FORMAT_ERROR);	/* (the RTE's address) */
+ 	m68ki_jump_vector(EXCEPTION_FORMAT_ERROR);
+ 
+ 	/* Use up some clock cycles and undo the instruction's cycles */
+ 	USE_CYCLES(CYC_EXCEPTION[EXCEPTION_FORMAT_ERROR] - CYC_INSTRUCTION(REG_IR));
+ }
+ 
+-/* Exception for address error */
+-static inline void m68ki_exception_address_error(void)
++/* What an address error leaves, before its frame (WinUAE's CPU tester,
++ * measured on real chips): REG_PC the PC the frame gets, which has not got
++ * past the instruction's prefetch; REG_IR; the address registers the
++ * instruction changed too early here
++ */
++static __attribute__((noinline, unused)) void m68ki_address_error_state(void)
++{
++	static const unsigned char ea_bytes[13] = {0, 0, 0, 0, 0, 2, 2, 2, 4, 2, 2, 2, 4};	/* (# by its size) */
++	/* (the 68020: an odd PC only, and a translator's branch leaves REG_IR alone) */
++	uint op = CPU_TYPE_IS_EC020_PLUS(CPU_TYPE) ? m68ki_read_16(REG_PPC) : REG_IR;
++	uint line = op >> 12;
++	uint mode = (op >> 3) & 7;
++	uint* ay = &REG_A[op & 7];
++	uint* ax = &REG_A[(op >> 9) & 7];
++	uint jump = line == 6 || (op & 0xf0f8) == 0x50c8 || (op & 0xff80) == 0x4e80 ||
++	            op == 0x4e73 || op == 0x4e75 || op == 0x4e77;
++	uint pc = REG_PPC + 2;
++	uint size;
++
++	/* (the stack odd while an exception's frame is written: the CPU halts) */
++	if(CPU_RUN_MODE == RUN_MODE_BERR_AERR_RESET_WSF)
++		return;
++	CPU_INSTR_MODE = INSTRUCTION_YES;
++	if(mode == 7)
++		mode += op & 7;
++
++	if(REG_PC & 1)
++	{
++		uint v = m68ki_aerr_vector;
++		m68ki_aerr_vector = 0;
++		if(v && REG_PC == m68ki_read_data_32(REG_VBR + (v << 2)))
++		{
++			/* an odd vector: its address, whatever instruction was the last;
++			 * "not an instruction" but for TRAP, TRAPV, CHK, a division by 0
++			 * and a trace; an interrupt's number as the opcode
++			 */
++			if((v < 5 || v > 7) && v != 9 && (v < 32 || v > 47))
++				CPU_INSTR_MODE = INSTRUCTION_NO;
++			if(v >= 24 && (v < 32 || v > 47))
++				REG_IR = v;
++			REG_PC = REG_VBR + (v << 2);
++			return;
++		}
++		if(!jump)					/* (a PC set from outside) */
++			return;
++		if((op & 0xf0f8) == 0x50c8)			/* DBcc: the odd address; the 68000's counter as it was */
++		{
++			if(!CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++			{
++				uint* dy = &REG_D[op & 7];
++				*dy = MASK_OUT_BELOW_16(*dy) | MASK_OUT_ABOVE_16(*dy + 1);
++				REG_PC += 2;
++			}
++			return;
++		}
++		if((op & 0xffc0) == 0x4e80)			/* JSR: nothing on the 68000's stack yet */
++		{
++			if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++				return;
++			REG_SP += 4;
++			pc += mode == 7 ? 2 : mode == 8 ? 4 : 0;
++		}
++		else if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++		{
++			if(op == 0x4e73 || op == 0x4e75 || line == 6)	/* RTE, RTS, Bcc and BSR */
++				pc -= 2;
++		}
++		else if((op & 0xff00) == 0x6100)		/* BSR: the odd address */
++			return;
++		REG_PC = pc;
++		return;
++	}
++
++	/* An operand of the 68000's: a word or a long */
++	if(line >= 1 && line <= 3)				/* MOVE */
++	{
++		size = line == 2 ? 4 : 2;
++		if(m68ki_aerr_write_mode == MODE_WRITE)
++		{
++			uint dst = (op >> 6) & 7;
++			pc += mode == 11 ? size : ea_bytes[mode];
++			if(dst == 3)
++				*ax -= size;
++			else if(dst == 4 && size == 4)
++				*ax += 4;
++			else if(dst == 4)			/* (the next opcode is in already) */
++				REG_IR = m68ki_read_16(pc);
++			/* (to abs.L from memory: written before the second word is in) */
++			REG_PC = pc + ((op & 0x0fc0) == 0x03c0 && (mode < 2 || mode == 11) ? 4 : 2);
++			return;
++		}
++	}
++	else if((op & 0xfb80) == 0x4880 && mode >= 2)		/* MOVEM */
++	{
++		REG_PC = pc + (mode == 10 || (mode == 6 && (op & 0x0400)) ? 2 : 4 + ea_bytes[mode]);
++		return;
++	}
++	else if((op & 0xff80) == 0x4e80 || (op & 0xff00) == 0x6100)	/* JSR, BSR */
++	{
++		REG_PC = pc + (line == 6 ? 0 : ea_bytes[mode]);
++		return;
++	}
++	else if((op & 0xffc0) == 0x4840)			/* PEA */
++	{
++		REG_PC = pc + (mode == 2 || mode == 7 ? 2 : 4);
++		return;
++	}
++	else if((op & 0xfff0) == 0x4e50)			/* LINK, UNLK */
++	{
++		if(!(op & 8) && ay != &REG_SP)
++		{
++			*ay = REG_SP;
++			REG_SP += 4;
++		}
++		REG_PC = pc + ((op & 8) ? 2 : 4);
++		return;
++	}
++	else if(op == 0x4e75 || op == 0x4e77)			/* RTS, RTR */
++	{
++		REG_SP -= op == 0x4e75 ? 4 : 2;
++		REG_PC = pc;
++		return;
++	}
++	else
++	{
++		size = (op & 0x00c0) == 0x0080 ? 4 : 2;
++		if((line == 9 || line == 11 || line == 13) && (op & 0x01c0) == 0x01c0)
++			size = 4;					/* SUBA.L, CMPA.L, ADDA.L */
++		if((line == 4 && (op & 0x0100)) || (line == 14))
++			size = 2;					/* CHK, a shift in memory */
++		if(line == 0)
++			pc += size;					/* the immediate */
++		if((op & 0xff00) == 0x4200 || (op & 0xffc0) == 0x40c0)
++			m68ki_aerr_write_mode = MODE_READ;		/* CLR, MOVE from SR: a read first */
++		if(line >= 9 && line != 14 && mode == 1)		/* ADDX, SUBX, CMPM: the two operands' one odd */
++		{
++			uint* odd = (*ay & 1) ? ay : ax;
++			if(line == 11)
++				*odd -= size;
++			else if(size == 4)
++			{
++				*odd += 4;
++				m68ki_aerr_address += 2;		/* (the low word first) */
++			}
++			REG_PC = pc + 2;
++			return;
++		}
++	}
++	if(mode == 3)
++		*ay -= size;
++	REG_PC = pc + (mode == 7 ? 2 : mode == 8 ? 4 : mode == 4 && size == 2 ? 2 : 0);
++}
++
++/* Exception for address error (out of line: rare, and m68k_execute() smaller) */
++static __attribute__((noinline, unused)) void m68ki_exception_address_error(void)
+ {
+ 	uint sr = m68ki_init_exception();
+ 
+@@ -2588,11 +3005,33 @@
+ 	}
+ 	CPU_RUN_MODE = RUN_MODE_BERR_AERR_RESET_WSF;
+ 
+-	/* Note: This is implemented for 68000 only! */
+-	m68ki_stack_frame_buserr(sr);
++	/* The 68020's (an odd PC, nothing else): the long frame, the odd address
++	 * as its fault address and its stage B's, a word read from program space
++	 * in its status word. The rest: the 68000's
++	 */
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++	{
++		m68ki_stack_frame_1011(sr, EXCEPTION_ADDRESS_ERROR, REG_PC);
++		m68ki_write_16(REG_SP + 0x0a, 0x0060 | m68ki_aerr_fc);
++		m68ki_write_32(REG_SP + 0x10, m68ki_aerr_address);
++		m68ki_write_32(REG_SP + 0x24, m68ki_aerr_address);
++	}
++	else
++		m68ki_stack_frame_buserr(sr);
+ 
+ 	m68ki_jump_vector(EXCEPTION_ADDRESS_ERROR);
+ 
++	/* Its own vector odd: a double fault too (it went round for ever, a
++	 * frame lower each time) */
++	if(REG_PC & 1)
++	{
++		CPU_STOPPED = STOP_LEVEL_HALT;
++#ifdef M68K_HALT_CALLBACK
++		M68K_HALT_CALLBACK();
++#endif
++		return;
++	}
++
+ 	CPU_RUN_MODE = RUN_MODE_BERR_AERR_RESET;
+ 
+ 	/* Use up some clock cycles. Note that we don't need to undo the
+@@ -2666,6 +3105,8 @@
+ 	}
+ 
+ 	m68ki_jump(new_pc);
++	if(new_pc & 1)
++		m68ki_aerr_vector = vector;	/* (as m68ki_jump_vector()) */
+ 
+ 	/* Defer cycle counting until later. An interrupt takes the same time
+ 	 * whatever vector it was given: the table has 4 for the user vectors
+diff -ruN -x .git a/esp32emu/components/musashi/musashi/m68k_in.c b/esp32emu/components/musashi/musashi/m68k_in.c
+--- a/esp32emu/components/musashi/musashi/m68k_in.c	2026-12-23 20:17:36.739703423 +0100
++++ b/esp32emu/components/musashi/musashi/m68k_in.c	2026-12-23 20:27:53.563387930 +0100
+@@ -963,26 +963,8 @@
+ M68KMAKE_OP(abcd, 8, rr, .)
+ {
+ 	uint* r_dst = &DX;
+-	uint src = DY;
+-	uint dst = *r_dst;
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+ 
+-	*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
++	*r_dst = MASK_OUT_BELOW_8(*r_dst) | m68ki_abcd(DY, *r_dst);
+ }
+ 
+ 
+@@ -991,24 +973,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+ 
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -1017,24 +983,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+ 
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -1043,24 +993,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+ 
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -1069,24 +1003,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(src) + LOW_NIBBLE(dst) + XFLAG_AS_1();
+ 
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res += 6;
+-	res += HIGH_NIBBLE(src) + HIGH_NIBBLE(dst);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res -= 0xa0;
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_abcd(src, dst));
+ }
+ 
+ 
+@@ -1866,6 +1784,7 @@
+ 
+ M68KMAKE_OP(andi, 16, toc, .)
+ {
++	m68ki_trace_t0_ccr();			   /* auto-disable (see m68kcpu.h) */
+ 	m68ki_set_ccr(m68ki_get_ccr() & OPER_I_8());
+ }
+ 
+@@ -2565,7 +2484,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte ^ mask_byte);
+@@ -2656,7 +2575,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte & ~mask_byte);
+@@ -2846,10 +2765,10 @@
+ 		if(BIT_5(word2))
+ 			width = REG_D[width&7];
+ 
+-		offset &= 31;
++		/* the result counts from the whole offset, also one above 31 or below 0 */
+ 		width = ((width-1) & 31) + 1;
+ 
+-		data = ROL_32(data, offset);
++		data = ROL_32(data, offset & 31);
+ 		FLAG_N = NFLAG_32(data);
+ 		data >>= 32 - width;
+ 
+@@ -3011,10 +2930,9 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
+-			insert_byte = MASK_OUT_ABOVE_8(insert_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
++			insert_byte = MASK_OUT_ABOVE_8(insert_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+-			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, (data_byte & ~mask_byte) | insert_byte);
+ 		}
+ 		return;
+@@ -3104,7 +3022,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 			m68ki_write_8(ea+4, data_byte | mask_byte);
+@@ -3191,7 +3109,7 @@
+ 
+ 		if((width + offset) > 32)
+ 		{
+-			mask_byte = MASK_OUT_ABOVE_8(mask_base);
++			mask_byte = MASK_OUT_ABOVE_8(mask_base << (8 - offset));
+ 			data_byte = m68ki_read_8(ea+4);
+ 			FLAG_Z |= (data_byte & mask_byte);
+ 		}
+@@ -3404,7 +3322,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_8(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_8(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_8(res);
+ 		FLAG_V = VFLAG_SUB_8(*compare, dest, res);
+@@ -3433,7 +3351,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - MASK_OUT_ABOVE_16(*compare);
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res);
+ 		FLAG_V = VFLAG_SUB_16(*compare, dest, res);
+@@ -3462,7 +3380,7 @@
+ 		uint* compare = &REG_D[word2 & 7];
+ 		uint res = dest - *compare;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res);
+ 		FLAG_V = VFLAG_SUB_32(*compare, dest, res);
+@@ -3495,7 +3413,7 @@
+ 		uint dest2 = m68ki_read_16(ea2);
+ 		uint res2;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_16(res1);
+ 		FLAG_Z = MASK_OUT_ABOVE_16(res1);
+ 		FLAG_V = VFLAG_SUB_16(*compare1, dest1, res1);
+@@ -3513,13 +3431,14 @@
+ 			if(COND_EQ())
+ 			{
+ 				USE_CYCLES(3);
+-				m68ki_write_16(ea1, REG_D[(word2 >> 22) & 7]);
+ 				m68ki_write_16(ea2, REG_D[(word2 >> 6) & 7]);
++				m68ki_write_16(ea1, REG_D[(word2 >> 22) & 7]);
+ 				return;
+ 			}
+ 		}
+-		*compare1 = BIT_1F(word2) ? (uint)MAKE_INT_16(dest1) : MASK_OUT_BELOW_16(*compare1) | dest1;
+-		*compare2 = BIT_F(word2) ? (uint)MAKE_INT_16(dest2) : MASK_OUT_BELOW_16(*compare2) | dest2;
++		/* the same register twice: it takes the first operand */
++		*compare2 = MASK_OUT_BELOW_16(*compare2) | dest2;
++		*compare1 = MASK_OUT_BELOW_16(*compare1) | dest1;
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3540,7 +3459,7 @@
+ 		uint dest2 = m68ki_read_32(ea2);
+ 		uint res2;
+ 
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		FLAG_N = NFLAG_32(res1);
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res1);
+ 		FLAG_V = VFLAG_SUB_32(*compare1, dest1, res1);
+@@ -3558,13 +3477,14 @@
+ 			if(COND_EQ())
+ 			{
+ 				USE_CYCLES(3);
+-				m68ki_write_32(ea1, REG_D[(word2 >> 22) & 7]);
+ 				m68ki_write_32(ea2, REG_D[(word2 >> 6) & 7]);
++				m68ki_write_32(ea1, REG_D[(word2 >> 22) & 7]);
+ 				return;
+ 			}
+ 		}
+-		*compare1 = dest1;
++		/* the same register twice: it takes the first operand */
+ 		*compare2 = dest2;
++		*compare1 = dest1;
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3573,37 +3493,19 @@
+ 
+ M68KMAKE_OP(chk, 16, ., d)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(DY);
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(DY << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+ M68KMAKE_OP(chk, 16, ., .)
+ {
+-	sint src = MAKE_INT_16(DX);
+-	sint bound = MAKE_INT_16(M68KMAKE_GET_OPER_AY_16);
++	sint src = MAKE_INT_32(DX << 16);
++	sint bound = MAKE_INT_32(M68KMAKE_GET_OPER_AY_16 << 16);
+ 
+-	FLAG_Z = ZFLAG_16(src); /* Undocumented */
+-	FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-	FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-	if(src >= 0 && src <= bound)
+-	{
+-		return;
+-	}
+-	FLAG_N = (src < 0)<<7;
+-	m68ki_exception_trap(EXCEPTION_CHK);
++	m68ki_chk(src, bound);
+ }
+ 
+ 
+@@ -3614,16 +3516,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(DY);
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3637,16 +3530,7 @@
+ 		sint src = MAKE_INT_32(DX);
+ 		sint bound = MAKE_INT_32(M68KMAKE_GET_OPER_AY_32);
+ 
+-		FLAG_Z = ZFLAG_32(src); /* Undocumented */
+-		FLAG_V = VFLAG_CLEAR;   /* Undocumented */
+-		FLAG_C = CFLAG_CLEAR;   /* Undocumented */
+-
+-		if(src >= 0 && src <= bound)
+-		{
+-			return;
+-		}
+-		FLAG_N = (src < 0)<<7;
+-		m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk(src, bound);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3658,24 +3542,13 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_PCDI_8();
+-		sint lower_bound = m68ki_read_pcrel_8(ea);
+-		sint upper_bound = m68ki_read_pcrel_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea + 1));
+ 
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+-
+-      
+ 	m68ki_exception_illegal();
+ }
+ 
+@@ -3685,21 +3558,12 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = EA_PCIX_8();
+-		sint lower_bound = m68ki_read_pcrel_8(ea);
+-		sint upper_bound = m68ki_read_pcrel_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||, faster operation short circuits
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_pcrel_8(ea + 1));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+-
+ 	}
+ 	m68ki_exception_illegal();
+ }
+@@ -3710,20 +3574,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xff;
+ 		uint ea = M68KMAKE_GET_EA_AY_8;
+-		sint lower_bound = (int8)m68ki_read_8(ea);
+-		sint upper_bound = (int8)m68ki_read_8(ea + 1);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int8)compare;
+-      
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_8(m68ki_read_8(ea));
++		sint upper_bound = MAKE_INT_8(m68ki_read_8(ea + 1));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_8(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3735,19 +3590,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_PCDI_16();
+-		sint lower_bound = (int16)m68ki_read_pcrel_16(ea);
+-		sint upper_bound = (int16)m68ki_read_pcrel_16(ea + 2);
++		sint lower_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea + 2));
+ 
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3759,19 +3606,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = EA_PCIX_16();
+-		sint lower_bound = (int16)m68ki_read_pcrel_16(ea);
+-		sint upper_bound = (int16)m68ki_read_pcrel_16(ea + 2);
+-
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
++		sint lower_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_pcrel_16(ea + 2));
+ 
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3783,19 +3622,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15]&0xffff;
+ 		uint ea = M68KMAKE_GET_EA_AY_16;
+-		sint lower_bound = (int16)m68ki_read_16(ea);
+-		sint upper_bound = (int16)m68ki_read_16(ea + 2);
++		sint lower_bound = MAKE_INT_16(m68ki_read_16(ea));
++		sint upper_bound = MAKE_INT_16(m68ki_read_16(ea + 2));
+ 
+-		if(!BIT_F(word2))
+-			compare = (int32)(int16)compare;
+- 		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, BIT_F(word2) ? MAKE_INT_32(REG_DA[(word2 >> 12) & 15]) : MAKE_INT_16(REG_DA[(word2 >> 12) & 15]));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3807,17 +3638,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_PCDI_32();
+-		sint lower_bound = m68ki_read_pcrel_32(ea);
+-		sint upper_bound = m68ki_read_pcrel_32(ea + 4);
++		sint lower_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea + 4));
+ 
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
+-
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3829,17 +3654,11 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint word2 = OPER_I_16();
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = EA_PCIX_32();
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
+-
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_pcrel_32(ea + 4));
+ 
+-    FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -3849,20 +3668,13 @@
+ M68KMAKE_OP(chk2cmp2, 32, ., .)
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{   
++	{
+ 		uint word2 = OPER_I_16();
+-		// JFF changed the logic. chk2/cmp2 uses signed values, not unsigned
+-		sint compare = REG_DA[(word2 >> 12) & 15];
+ 		uint ea = M68KMAKE_GET_EA_AY_32;
+-		sint lower_bound = m68ki_read_32(ea);
+-		sint upper_bound = m68ki_read_32(ea + 4);
+-
+-		FLAG_Z = !((upper_bound==compare) || (lower_bound==compare));  // JFF: | => ||
++		sint lower_bound = MAKE_INT_32(m68ki_read_32(ea));
++		sint upper_bound = MAKE_INT_32(m68ki_read_32(ea + 4));
+ 
+-        FLAG_C = (lower_bound <= upper_bound ? compare < lower_bound || compare > upper_bound : compare > upper_bound || compare < lower_bound) << 8;
+-    
+-		if(COND_CS() && BIT_B(word2))
+-				m68ki_exception_trap(EXCEPTION_CHK);
++		m68ki_chk2_cmp2(word2, lower_bound, upper_bound, REG_DA[(word2 >> 12) & 15]);
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -4382,69 +4194,36 @@
+ }
+ 
+ 
++/* The coprocessor instructions: no coprocessor answers, so the 68020 takes
++ * the F-line exception (they did nothing, and their extension words ran as
++ * instructions). cpSAVE and cpRESTORE: m68ki_exception_1111()
++ */
+ M68KMAKE_OP(cpbcc, 32, ., .)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ M68KMAKE_OP(cpdbcc, 32, ., .)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ M68KMAKE_OP(cpgen, 32, ., .)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ M68KMAKE_OP(cpscc, 32, ., .)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+ 
+ M68KMAKE_OP(cptrapcc, 32, ., .)
+ {
+-	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+-	{
+-		M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: called unimplemented instruction %04x (%s)\n",
+-					 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PC - 2), REG_IR,
+-					 m68k_disassemble_quick(ADDRESS_68K(REG_PC - 2))));
+-        // JFF: unsupported, but at least if the trap doesn't occur, app should still work, so at least PC increase is correct
+-        REG_PC += 4;  
+-		return;
+-	}
+ 	m68ki_exception_1111();
+ }
+ 
+@@ -4512,11 +4291,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -4532,9 +4307,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -4551,11 +4327,7 @@
+ 		M68K_DIVS_TIME(MAKE_INT_32(*r_dst), src);
+ 		if((uint32)*r_dst == 0x80000000 && src == -1)
+ 		{
+-			FLAG_Z = 0;
+-			FLAG_N = NFLAG_CLEAR;
+-			FLAG_V = VFLAG_CLEAR;
+-			FLAG_C = CFLAG_CLEAR;
+-			*r_dst = 0;
++			m68ki_divs_overflow(0x80000000);
+ 			return;
+ 		}
+ 
+@@ -4571,9 +4343,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divs_overflow(quotient);
+ 		return;
+ 	}
++	m68ki_divs_by_zero();
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -4598,9 +4371,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -4625,9 +4399,10 @@
+ 			*r_dst = MASK_OUT_ABOVE_32(MASK_OUT_ABOVE_16(quotient) | (remainder << 16));
+ 			return;
+ 		}
+-		FLAG_V = VFLAG_SET;
++		m68ki_divu_overflow(*r_dst);
+ 		return;
+ 	}
++	m68ki_divu_by_zero(*r_dst);
+ 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ }
+ 
+@@ -4654,11 +4429,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -4667,7 +4447,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -4678,13 +4458,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -4697,6 +4482,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -4865,11 +4651,16 @@
+ 
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
++					if(dividend == ((uint64)1 << 63) && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
+ 					quotient  = (uint64)((sint64)dividend / (sint64)((sint32)divisor));
+ 					remainder = (uint64)((sint64)dividend % (sint64)((sint32)divisor));
+ 					if((sint64)quotient != (sint64)((sint32)quotient))
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 				}
+@@ -4878,7 +4669,7 @@
+ 					quotient = dividend / divisor;
+ 					if(quotient > 0xffffffff)
+ 					{
+-						FLAG_V = VFLAG_SET;
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
+ 						return;
+ 					}
+ 					remainder = dividend % divisor;
+@@ -4889,13 +4680,18 @@
+ 				dividend = REG_D[(word2 >> 12) & 7];
+ 				if(BIT_B(word2))	   /* signed */
+ 				{
+-					quotient  = (uint64)((sint64)((sint32)dividend) / (sint64)((sint32)divisor));
+-					remainder = (uint64)((sint64)((sint32)dividend) % (sint64)((sint32)divisor));
++					if((uint)dividend == 0x80000000 && (uint)divisor == 0xffffffff)
++					{
++						m68ki_divl_overflow(word2, dividend >> 32, dividend, divisor);
++						return;
++					}
++					quotient  = (uint)((sint32)dividend / (sint32)divisor);
++					remainder = (uint)((sint32)dividend % (sint32)divisor);
+ 				}
+ 				else					/* unsigned */
+ 				{
+-					quotient = dividend / divisor;
+-					remainder = dividend % divisor;
++					quotient = (uint)dividend / (uint)divisor;
++					remainder = (uint)dividend % (uint)divisor;
+ 				}
+ 			}
+ 
+@@ -4908,6 +4704,7 @@
+ 			FLAG_C = CFLAG_CLEAR;
+ 			return;
+ 		}
++		m68ki_divl_zero_flags(word2);
+ 		m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
+ 		return;
+ 	}
+@@ -5209,6 +5006,7 @@
+ 
+ M68KMAKE_OP(eori, 16, toc, .)
+ {
++	m68ki_trace_t0_ccr();			   /* auto-disable (see m68kcpu.h) */
+ 	m68ki_set_ccr(m68ki_get_ccr() ^ OPER_I_8());
+ }
+ 
+@@ -5331,8 +5129,10 @@
+ 
+ M68KMAKE_OP(link, 16, ., a7)
+ {
+-	REG_A[7] -= 4;
+-	m68ki_write_32(REG_A[7], REG_A[7]);
++	/* (A7 as it was goes on the stack; the 68040 alone has it less 4) */
++	uint a7 = REG_A[7];
++
++	m68ki_push_32(a7);
+ 	REG_A[7] = MASK_OUT_ABOVE_32(REG_A[7] + MAKE_INT_16(OPER_I_16()));
+ }
+ 
+@@ -5351,8 +5151,9 @@
+ {
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+-		REG_A[7] -= 4;
+-		m68ki_write_32(REG_A[7], REG_A[7]);
++		uint a7 = REG_A[7];
++
++		m68ki_push_32(a7);
+ 		REG_A[7] = MASK_OUT_ABOVE_32(REG_A[7] + OPER_I_32());
+ 		return;
+ 	}
+@@ -6797,6 +6598,7 @@
+ {
+ 	if(FLAG_S)
+ 	{
++		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
+ 		m68ki_set_sr(DY);
+ 		return;
+ 	}
+@@ -6832,7 +6634,7 @@
+ {
+ 	if(FLAG_S)
+ 	{
+-		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++		m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 		REG_USP = AY;
+ 		return;
+ 	}
+@@ -6848,7 +6650,7 @@
+ 		{
+ 			uint word2 = OPER_I_16();
+ 
+-			m68ki_trace_t0();		   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();		   /* auto-disable (see m68kcpu.h) */
+ 			switch (word2 & 0xfff)
+ 			{
+ 			case 0x000:			   /* SFC */
+@@ -6860,7 +6662,8 @@
+ 			case 0x002:			   /* CACR */
+ 				if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 				{
+-					REG_DA[(word2 >> 12) & 15] = REG_CACR;
++					/* (the 68020's two clear bits read as 0) */
++					REG_DA[(word2 >> 12) & 15] = CPU_TYPE_IS_030_PLUS(CPU_TYPE) ? REG_CACR : REG_CACR & 3;
+ 					return;
+ 				}
+ 				return;
+@@ -6978,7 +6781,7 @@
+ 		{
+ 			uint word2 = OPER_I_16();
+ 
+-			m68ki_trace_t0();		   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();		   /* auto-disable (see m68kcpu.h) */
+ 			switch (word2 & 0xfff)
+ 			{
+ 			case 0x000:			   /* SFC */
+@@ -7132,6 +6935,11 @@
+ 	uint ea = AY;
+ 	uint count = 0;
+ 
++	/* The 68020 and up store the address register itself less the size of
++	 * one transfer (the 68000 and 68010 as it was) */
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++		AY = ea - 2;
++
+ 	for(; i < 16; i++)
+ 		if(register_list & (1 << i))
+ 		{
+@@ -7171,6 +6979,9 @@
+ 	uint ea = AY;
+ 	uint count = 0;
+ 
++	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
++		AY = ea - 4;
++
+ 	for(; i < 16; i++)
+ 		if(register_list & (1 << i))
+ 		{
+@@ -7407,7 +7218,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = M68KMAKE_GET_EA_AY_8;
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_8_fc(ea, REG_DFC, MASK_OUT_ABOVE_8(REG_DA[(word2 >> 12) & 15]));
+@@ -7442,7 +7253,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = M68KMAKE_GET_EA_AY_16;
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_16_fc(ea, REG_DFC, MASK_OUT_ABOVE_16(REG_DA[(word2 >> 12) & 15]));
+@@ -7477,7 +7288,7 @@
+ 			uint word2 = OPER_I_16();
+ 			uint ea = M68KMAKE_GET_EA_AY_32;
+ 
+-			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
++			m68ki_trace_t0_040();			   /* auto-disable (see m68kcpu.h) */
+ 			if(BIT_B(word2))		   /* Register to memory */
+ 			{
+ 				m68ki_write_32_fc(ea, REG_DFC, REG_DA[(word2 >> 12) & 15]);
+@@ -7652,8 +7463,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -7669,8 +7480,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -7776,8 +7587,8 @@
+ 			FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 			FLAG_N = NFLAG_64(res);
+ 			FLAG_V = VFLAG_CLEAR;
+-			REG_D[word2 & 7] = (res >> 32);
+ 			REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++			REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 			return;
+ 		}
+ 
+@@ -7793,8 +7604,8 @@
+ 		FLAG_Z = MASK_OUT_ABOVE_32(res) | (res>>32);
+ 		FLAG_N = NFLAG_64(res);
+ 		FLAG_V = VFLAG_CLEAR;
+-		REG_D[word2 & 7] = (res >> 32);
+ 		REG_D[(word2 >> 12) & 7] = MASK_OUT_ABOVE_32(res);
++		REG_D[word2 & 7] = (res >> 32);	/* (Dh = Dl: the high half stays) */
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -7876,66 +7687,16 @@
+ M68KMAKE_OP(nbcd, 8, ., d)
+ {
+ 	uint* r_dst = &DY;
+-	uint dst = *r_dst;
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+-
+-		*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
+ 
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	*r_dst = MASK_OUT_BELOW_8(*r_dst) | m68ki_sbcd(*r_dst, 0);
+ }
+ 
+ 
+ M68KMAKE_OP(nbcd, 8, ., .)
+ {
+ 	uint ea = M68KMAKE_GET_EA_AY_8;
+-	uint dst = m68ki_read_8(ea);
+-	uint res = MASK_OUT_ABOVE_8(0x9a - dst - XFLAG_AS_1());
+-
+-	if(res != 0x9a)
+-	{
+-		FLAG_V = ~res; /* Undefined V behavior */
+-
+-		if((res & 0x0f) == 0xa)
+-			res = (res & 0xf0) + 0x10;
+-
+-		res = MASK_OUT_ABOVE_8(res);
+-
+-		FLAG_V &= res; /* Undefined V behavior part II */
+ 
+-		m68ki_write_8(ea, MASK_OUT_ABOVE_8(res));
+-
+-		FLAG_Z |= res;
+-		FLAG_C = CFLAG_SET;
+-		FLAG_X = XFLAG_SET;
+-	}
+-	else
+-	{
+-		FLAG_V = VFLAG_CLEAR;
+-		FLAG_C = CFLAG_CLEAR;
+-		FLAG_X = XFLAG_CLEAR;
+-	}
+-	FLAG_N = NFLAG_8(res);	/* Undefined N behavior */
++	m68ki_write_8(ea, m68ki_sbcd(m68ki_read_8(ea), 0));
+ }
+ 
+ 
+@@ -8127,7 +7888,7 @@
+ 
+ M68KMAKE_OP(nop, 0, ., .)
+ {
+-	m68ki_trace_t0();				   /* auto-disable (see m68kcpu.h) */
++	m68ki_trace_t0_040();				   /* auto-disable (see m68kcpu.h) */
+ }
+ 
+ 
+@@ -8401,6 +8162,7 @@
+ 
+ M68KMAKE_OP(ori, 16, toc, .)
+ {
++	m68ki_trace_t0_ccr();			   /* auto-disable (see m68kcpu.h) */
+ 	m68ki_set_ccr(m68ki_get_ccr() | OPER_I_8());
+ }
+ 
+@@ -8438,10 +8200,10 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		/* Note: AX and AY are reversed in Motorola's docs */
+-		uint ea_src = EA_AY_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_AY_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint ea_src = EA_AY_PD_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_A7_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -8456,9 +8218,9 @@
+ 	{
+ 		/* Note: AX and AY are reversed in Motorola's docs */
+ 		uint ea_src = EA_A7_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_A7_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_AX_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -8472,9 +8234,9 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		uint ea_src = EA_A7_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_A7_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_A7_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -8488,10 +8250,10 @@
+ 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+ 	{
+ 		/* Note: AX and AY are reversed in Motorola's docs */
+-		uint ea_src = EA_AY_PD_8();
+-		uint src = m68ki_read_8(ea_src);
+-		ea_src = EA_AY_PD_8();
+-		src = ((src << 8) | m68ki_read_8(ea_src)) + OPER_I_16();
++		uint ea_src = EA_AY_PD_16();
++		uint src = m68ki_read_16(ea_src);
++
++		src += OPER_I_16();
+ 
+ 		m68ki_write_8(EA_AX_PD_8(), ((src >> 4) & 0x00f0) | (src & 0x000f));
+ 		return;
+@@ -9431,8 +9193,21 @@
+ 				CPU_INSTR_MODE = INSTRUCTION_YES;
+ 				CPU_RUN_MODE = RUN_MODE_NORMAL;
+ 				return;
++			case 9:  /* Coprocessor mid-instruction (10 words) */
++			case 10: /* Short bus fault (16 words) */
++			case 11: /* Long bus fault, address error (46 words) */
++				/* (the 68020's and 68030's; on from the PC, no cycle run again) */
++				if(CPU_TYPE_IS_040_PLUS(CPU_TYPE))
++					break;
++				new_sr = m68ki_pull_16();
++				new_pc = m68ki_pull_32();
++				REG_SP = MASK_OUT_ABOVE_32(REG_SP + (format_word == 9 ? 14 : format_word == 10 ? 26 : 86));
++				m68ki_jump(new_pc);
++				m68ki_set_sr(new_sr);
++				CPU_INSTR_MODE = INSTRUCTION_YES;
++				CPU_RUN_MODE = RUN_MODE_NORMAL;
++				return;
+ 		}
+-		/* Not handling long or short bus fault */
+ 		CPU_INSTR_MODE = INSTRUCTION_YES;
+ 		CPU_RUN_MODE = RUN_MODE_NORMAL;
+ 		m68ki_exception_format_error();
+@@ -9474,26 +9249,8 @@
+ M68KMAKE_OP(sbcd, 8, rr, .)
+ {
+ 	uint* r_dst = &DX;
+-	uint src = DY;
+-	uint dst = *r_dst;
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+ 
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
++	*r_dst = MASK_OUT_BELOW_8(*r_dst) | m68ki_sbcd(DY, *r_dst);
+ }
+ 
+ 
+@@ -9502,24 +9259,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+ 
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -9528,24 +9269,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+ 
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -9554,24 +9279,8 @@
+ 	uint src = OPER_A7_PD_8();
+ 	uint ea  = EA_A7_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+ 
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+-
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -9580,24 +9289,8 @@
+ 	uint src = OPER_AY_PD_8();
+ 	uint ea  = EA_AX_PD_8();
+ 	uint dst = m68ki_read_8(ea);
+-	uint res = LOW_NIBBLE(dst) - LOW_NIBBLE(src) - XFLAG_AS_1();
+-
+-	FLAG_V = ~res; /* Undefined V behavior */
+-
+-	if(res > 9)
+-		res -= 6;
+-	res += HIGH_NIBBLE(dst) - HIGH_NIBBLE(src);
+-	FLAG_X = FLAG_C = (res > 0x99) << 8;
+-	if(FLAG_C)
+-		res += 0xa0;
+ 
+-	res = MASK_OUT_ABOVE_8(res);
+-
+-	FLAG_V &= res; /* Undefined V behavior part II */
+-	FLAG_N = NFLAG_8(res); /* Undefined N behavior */
+-	FLAG_Z |= res;
+-
+-	m68ki_write_8(ea, res);
++	m68ki_write_8(ea, m68ki_sbcd(src, dst));
+ }
+ 
+ 
+@@ -10698,9 +10391,11 @@
+ M68KMAKE_OP(unlk, 32, ., .)
+ {
+ 	uint* r_dst = &AY;
++	uint new_sp = *r_dst;
+ 
+-	REG_A[7] = *r_dst;
+-	*r_dst = m68ki_pull_32();
++	/* (A7 after the read: an address error leaves it as it was) */
++	*r_dst = m68ki_read_32(new_sp);
++	REG_A[7] = MASK_OUT_ABOVE_32(new_sp + 4);
+ }
+ 
+ 
+@@ -10729,9 +10424,7 @@
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+ 		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10747,10 +10440,8 @@
+ 		uint ea_dst;
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		ea_dst = EA_AX_PD_16();
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10766,9 +10457,7 @@
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+ 		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_A7_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
+@@ -10784,10 +10473,8 @@
+ 		uint ea_dst;
+ 
+ 		src = (((src << 4) & 0x0f00) | (src & 0x000f)) + OPER_I_16();
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, (src >> 8) & 0xff);
+-		ea_dst = EA_AX_PD_8();
+-		m68ki_write_8(ea_dst, src & 0xff);
++		ea_dst = EA_AX_PD_16();
++		m68ki_write_16(ea_dst, MASK_OUT_ABOVE_16(src));
+ 		return;
+ 	}
+ 	m68ki_exception_illegal();
