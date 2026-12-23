@@ -4,6 +4,26 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.16.4
+
+Version 0.16.4 repairs the picture in some A500 demos and makes both
+processors agree with WinUAE's CPU tester.
+
+- The objects in Mental Hangover (A500) had black lines through them, and
+  single frames of seven other demos had one too: a program that waits for
+  the blitter could lose a line of the picture (patch 65).
+- One picture in Arte (A500) was one line too high. This fault was new in
+  0.16.3 (patch 64).
+- WinUAE's CPU tester runs each instruction with many values and compares
+  the result with UAE's, which follows measurements on real chips. The
+  68000 gave another result in 7767 of 976130 cases and the 68EC020 in
+  29237 of 1349344. Both now give none, the translated code too (patch
+  66). The faults were in the bit field instructions on memory, PACK,
+  UNPK, CHK2, CAS2, the long multiply, MOVEM and LINK with their own
+  register, decimal arithmetic, $80000000 divided by -1, and the flags
+  after a division that fails and after CHK. We know no program that
+  showed them.
+
 ## 0.16.3
 
 Version 0.16.3 makes the A1200 faster where a program has much code in
