@@ -68,6 +68,8 @@ hard disk with WHDLoad):
 | Arte, 25 to 65 seconds after the start | 78 to 93 % | 95 to 100 % | about 10 |
 | Arte, the part from 195 seconds | 68 to 75 % | 100 % | about 9 |
 | the same, with patch 60 | 82 to 88 % | | |
+| Mesh (from its `.adf`), the heavy part, 0.16.2 | 81 to 97 % | 93 to 99 % | 2 to 6 |
+| the same, 0.16.3 | 97 to 100 % (92 % at the least) | 89 to 93 % | 3 to 6 |
 
 - Before patch 59 the race's sound had gaps (about 230 short periods
   every 5 seconds). The 68EC020's translator works there as it should:
@@ -87,7 +89,15 @@ hard disk with WHDLoad):
   went to looking for translated code at each of them, in PSRAM; patch 60
   answers that from a table in internal RAM. (Debug builds, three
   unattended runs of 9330 frames.) Why the part from 25 to 65 seconds runs
-  at about 80 % is not known yet.
+  at about 80 % is not known yet. From its floppy (0.16.3, 11500 frames)
+  Arte runs at 95.6 % on average, with 100 % in most parts, 68 to 90 % in
+  that part (66 to 101 seconds after the start) and 93 % at the least in
+  the last one.
+- Mesh has much hot code: 180 KB of 68k code, 10 MB translated. Up to
+  0.16.2 the 2 MB for translated code filled every 2.7 seconds, and the
+  sound had gaps through the whole demo. With up to 6 MB (patch 62) most
+  5-second periods have none. The short dips left are where all of it is
+  translated again.
 - Not measured on the badge yet: Nexus 7 and other AGA demos. On the PC
   Nexus 7, Desert Dream, Enigma, Mental Hangover and State of the Art run
   12000 frames from the hard disk. Nexus 7 takes about a third of Arte's

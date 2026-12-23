@@ -1,8 +1,8 @@
 # (fix) the translator: a flush while a block is translated (the arena was full) forgets the exit it came from: a link or a target kept in its old place could overwrite the new code
 diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/jit.c
---- a/esp32ami/components/amiga/jit.c	2026-12-23 17:41:19.615836448 +0100
-+++ b/esp32ami/components/amiga/jit.c	2026-12-23 17:47:13.927243540 +0100
-@@ -1021,8 +1021,15 @@
+--- a/esp32ami/components/amiga/jit.c	2026-12-23 18:20:52.521978465 +0100
++++ b/esp32ami/components/amiga/jit.c	2026-12-23 18:20:52.522289209 +0100
+@@ -1032,8 +1032,15 @@
  #endif
                         ) && ++s_heat[hash(a)] >= jit_hot) {
                  s_heat[hash(a)] = 0;
