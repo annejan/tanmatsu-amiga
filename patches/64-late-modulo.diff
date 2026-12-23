@@ -1,0 +1,89 @@
+# (fix) display: a modulo the copper writes late in a line counts from the next line
+diff -ruN -x .git a/esp32ami/components/amiga/amiga_internal.h b/esp32ami/components/amiga/amiga_internal.h
+--- a/esp32ami/components/amiga/amiga_internal.h	2026-12-23 17:04:51.764248847 +0100
++++ b/esp32ami/components/amiga/amiga_internal.h	2026-12-23 19:15:58.364336361 +0100
+@@ -369,6 +369,7 @@
+ void display_write(uint32_t reg, uint16_t value, int at);
+ void display_line_start(void);
+ int display_fetch_at(void);
++int display_copper_slot(int at);
+ int display_dma_slots(void);        /* the bus slots this line's bitplanes and sprites take */
+ void display_fetch(void);
+ void display_line_end(void);
+diff -ruN -x .git a/esp32ami/components/amiga/copper.c b/esp32ami/components/amiga/copper.c
+--- a/esp32ami/components/amiga/copper.c	2026-12-23 17:04:51.764318318 +0100
++++ b/esp32ami/components/amiga/copper.c	2026-12-23 19:15:58.364441148 +0100
+@@ -13,6 +13,10 @@
+ 
+ copper_t cop;
+ 
++/* How far the copper is behind cop.at: the slots the bitplanes took since
++ * its last WAIT. Only write_mod() counts it so far (not in the states) */
++static int s_late;
++
+ bool copper_enabled(void)
+ {
+     return (ami.dmacon & (DMA_EN | DMA_COP)) == (DMA_EN | DMA_COP);
+@@ -38,6 +42,7 @@
+         cop.state = COP_RELOAD;
+     }
+     cop.at = 0;
++    s_late = 0;
+ }
+ 
+ static void jump(int n, int at, bool copper)
+@@ -228,9 +233,11 @@
+                 return;
+             }
+             take_slots(cop.at);
++            int late = display_copper_slot(display_copper_slot(cop.at + s_late) + 4);
++            s_late = late - when;
+             cop.pc += 4;
+             cop.at += 8;
+-            custom_write(reg, ir2, when, true);
++            custom_write(reg, ir2, reg == 0x108 || reg == 0x10A ? late : when, true);
+             continue;
+         }
+         take_slots(cop.at);
+@@ -249,6 +256,7 @@
+         cop.ir1 = ir1;
+         cop.ir2 = ir2;
+         cop.at = wait_until(ir1, ir2, t);
++        s_late = t + s_late > cop.at ? t + s_late - cop.at : 0;
+         cop.state = cop.at == NEVER ? COP_STOPPED : COP_WAIT;
+     }
+ }
+diff -ruN -x .git a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c	2026-12-23 17:05:03.814290638 +0100
++++ b/esp32ami/components/amiga/display.c	2026-12-23 19:15:58.364581923 +0100
+@@ -707,6 +707,30 @@
+     s.mod[i] = v;
+ }
+ 
++/* The first of the copper's (even) slots from `at` on that this line's
++ * bitplanes leave free: lores planes 5 and 6, hires planes 3 and 4 and
++ * super-hires plane 2 take some (display_fetch()); 68000 machines
++ */
++int display_copper_slot(int at)
++{
++    if (!s.fetched || ami.aga) {
++        return at;
++    }
++    bool shres = s.con0 & BPLCON0_SHRES, hires = !shres && (s.con0 & BPLCON0_HIRES);
++    int from = ami.line_start + 2 * (s_fetch_start & ~1);
++    int to = from + 16 * (s.words / (shres ? 4 : hires ? 2 : 1));
++    for (; at >= from && at < to; at += 4) {
++        int pos = ((at - from) >> 1) & 6;
++        bool taken = shres ? s.planes >= 2
++                     : hires ? ((pos & 2) ? s.planes >= 3 : s.planes >= 4)
++                             : (pos == 6 ? s.planes >= 5 : pos == 2 && s.planes >= 6);
++        if (!taken) {
++            break;
++        }
++    }
++    return at;
++}
++
+ /* A colour's value after a write of v (AGA: LOCT writes the low nibbles,
+  * otherwise both)
+  */
