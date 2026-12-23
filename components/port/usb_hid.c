@@ -37,7 +37,8 @@ static void usb_hid_task(void* arg) {
         vTaskDelete(NULL);
         return;
     }
-    ESP_LOGI(TAG, "USB HID host started");
+    ESP_LOGI(TAG, "USB HID host started, %u bytes of this task's stack never used",
+             (unsigned)uxTaskGetStackHighWaterMark(NULL));
     s_started = true;
     vTaskDelete(NULL);
 }

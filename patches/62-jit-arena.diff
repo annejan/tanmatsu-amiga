@@ -1,0 +1,351 @@
+# (tune) the translator's arena up to 6 MB, in regions of 2 MB with the shared routines in each: a program with much hot code (the Mesh demo) no longer fills it every few seconds
+diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
+--- a/esp32ami/components/amiga/floppy.c	2026-12-23 17:04:51.766526869 +0100
++++ b/esp32ami/components/amiga/floppy.c	2026-12-23 17:04:51.810966227 +0100
+@@ -801,6 +801,10 @@
+         uint8_t *copy = s_adz_writer ? ami_malloc_big(d->size) : NULL;
+         if (copy) {
+             memcpy(copy, d->data, d->size);
++            /* (the writer runs beside the machine and can't give the
++             * translated code's arena back: its room is made here, between
++             * two frames. The next arena leaves JIT_RESERVE_BIG) */
++            free(ami_malloc_big(d->size));
+             s_adz_writer(d->path, copy, d->size);
+         } else if (!amiga_adz_write(d->path, d->data, d->size)) {
+             AMI_LOGW("%s: cannot write it", d->path);
+@@ -1012,7 +1016,7 @@
+ static bool adz_deflate(const uint8_t *data, uint32_t size, adz_out_t *o)
+ {
+ #ifdef ESP_PLATFORM
+-    tdefl_compressor *c = ami_malloc_big(sizeof(tdefl_compressor));
++    tdefl_compressor *c = ami_malloc(sizeof(tdefl_compressor));
+     if (!c) {
+         return false;
+     }
+@@ -1052,7 +1056,7 @@
+     fseek(f, 0, SEEK_END);
+     long len = ftell(f);
+     fseek(f, 0, SEEK_SET);
+-    uint8_t *old = len > 0 && len <= EXT_MAX ? ami_malloc_big((size_t)len) : NULL;
++    uint8_t *old = len > 0 && len <= EXT_MAX ? ami_malloc((size_t)len) : NULL;
+     bool ok = old && fread(old, 1, (size_t)len, f) == (size_t)len;
+     fclose(f);
+     ok = ok && dms_pack(old, (uint32_t)len, image, size, out);
+diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/jit.c
+--- a/esp32ami/components/amiga/jit.c	2026-12-23 17:04:51.770359321 +0100
++++ b/esp32ami/components/amiga/jit.c	2026-12-23 18:20:52.521978465 +0100
+@@ -19,11 +19,19 @@
+ #define HASH_SIZE       JIT_HASH_SIZE
+ /* The arena: the shared routines (jit_rv.c) in its middle, in STUB_ROOM, so
+  * a jump (1 MB either way) reaches all of them from anywhere in it: 2 MB
+- * less that room at most. Smaller ones while PSRAM is short (ready()). */
++ * less that room at most. Where PSRAM has the room, up to JIT_REGIONS such
++ * regions side by side, each with its own routines in its middle: a
++ * program with much hot code (the Mesh demo: 180 KB of 68k code, 10 MB
++ * translated) filled 2 MB every 2.7 s, and translating it all again and
++ * interpreting it meanwhile took a third of the time. Smaller ones while
++ * PSRAM is short (ready()). */
+ #define STUB_ROOM       (4 * 1024)          /* (they take 1408 bytes) */
+-#define ARENA_MAX       (2 * 1024 * 1024 - STUB_ROOM)
++#define REGION          (2 * 1024 * 1024 - STUB_ROOM)
++#define ARENA_MAX       ((size_t)JIT_REGIONS * REGION)
+ #define ARENA_MIN       (256 * 1024)
+ #define JIT_RESERVE     (512 * 1024)        /* PSRAM left to the rest (uploads, RP9s, the setup screen) */
++#define JIT_RESERVE_BIG (1536 * 1024)       /* and by an arena of more than a region */
++#define BESIDE_MAX      (1u << 20)          /* writes beside code while a region fills: more, and it all goes */
+ #define BANKS           256                 /* 64 KB banks */
+ #define BANK_PAGES      (1u << (16 - JIT_PAGE_SHIFT))
+ 
+@@ -53,13 +61,15 @@
+ static jit_block_t ***s_dir;
+ static uint8_t *s_arena;
+ static size_t s_used, s_start;              /* (s_start: after the directory) */
+-static size_t s_mid, s_mid_end;             /* the shared routines: [s_mid, s_mid_end) */
++static unsigned s_nreg;                     /* the arena's regions, */
++static size_t s_rsize;                      /* their size (one region: the arena's), */
++static size_t s_mid[JIT_REGIONS], s_mid_end[JIT_REGIONS];   /* their shared routines: [s_mid, s_mid_end) */
+ #ifndef ESP_PLATFORM
+ static size_t s_size;
+ /* (AMI_JITSTAT) the arena's size, the shared routines' bytes in *routines */
+ size_t jit_arena_size(size_t *routines)
+ {
+-    *routines = s_mid_end - s_mid;
++    *routines = s_mid_end[0] - s_mid[0];
+     return s_size;
+ }
+ #endif
+@@ -303,15 +313,26 @@
+ #endif
+ }
+ 
+-/* The largest arena that leaves the rest JIT_RESERVE of PSRAM: 2 MB, else
+- * 1 MB, 512 KB, 256 KB (the host: 2 MB, or AMI_JITARENA's KB) */
++/* The largest arena that leaves the rest its reserve of PSRAM: 6 MB or 4 MB
++ * (regions of 2 MB; JIT_RESERVE_BIG left), 2 MB, else 1 MB, 512 KB, 256 KB
++ * (JIT_RESERVE left). An arena of more than a region also leaves one free
++ * block of jit_keep bytes: what the port may want later in one piece (the
++ * fast RAM of the next machine), which this arena would be in the way of.
++ * The host: 2 MB, or AMI_JITARENA's KB (above 2 MB:
++ * whole regions) */
++size_t jit_keep;
++
+ static uint8_t *arena_alloc(size_t *size)
+ {
+ #ifdef ESP_PLATFORM
+-    for (size_t n = ARENA_MAX; n >= ARENA_MIN; n = n == ARENA_MAX ? 1024 * 1024 : n / 2) {
+-        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= n + JIT_RESERVE &&
++    for (size_t n = ARENA_MAX; n >= ARENA_MIN; n = n > REGION ? n - REGION : n == REGION ? 1024 * 1024 : n / 2) {
++        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= n + (n > REGION ? JIT_RESERVE_BIG : JIT_RESERVE) &&
+             heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= n) {
+             uint8_t *a = heap_caps_aligned_alloc(128, n, MALLOC_CAP_SPIRAM);
++            if (a && n > REGION && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < jit_keep) {
++                free(a);
++                continue;
++            }
+             if (a) {
+                 *size = n;
+                 return a;
+@@ -321,8 +342,9 @@
+     return NULL;
+ #else
+     const char *kb = getenv("AMI_JITARENA");
+-    size_t n = kb ? (size_t)strtoul(kb, NULL, 0) * 1024 : ARENA_MAX;
++    size_t n = kb ? (size_t)strtoul(kb, NULL, 0) * 1024 : REGION;
+     n = n > ARENA_MAX ? ARENA_MAX : n < ARENA_MIN ? ARENA_MIN : n;
++    n = n > REGION ? n / REGION * REGION : n;
+     uint8_t *a = malloc(n);
+     if (a) {
+         rvsim_arena(a, n);
+@@ -358,27 +380,35 @@
+         s_res = (jit_res_t *)(s_arena + BANKS * sizeof(*s_dir));
+         memset(s_res, 0, RES_SLOTS * sizeof(*s_res));
+         s_start = (BANKS * sizeof(*s_dir) + RES_SLOTS * sizeof(*s_res) + 15) & ~(size_t)15;
+-        s_mid = ((s_size - STUB_ROOM) / 2) & ~(size_t)127;
+-        uint8_t *at = s_arena + s_mid;
+-        if (!jit_rv_stubs(&at, s_arena + s_mid + STUB_ROOM)) {
++        s_nreg = s_size > REGION ? (unsigned)(s_size / REGION) : 1;
++        s_rsize = s_nreg > 1 ? REGION : s_size;
++        jit_rv_regions(s_arena, s_nreg > 1 ? REGION : 0);
++        for (unsigned r = 0; r < s_nreg; r++) {
++            s_mid[r] = r * s_rsize + (((s_rsize - STUB_ROOM) / 2) & ~(size_t)127);
++            uint8_t *at = s_arena + s_mid[r];
++            if (!jit_rv_stubs(&at, s_arena + s_mid[r] + STUB_ROOM)) {
+ #ifndef ESP_PLATFORM
+-            fprintf(stderr, "jit: the shared routines didn't fit\n");
++                fprintf(stderr, "jit: the shared routines didn't fit\n");
+ #endif
+-            arena_free();
+-            s_retry = ~0u;
+-            return false;
++                arena_free();
++                s_retry = ~0u;
++                return false;
++            }
++            s_mid_end[r] = (size_t)(((uintptr_t)at - (uintptr_t)s_arena + 127) & ~(uintptr_t)127);
++            sync_code(s_arena + s_mid[r], s_mid_end[r] - s_mid[r]);
+         }
+-        s_mid_end = (size_t)(((uintptr_t)at - (uintptr_t)s_arena + 127) & ~(uintptr_t)127);
+         s_used = s_start;
+-        sync_code(s_arena + s_mid, s_mid_end - s_mid);
+     }
+     return true;
+ }
+ 
+ 
++static uint32_t s_beside;                   /* the CPU's writes beside code in its pages (next_piece()) */
++
+ static void flush_now(void)
+ {
+     STAT(flushes)++;
++    s_beside = 0;
+     memset(s_hash, 0, sizeof(s_hash));
+     memset(jit_loud, 0, sizeof(jit_loud));
+     if (s_dir) {
+@@ -667,6 +697,7 @@
+             }
+         }
+         if (w > last) {
++            s_beside++;
+             return;                         /* (beside the page's code) */
+         }
+     }
+@@ -695,20 +726,55 @@
+ #endif
+ }
+ 
++/* The arena's room is in pieces: each region's part before its shared
++ * routines and its part after them (a block is in one region whole: its
++ * code calls that region's routines). piece_end(): where s_used's piece
++ * ends; next_piece(): s_used to the next one's start, false after the last.
++ * False too before the next region when the CPU wrote much beside code
++ * meanwhile: each such write takes the way through jit_cpu_wrote(), and
++ * most of that code is of parts that are over (Arte's zoomer writes 26000
++ * times a frame beside code of the parts before it, a fifth of core 1's
++ * time; 260 times once the arena starts again) */
++static size_t piece_end(void)
++{
++    size_t r = s_used / s_rsize;
++    if (r >= s_nreg) {
++        return s_size;
++    }
++    return s_used < s_mid[r] ? s_mid[r] : r + 1 < s_nreg ? (r + 1) * s_rsize : s_size;
++}
++
++static bool next_piece(void)
++{
++    size_t r = s_used / s_rsize;
++    if (r >= s_nreg) {
++        return false;
++    }
++    if (s_used < s_mid[r]) {
++        s_used = s_mid_end[r];              /* (on past the shared routines) */
++        return true;
++    }
++    if (r + 1 < s_nreg && s_beside < BESIDE_MAX) {
++        s_beside = 0;
++        s_used = (r + 1) * s_rsize;         /* (the next region) */
++        return true;
++    }
++    return false;
++}
++
+ static jit_block_t *translate_(uint32_t pc)
+ {
+     if (!ready()) {
+         return NULL;
+     }
+     for (int tries = 0; tries < 3; tries++) {
+-        if (s_used >= s_mid && s_used < s_mid_end) {
+-            s_used = s_mid_end;             /* (the first half full to its end: never over the routines) */
++        size_t r = s_used / s_rsize;
++        if (r < s_nreg && s_used >= s_mid[r] && s_used < s_mid_end[r]) {
++            s_used = s_mid_end[r];          /* (the first part full to its end: never over the routines) */
+         }
+-        uint8_t *at = s_arena + s_used, *end = s_arena + (s_used < s_mid ? s_mid : s_size);
++        uint8_t *at = s_arena + s_used, *end = s_arena + piece_end();
+         if ((size_t)(end - at) < sizeof(jit_block_t) + 64) {
+-            if (s_used < s_mid) {
+-                s_used = s_mid_end;         /* (on past the shared routines) */
+-            } else {
++            if (!next_piece()) {
+                 flush_now();
+             }
+             continue;
+@@ -719,9 +785,7 @@
+         uint8_t *code = at;
+         if (!jit_translate(b, pc, &at, end)) {
+             if (b->n == 0xFFFF) {
+-                if (s_used < s_mid) {
+-                    s_used = s_mid_end;     /* (no room before the routines: after them) */
+-                } else {
++                if (!next_piece()) {        /* (no room in this piece: in the next) */
+                     STAT(full)++;
+                     flush_now();            /* (no room: once more in an empty arena) */
+                 }
+@@ -740,9 +804,7 @@
+         unsigned long pages0 = jit_bytes[JB_PAGES];
+ #endif
+         if (!page_tables(b->page, &at, end)) {
+-            if (s_used < s_mid) {
+-                s_used = s_mid_end;         /* (the bank's table: after the routines) */
+-            } else {
++            if (!next_piece()) {            /* (the bank's table: in the next piece) */
+                 STAT(full)++;
+                 flush_now();
+             }
+diff -ruN -x .git a/esp32ami/components/amiga/jit.h b/esp32ami/components/amiga/jit.h
+--- a/esp32ami/components/amiga/jit.h	2026-12-23 17:04:51.770535072 +0100
++++ b/esp32ami/components/amiga/jit.h	2026-12-23 17:04:51.764458482 +0100
+@@ -174,7 +174,11 @@
+  * translate) */
+ bool jit_translate(jit_block_t *b, uint32_t pc, uint8_t **at, uint8_t *end);
+ /* the routines the blocks share (prologue, exit, memory accesses), once in
+- * the arena's middle */
++ * the middle of each of the arena's regions: a block's code calls those of
++ * its own region (a jal reaches 1 MB either way). jit_rv_regions() says
++ * where the regions are (size 0: the arena is one region) */
++#define JIT_REGIONS         3
++void jit_rv_regions(const uint8_t *base, size_t size);
+ bool jit_rv_stubs(uint8_t **at, uint8_t *end);
+ /* a link exit's two words (its record less 12 bytes) made a jump to a
+  * block's entry; a dropped block's entry made a jump back to the
+diff -ruN -x .git a/esp32ami/components/amiga/jit_rv.c b/esp32ami/components/amiga/jit_rv.c
+--- a/esp32ami/components/amiga/jit_rv.c	2026-12-23 17:04:51.770692379 +0100
++++ b/esp32ami/components/amiga/jit_rv.c	2026-12-23 17:04:51.764492987 +0100
+@@ -154,9 +154,34 @@
+ 
+ enum { ST_PROLOGUE, ST_EXIT, ST_EXIT_RF, ST_BAIL, ST_RD8, ST_RD16, ST_RD32, ST_WR8, ST_WR16, ST_WR32, ST_FB, ST_RESUME,
+        ST_N };
+-static uint32_t s_stub[ST_N];
+ enum { PK_NONE, PK_LOGIC, PK_SUB, PK_ADD, PK_Z };   /* pending flags (below) */
+-static uint32_t s_mat[5][5];                /* their routines, by kind and size */
++/* Each region of the arena has its own (jit.h): s_stub and s_mat are those
++ * of the region the code being made is in (region()) */
++static uint32_t s_stubs[JIT_REGIONS][ST_N];
++static uint32_t s_mats[JIT_REGIONS][5][5];  /* the pending flags' routines, by kind and size */
++static uint32_t *s_stub = s_stubs[0];
++static uint32_t (*s_mat)[5] = s_mats[0];
++static const uint8_t *s_rbase;
++static size_t s_rsize;
++
++void jit_rv_regions(const uint8_t *base, size_t size)
++{
++    s_rbase = base;
++    s_rsize = size;
++}
++
++static int region_of(const void *p)
++{
++    size_t r = s_rsize ? (size_t)((const uint8_t *)p - s_rbase) / s_rsize : 0;
++    return r < JIT_REGIONS ? (int)r : 0;
++}
++
++static void region(const void *p)
++{
++    int r = region_of(p);
++    s_stub = s_stubs[r];
++    s_mat = s_mats[r];
++}
+ static uint32_t s_dummy_tags[64];           /* (the tags' stores while the cache doesn't fill) */
+ 
+ /* jal rd to an absolute address (within 1 MB) */
+@@ -2630,6 +2655,7 @@
+ 
+ bool jit_rv_stubs(uint8_t **at, uint8_t *end)
+ {
++    region(*at);
+     T.cpu = addr32(&m68ki_cpu);
+     mem_jit_env(&T.env);
+     jit_ctx[CTX_RMAP] = addr32(T.env.rmap);
+@@ -2877,11 +2903,11 @@
+     }
+ }
+ 
+-/* A dropped block's entry: back to the dispatcher (the routines are within
+- * a jal's reach of the whole arena) */
++/* A dropped block's entry: back to the dispatcher (its region's routines
++ * are within a jal's reach) */
+ void jit_rv_kill(uint32_t *entry)
+ {
+-    *entry = rv_j((int32_t)(s_stub[ST_BAIL] - addr32(entry)), X0);
++    *entry = rv_j((int32_t)(s_stubs[region_of(entry)][ST_BAIL] - addr32(entry)), X0);
+ }
+ 
+ /* The flags in memory what the pending kind pk of size bytes makes of the
+@@ -2954,7 +2980,7 @@
+             m68k_host_instruction(pc);      /* (as the code's hook before the opcode's fetch) */
+         }
+ #endif
+-        return (const uint32_t *)(uintptr_t)s_stub[ST_RESUME];
++        return (const uint32_t *)(uintptr_t)s_stubs[region_of(b->code)][ST_RESUME];
+     }
+ #ifndef ESP_PLATFORM
+     jit_resume_no[1]++;
+@@ -2979,6 +3005,7 @@
+ bool jit_translate(jit_block_t *b, uint32_t pc, uint8_t **at, uint8_t *end)
+ {
+     int max = MAX_INSNS;
++    region(*at);
+     mem_jit_env(&T.env);
+     T.cpu = addr32(&m68ki_cpu);
+     if (!fetch_offsets()) {

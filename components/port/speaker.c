@@ -14,6 +14,8 @@
 
 #include <string.h>
 
+#include "gapfade.h"
+
 #include "amiga.h"
 #include "bsp/audio.h"
 #include "driver/i2s_common.h"
@@ -36,6 +38,8 @@ static int               s_volume = 100;  // the BSP keeps 100 below where the s
 // In internal RAM: the output path does not wait for PSRAM
 static int16_t s_block[BLOCK_FRAMES * 2];
 
+static gapfade_t s_fade;  // a gap in the sound without a click
+
 static void speaker_task(void* arg) {
     (void)arg;
     while (s_running) {
@@ -51,10 +55,12 @@ static void speaker_task(void* arg) {
                 n = 0;
             }
         }
-        if (n < BLOCK_FRAMES && !paused) {
-            memset(s_block + n * 2, 0, (size_t)(BLOCK_FRAMES - n) * 2 * sizeof(int16_t));
+        if (!paused && gapfade_block(&s_fade, s_block, BLOCK_FRAMES, n) > 0) {
+            // The ring ran dry: the sound fades out, and in again after the
+            // gap (gapfade.h); silence at once would click
             s_short++;
         }
+        n = paused ? 0 : BLOCK_FRAMES;
         // The badge has one speaker, and the codec plays one channel of the
         // two on it. An Amiga puts voices 0 and 3 left, 1 and 2 right, so a
         // tune loses half its voices: both channels get the mix.
@@ -109,6 +115,7 @@ esp_err_t speaker_start(void) {
     }
     speaker_set_volume(s_volume);
     bsp_audio_set_amplifier(true);
+    gapfade_init(&s_fade);
     s_running = true;
     if (xTaskCreatePinnedToCore(speaker_task, "ami-snd", 4096, NULL, 8, &s_task, 0) != pdPASS) {
         s_running = false;

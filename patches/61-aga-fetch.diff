@@ -1,0 +1,89 @@
+# (fix) AGA demos: DDFSTRT and DDFSTOP keep bit 1 on the ECS and AGA Agnus; a BPLxMOD write during a line's fetch counts for that line
+diff -ruN -x .git a/esp32ami/components/amiga/display.c b/esp32ami/components/amiga/display.c
+--- a/esp32ami/components/amiga/display.c	2026-12-23 17:04:51.777085405 +0100
++++ b/esp32ami/components/amiga/display.c	2026-12-23 17:05:03.813999770 +0100
+@@ -338,6 +338,9 @@
+     return ami.aga ? w[fmode & 3] : 1;
+ }
+ 
++/* DDFSTRT as this line's fetch took it (write_mod()) */
++static int s_fetch_start;
++
+ static void ddf(int *start, int *stop)
+ {
+     *start = s.ddfstrt < 0x18 ? 0x18 : s.ddfstrt;
+@@ -594,9 +597,14 @@
+     int fw = fetch_width(s.fmode);
+     int words = fetch_words(s.con0, s.fmode, &wb);
+     /* the first pixel after DDFSTRT: 16 * fw / wb + 1 lores pixels (OCS's
+-     * 17, 9, 5; FMODE 3's 17)
++     * 17, 9, 5; FMODE 3's 17). DDFSTRT's bit 1 counts for the words, not
++     * for the place: Denise loads a word where BPLCON1 says, every 16 lores
++     * or 8 hires pixels (every 4 in super-hires, where it does count)
+      */
+-    s.first = start * 2 + 16 * fw / wb + 1;
++    int res = shres ? 4 : hires ? 2 : 1;
++    bool fine = 16 * fw / res <= 4;     /* (super-hires: a word loads every 4 lores pixels) */
++    s_fetch_start = start;
++    s.first = (fine ? start : start & 0xFC) * 2 + 16 * fw / wb + 1;
+     s.planes = planes;
+     s.words = words;
+ 
+@@ -674,6 +682,31 @@
+ 
+ /* ---- Registers ---- */
+ 
++/* BPL1MOD, BPL2MOD. A plane's modulo is added with the last block it
++ * fetches on a line; display_fetch() adds it at the line's first. A write
++ * in between (TBL's Misery: a copper list that gives each line pair its
++ * colours, then the modulo) changes what was added.
++ */
++static void write_mod(int i, int16_t v, int at)
++{
++    if (s.fetched && v != s.mod[i]) {
++        /* each plane's slot in a fetch unit of 8 colour clocks (the HRM's
++         * order, AGA's planes 7 and 8 in the two free ones) */
++        static const uint8_t slot[8] = { 7, 3, 5, 1, 6, 2, 4, 0 };
++        int r = (s.con0 & BPLCON0_SHRES) ? 4 : (s.con0 & BPLCON0_HIRES) ? 2 : 1;
++        int fw = fetch_width(s.fmode_line), wb = fw > r ? fw : r;
++        int last = ami.line_start + 2 * (s_fetch_start + (s.words / wb - 1) * (8 * wb / r));
++        bool scan_double = (s.fmode_line & FMODE_BSCAN2) != 0;
++        int line_mod = (ami.line ^ (s.diwstrt >> 8)) & 1;
++        for (int p = 0; p < s.planes; p++) {
++            if ((scan_double ? line_mod : p & 1) == i && at < last + 2 * slot[p]) {
++                s.pt[p] += (uint32_t)(int32_t)(v - s.mod[i]);
++            }
++        }
++    }
++    s.mod[i] = v;
++}
++
+ /* A colour's value after a write of v (AGA: LOCT writes the low nibbles,
+  * otherwise both)
+  */
+@@ -817,11 +850,11 @@
+         }
+         break;
+     case 0x092:
+-        s.ddfstrt = v & 0xFC;
++        s.ddfstrt = v & (ami.ecs ? 0xFE : 0xFC);      /* (bit 1: the ECS and AGA Agnus) */
+         display_dma_changed(at);
+         break;
+     case 0x094:
+-        s.ddfstop = v & 0xFC;
++        s.ddfstop = v & (ami.ecs ? 0xFE : 0xFC);
+         break;
+     case 0x100:
+         s.bplcon0 = ami.ecs ? v : v & ~BPLCON0_SHRES;
+@@ -839,10 +872,8 @@
+         s.bplcon3 = v;
+         break;
+     case 0x108:
+-        s.mod[0] = (int16_t)(v & 0xFFFE);
+-        break;
+     case 0x10A:
+-        s.mod[1] = (int16_t)(v & 0xFFFE);
++        write_mod((reg >> 1) & 1, (int16_t)(v & 0xFFFE), at);
+         break;
+     case 0x10C:
+         if (ami.aga) {

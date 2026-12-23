@@ -4,6 +4,32 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.16.3
+
+Version 0.16.3 makes the A1200 faster where a program has much code in
+use, shows some demos' pictures right, and repairs a crash on the way back
+to the launcher.
+
+- The translated 68EC020 code gets up to 6 MB of PSRAM (it was 2 MB), so
+  a program with much code is not translated again every few seconds
+  (patch 62). On the badge the heavy part of the A1200 demo Mesh runs at
+  97 to 100 % of full speed (it ran at 81 to 97 %), and most of its sound
+  gaps are gone.
+- The display fetches the right words when DDFSTRT or DDFSTOP has bit 1
+  set, and a modulo that is written during a line counts for that line
+  (patch 61). The opening picture of Pulstar and the cube in Misery (both
+  A1200) were garbage. On the A500 the shapes in Mental Hangover were torn
+  and wrapped round the screen, and the logo of Interference was garbled.
+- When the emulator is too slow for a moment, the sound fades out and in
+  again. It broke off with a click.
+- Leaving the app could crash it now and then. The badge still came back
+  to the launcher, but what a program had just written to a floppy image
+  could be lost.
+- A fault in the translator is repaired that could overwrite new code when
+  the memory for it was full (patch 63).
+- A machine that cannot be set up from the menu no longer leaves the wrong
+  Kickstart selected.
+
 ## 0.16.2
 
 Version 0.16.2 makes the A1200 and the CD32 (the machines with the

@@ -5,7 +5,7 @@
 #
 #   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
 #                                   the five builds, keystest, statstest,
-#                                   menutest, settingstest and drawtest
+#                                   menutest, settingstest, drawtest and gapfadetest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
@@ -40,7 +40,7 @@ PAX_LIB := $(B)/pax/libpax_gfx.a
 PAX_INC := -I$(PAX)/core/include -I$(PAX)/core/src/ptq/src
 
 all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest $(B)/menutest \
-     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest
+     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest $(B)/gapfadetest
 	mkdir -p $(B)/out $(B)/out/cd
 	$(B)/cdimagetest $(B)/out/cd
 	$(B)/keystest
@@ -48,6 +48,7 @@ all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest
 	$(B)/settingstest $(B)/out
 	$(B)/menutest $(B)/out
 	$(B)/drawtest
+	$(B)/gapfadetest
 	for f in $(B)/out/menu-*.ppm; do magick "$$f" "$${f%.ppm}.png" && rm -f "$$f"; done
 
 $(B)/.trees: $(HERE)mktrees.sh $(wildcard $(PROJ)/patches/*.diff) $(HERE)ref/hang-fix-original.diff $(PROJ)/core/.patched
@@ -107,6 +108,10 @@ $(B)/cdimagetest: $(HERE)cdimagetest.c $(PORT)/cdimage.c $(PORT)/cdimage.h
 $(B)/settingstest: $(HERE)settingstest.c $(PORT)/settings.c $(PORT)/settings.h $(PORT)/drawrate.h
 	mkdir -p $(B)
 	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)settingstest.c $(PORT)/settings.c
+
+$(B)/gapfadetest: $(HERE)gapfadetest.c $(PORT)/gapfade.c $(PORT)/gapfade.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)gapfadetest.c $(PORT)/gapfade.c -lm
 
 $(B)/drawtest: $(HERE)drawtest.c $(PORT)/drawrate.c $(PORT)/drawrate.h
 	mkdir -p $(B)

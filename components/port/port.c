@@ -760,6 +760,12 @@ static bool flush_floppies(int hz) {
 
 static void* psram_alloc(size_t n);
 
+// The memory of the translated 68EC020 code given back (jit.c): only on the
+// emulation task between two frames, or while none runs
+void jit_release(void);
+// What a larger arena leaves free in one piece (jit.c)
+extern size_t jit_keep;
+
 #ifndef AMIGA_RELEASE
 // (debug builds) the translator's counters since the start (jit.c, patch 44)
 void jit_counts(unsigned long c[6]);
@@ -778,6 +784,11 @@ static void              cd_reader_start(void);
 
 static bool start_machine(int memory) {
     const port_memory_t* m = &port_memory[memory];
+    // The translated code goes with the old machine: its arena (up to 6 MB)
+    // is given back first, for the new one's fast RAM, extended ROM or FMV
+    // card. The next one is as large as there is room for then. (Here no
+    // frame runs: the emulation task between two, or before it starts)
+    jit_release();
     // Fast RAM only when a choice has it: then FAST_MAX_KB once, kept for
     // later restarts. Without it the machine has no fast RAM board.
     if (m->fast_kb && !s_fast) {
@@ -787,6 +798,10 @@ static bool start_machine(int memory) {
             return false;
         }
     }
+    // Without that board yet: its room stays free in one piece, with 1 MB
+    // more for what is taken after the translator's arena (the disc's
+    // buffers), so the menu can still change to a machine that has it
+    jit_keep = s_fast ? 0 : (FAST_MAX_KB + 1024) * 1024;
     // The CD32: an A1200 with Akiko and the extended ROM
     const bool cd32 = m->model == 32;
     if (cd32 && !load_cd32_ext()) {
@@ -926,6 +941,11 @@ static bool state_buffer(size_t n) {
     n                  = (n + align - 1) / align * align;
     heap_caps_free(s_state);
     s_state     = heap_caps_aligned_alloc(align, n, MALLOC_CAP_SPIRAM);
+    if (s_state == NULL) {
+        // The translated code's arena may hold the room (between two frames)
+        jit_release();
+        s_state = heap_caps_aligned_alloc(align, n, MALLOC_CAP_SPIRAM);
+    }
     s_state_cap = s_state ? n : 0;
     return s_state != NULL;
 }
@@ -1275,6 +1295,9 @@ static bool serve(void) {
                 ok = start_machine(s_req_memory);
                 if (!ok) {
                     snprintf(s_req_message, sizeof(s_req_message), "The Amiga could not be set up.");
+                    // (the Kickstart before back, as above)
+                    char old[160];
+                    port_check_kickstart(s_conf->kicks[s_kick_index], old, sizeof(old));
                 }
             }
             if (ok) {
@@ -1536,6 +1559,13 @@ static void pres_task(void* arg) {
         }
         last_sig = sig;
         // One tick for the lower tasks on core 0 on every picture
+        vTaskDelay(1);
+    }
+    // The emulation task notifies this one after each frame, also after the
+    // last: end only when it has ended. Else it writes into this task's
+    // freed control block, and the heap's check stops the app in the idle
+    // task, before leave() has written the disks' last tracks.
+    while (!s_emu_done) {
         vTaskDelay(1);
     }
     s_pres_done = true;
@@ -1810,6 +1840,9 @@ static void save_settings(void) {
 
 static void leave(void) {
     ESP_LOGI(TAG, "back to the launcher");
+#ifndef AMIGA_RELEASE
+    sdlog_flush();  // (a crash from here on must not look like one at the last synced line)
+#endif
     save_settings();
     s_quit = true;
     for (int i = 0; i < 100 && !(s_emu_done && s_pres_done); i++) {
@@ -1841,12 +1874,13 @@ static int  answer(void);
 // the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
 // <frame>", "play <frame>" (the CD32 pad's play button, for 10 frames),
 // "fire <frame>" (the joystick's fire button in port 2, for 10 frames),
-// "up", "down", "left" or "right <frame>" (the joystick, the same way) and
+// "up", "down", "left" or "right <frame>" (the joystick, the same way),
+// "machine <choice> <frame>" (a restart as port_memory[choice], from 0) and
 // "leave <frame>" (slots 1-3; frames of this run), in order.
 // The start (main.c) takes the last choices without asking.
 #define AUTORUN_STEPS 16
 static struct {
-    char     kind;  // 's', 'l', 'q', 'p', 'f', 'j' (slot: the joystick's bits)
+    char     kind;  // 's', 'l', 'q', 'p', 'f', 'j' (slot: the joystick's bits), 'm' (slot: the machine)
     int      slot;
     uint32_t frame;
 } s_auto[AUTORUN_STEPS];
@@ -1867,6 +1901,10 @@ static void autorun_read(void) {
         unsigned frame = 0;
         if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && (word[0] == 's' || word[0] == 'l')) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){word[0], slot - 1, frame};
+        } else if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && strcmp(word, "machine") == 0) {
+            if (slot >= 0 && slot < PORT_MEMORY_COUNT) {
+                s_auto[s_auto_n++] = (typeof(s_auto[0])){'m', slot, frame};
+            }
         } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "leave") == 0) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){'q', 0, frame};
         } else if (sscanf(line, "%7s %u", word, &frame) == 2 && strcmp(word, "play") == 0) {
@@ -1903,8 +1941,10 @@ static bool autorun_step(void) {
         }
         s_auto_busy = false;
         char what[160];
-        snprintf(what, sizeof(what), "%s slot %d %s in %lu ms%s%s", s_auto[s_auto_at].kind == 's' ? "save" : "load",
-                 s_auto[s_auto_at].slot + 1, a == ANSWER_OK ? "OK" : "FAILED",
+        const char kind = s_auto[s_auto_at].kind;
+        snprintf(what, sizeof(what), "%s %d %s in %lu ms%s%s",
+                 kind == 'm' ? "machine" : kind == 's' ? "save slot" : "load slot",
+                 s_auto[s_auto_at].slot + (kind == 'm' ? 0 : 1), a == ANSWER_OK ? "OK" : "FAILED",
                  (unsigned long)((esp_timer_get_time() - s_auto_t0) / 1000), a == ANSWER_OK ? "" : ": ",
                  a == ANSWER_OK ? "" : s_req_message);
         autorun_log(what);
@@ -1942,7 +1982,9 @@ static bool autorun_step(void) {
         return false;
     }
     s_auto_t0 = esp_timer_get_time();
-    if (ask(s_auto[s_auto_at].kind == 's' ? REQ_SAVE : REQ_LOAD, 0, s_auto[s_auto_at].slot, 0, 0)) {
+    if (s_auto[s_auto_at].kind == 'm' ? ask(REQ_RESTART, 0, 0, s_kick_index, s_auto[s_auto_at].slot)
+                                      : ask(s_auto[s_auto_at].kind == 's' ? REQ_SAVE : REQ_LOAD, 0,
+                                            s_auto[s_auto_at].slot, 0, 0)) {
         s_auto_busy = true;
     }
     return s_auto_busy;
