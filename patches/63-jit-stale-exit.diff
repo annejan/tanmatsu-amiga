@@ -1,0 +1,20 @@
+# (fix) the translator: a flush while a block is translated (the arena was full) forgets the exit it came from: a link or a target kept in its old place could overwrite the new code
+diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/jit.c
+--- a/esp32ami/components/amiga/jit.c	2026-12-23 17:41:19.615836448 +0100
++++ b/esp32ami/components/amiga/jit.c	2026-12-23 17:47:13.927243540 +0100
+@@ -1021,8 +1021,15 @@
+ #endif
+                        ) && ++s_heat[hash(a)] >= jit_hot) {
+                 s_heat[hash(a)] = 0;
++                unsigned long flushes = STAT(flushes);
+                 b = translate(a);
+                 code = b ? b->code : NULL;
++                if (STAT(flushes) != flushes) {
++                    /* the arena was full: from's record went with what was
++                     * in it, and new code may be in its place now (a link
++                     * or a target kept there would overwrite that code) */
++                    from = NULL;
++                }
+                 if (!b) {
+                     s_failed[hash(a) >> 3] |= (uint8_t)(1u << (hash(a) & 7));
+                     jit_loud[hash(a)] = 0xFF;

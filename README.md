@@ -19,7 +19,7 @@ The emulator is Robert Lucencic's
 [esp32ami](https://github.com/rlucencic/esp32ami), with the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core of Karl Stenerud
 as his [esp32emu](https://github.com/rlucencic/esp32emu) has it. Both are
-unchanged git submodules. The build applies 28 patches to copies of them
+unchanged git submodules. The build applies 29 patches to copies of them
 (see [The emulator and the patches](docs/development.md#the-emulator-and-the-patches)).
 
 ## Status

@@ -1,7 +1,39 @@
 # (tune) the translator's arena up to 6 MB, in regions of 2 MB with the shared routines in each: a program with much hot code (the Mesh demo) no longer fills it every few seconds
+diff -ruN -x .git a/esp32ami/components/amiga/floppy.c b/esp32ami/components/amiga/floppy.c
+--- a/esp32ami/components/amiga/floppy.c	2026-12-23 17:04:51.766526869 +0100
++++ b/esp32ami/components/amiga/floppy.c	2026-12-23 17:04:51.810966227 +0100
+@@ -801,6 +801,10 @@
+         uint8_t *copy = s_adz_writer ? ami_malloc_big(d->size) : NULL;
+         if (copy) {
+             memcpy(copy, d->data, d->size);
++            /* (the writer runs beside the machine and can't give the
++             * translated code's arena back: its room is made here, between
++             * two frames. The next arena leaves JIT_RESERVE_BIG) */
++            free(ami_malloc_big(d->size));
+             s_adz_writer(d->path, copy, d->size);
+         } else if (!amiga_adz_write(d->path, d->data, d->size)) {
+             AMI_LOGW("%s: cannot write it", d->path);
+@@ -1012,7 +1016,7 @@
+ static bool adz_deflate(const uint8_t *data, uint32_t size, adz_out_t *o)
+ {
+ #ifdef ESP_PLATFORM
+-    tdefl_compressor *c = ami_malloc_big(sizeof(tdefl_compressor));
++    tdefl_compressor *c = ami_malloc(sizeof(tdefl_compressor));
+     if (!c) {
+         return false;
+     }
+@@ -1052,7 +1056,7 @@
+     fseek(f, 0, SEEK_END);
+     long len = ftell(f);
+     fseek(f, 0, SEEK_SET);
+-    uint8_t *old = len > 0 && len <= EXT_MAX ? ami_malloc_big((size_t)len) : NULL;
++    uint8_t *old = len > 0 && len <= EXT_MAX ? ami_malloc((size_t)len) : NULL;
+     bool ok = old && fread(old, 1, (size_t)len, f) == (size_t)len;
+     fclose(f);
+     ok = ok && dms_pack(old, (uint32_t)len, image, size, out);
 diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/jit.c
---- a/esp32ami/components/amiga/jit.c	2026-12-23 15:51:07.734649587 +0100
-+++ b/esp32ami/components/amiga/jit.c	2026-12-23 15:51:07.736078408 +0100
+--- a/esp32ami/components/amiga/jit.c	2026-12-23 17:04:51.770359321 +0100
++++ b/esp32ami/components/amiga/jit.c	2026-12-23 17:41:19.615836448 +0100
 @@ -19,11 +19,18 @@
  #define HASH_SIZE       JIT_HASH_SIZE
  /* The arena: the shared routines (jit_rv.c) in its middle, in STUB_ROOM, so
@@ -41,7 +73,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
      return s_size;
  }
  #endif
-@@ -303,13 +312,15 @@
+@@ -303,15 +312,26 @@
  #endif
  }
  
@@ -49,8 +81,13 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
 - * 1 MB, 512 KB, 256 KB (the host: 2 MB, or AMI_JITARENA's KB) */
 +/* The largest arena that leaves the rest its reserve of PSRAM: 6 MB or 4 MB
 + * (regions of 2 MB; JIT_RESERVE_BIG left), 2 MB, else 1 MB, 512 KB, 256 KB
-+ * (JIT_RESERVE left). The host: 2 MB, or AMI_JITARENA's KB (above 2 MB:
++ * (JIT_RESERVE left). An arena of more than a region also leaves one free
++ * block of jit_keep bytes: what the port may want later in one piece (the
++ * fast RAM of the next machine), which this arena would be in the way of.
++ * The host: 2 MB, or AMI_JITARENA's KB (above 2 MB:
 + * whole regions) */
++size_t jit_keep;
++
  static uint8_t *arena_alloc(size_t *size)
  {
  #ifdef ESP_PLATFORM
@@ -60,8 +97,14 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
 +        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= n + (n > REGION ? JIT_RESERVE_BIG : JIT_RESERVE) &&
              heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= n) {
              uint8_t *a = heap_caps_aligned_alloc(128, n, MALLOC_CAP_SPIRAM);
++            if (a && n > REGION && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < jit_keep) {
++                free(a);
++                continue;
++            }
              if (a) {
-@@ -321,8 +332,9 @@
+                 *size = n;
+                 return a;
+@@ -321,8 +341,9 @@
      return NULL;
  #else
      const char *kb = getenv("AMI_JITARENA");
@@ -72,7 +115,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
      uint8_t *a = malloc(n);
      if (a) {
          rvsim_arena(a, n);
-@@ -358,19 +370,24 @@
+@@ -358,19 +379,24 @@
          s_res = (jit_res_t *)(s_arena + BANKS * sizeof(*s_dir));
          memset(s_res, 0, RES_SLOTS * sizeof(*s_res));
          s_start = (BANKS * sizeof(*s_dir) + RES_SLOTS * sizeof(*s_res) + 15) & ~(size_t)15;
@@ -106,7 +149,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
      }
      return true;
  }
-@@ -695,20 +712,49 @@
+@@ -695,20 +721,49 @@
  #endif
  }
  
@@ -162,7 +205,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
                  flush_now();
              }
              continue;
-@@ -719,9 +765,7 @@
+@@ -719,9 +774,7 @@
          uint8_t *code = at;
          if (!jit_translate(b, pc, &at, end)) {
              if (b->n == 0xFFFF) {
@@ -173,7 +216,7 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
                      STAT(full)++;
                      flush_now();            /* (no room: once more in an empty arena) */
                  }
-@@ -740,9 +784,7 @@
+@@ -740,9 +793,7 @@
          unsigned long pages0 = jit_bytes[JB_PAGES];
  #endif
          if (!page_tables(b->page, &at, end)) {
@@ -185,8 +228,8 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.c b/esp32ami/components/amiga/
                  flush_now();
              }
 diff -ruN -x .git a/esp32ami/components/amiga/jit.h b/esp32ami/components/amiga/jit.h
---- a/esp32ami/components/amiga/jit.h	2026-12-23 15:51:07.734665768 +0100
-+++ b/esp32ami/components/amiga/jit.h	2026-12-23 15:51:07.736093356 +0100
+--- a/esp32ami/components/amiga/jit.h	2026-12-23 17:04:51.770535072 +0100
++++ b/esp32ami/components/amiga/jit.h	2026-12-23 17:04:51.764458482 +0100
 @@ -174,7 +174,11 @@
   * translate) */
  bool jit_translate(jit_block_t *b, uint32_t pc, uint8_t **at, uint8_t *end);
@@ -201,8 +244,8 @@ diff -ruN -x .git a/esp32ami/components/amiga/jit.h b/esp32ami/components/amiga/
  /* a link exit's two words (its record less 12 bytes) made a jump to a
   * block's entry; a dropped block's entry made a jump back to the
 diff -ruN -x .git a/esp32ami/components/amiga/jit_rv.c b/esp32ami/components/amiga/jit_rv.c
---- a/esp32ami/components/amiga/jit_rv.c	2026-12-23 15:51:07.734345194 +0100
-+++ b/esp32ami/components/amiga/jit_rv.c	2026-12-23 15:51:07.735783643 +0100
+--- a/esp32ami/components/amiga/jit_rv.c	2026-12-23 17:04:51.770692379 +0100
++++ b/esp32ami/components/amiga/jit_rv.c	2026-12-23 17:04:51.764492987 +0100
 @@ -154,9 +154,34 @@
  
  enum { ST_PROLOGUE, ST_EXIT, ST_EXIT_RF, ST_BAIL, ST_RD8, ST_RD16, ST_RD32, ST_WR8, ST_WR16, ST_WR32, ST_FB, ST_RESUME,
