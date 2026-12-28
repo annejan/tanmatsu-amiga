@@ -4,14 +4,15 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
-## Not released: the common menu (test build `test.amiga`)
+## 0.17.0
 
-A test version, on the branch `menu`. Its debug build has run on a badge
-by script, with nobody at the badge (2026-12-28: every row of the main
-menu, a disk change, Save, Load and Leave). Its release build has only
-been started there, with no key pressed. A release build with a test's
-timer (`LEAVE=20`) left from its first question twice, and the launcher
-came back; nobody has left the release build by hand yet.
+Prepared on 2026-12-28. Not released yet.
+
+Version 0.17.0 has a new menu: the common menu of the emulators for the
+Tanmatsu. A USB gamepad or a USB mouse can each do all of it, and the power
+button opens it and closes it. The choices, the save states and the CD32's
+and the CDTV's memory of 0.16.4 are read as they are; the three slots of a
+disk are slots 1 to 3 of the four.
 
 - The menu is the common menu of the emulators for the Tanmatsu (the port
   kit's `tpk_menu`), with the Amiga's rows: Back to the game, Disk, Save,
@@ -46,13 +47,29 @@ came back; nobody has left the release build by hand yet.
   button chooses on a PlayStation pad too. The USB host library under it
   went from 1.6.1 to 1.7.0 with this, the version that PicoDrive 0.1.1
   has.
-- `make build DEVICE=tanmatsu RELEASE=1 TEST=1` makes the test build: it is
+- For those who build the app: `make build DEVICE=tanmatsu RELEASE=1
+  TEST=1` makes a test build that stands beside the released app. It is
   `test.amiga` in the launcher, reads Kickstarts and disks from
   `/sd/amiga`, and keeps its own choices, save states and CD32 memory in
-  `/sd/amiga-test`.
+  `/sd/amiga-test`. `make build` now checks that the bootloader will map
+  all of the app (`tools/check-page-tail.py`): a build whose code ended 28
+  bytes over a 64 KB page edge hung at its start.
 
 Not yet: the list of files in place of the questions at the start, and
 going on where the Amiga was left.
+
+How it was tested. By hand on the badge, by the owner on 2026-12-28: a
+test build of this menu ("yes works perfectly"). By script on the badge,
+with nobody there, in debug test builds, with an A500, Kickstart 1.3 and
+Desert Dream: every row of the main menu, a disk change by Left and Right,
+Save and Load, the lists of disks, hard disks, Kickstarts and machines,
+Port 1, the Keys page, Restart, Leave, and the day and time of a state. A
+release test build with a test's timer left to the launcher twice. On the
+PC: every page by the keys alone, by a gamepad alone and by a mouse alone
+(`hosttest/amenutest.sh`), and settings files as 0.16.4 writes them
+(`hosttest/compattest.sh`). Not tested on the badge by script: a gamepad
+and a mouse in the menu, the A1200, the CD32 and the CDTV with this menu,
+a hard disk, Other game, and a save state of 0.16.4 in this version.
 
 ## 0.16.4
 

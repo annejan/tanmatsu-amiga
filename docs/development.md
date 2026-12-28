@@ -243,6 +243,14 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   asked, so the test also checks what each row asks of the Amiga. It
   draws the pages to `hosttest/build/out/menu/`. Run it alone with
   `hosttest/amenutest.sh [folder]`.
+- `compattest.sh [tag]` asks before a release whether the files of the
+  released version still load (not a part of `make hosttest`: it needs
+  the tag in the clone). It builds `settings.c` of the tag and of this
+  tree: the old program writes 240 `amiga500.cfg` files, this tree's reads
+  them, and the other way round. For the save states it only says which
+  lines of `port.c` that write and read a state differ from the tag's, and
+  whether the emulator's files do: the state file's head is read by
+  `port.c`, which builds only for the badge.
 - `drawtest` checks the rule of the draw rate auto: step by step, and on
   frame times shaped like the ones measured on the badge (Desert Dream's
   heavy parts at 88 to 96 %, a heavy part followed by one at full speed,

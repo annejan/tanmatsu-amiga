@@ -199,4 +199,19 @@ plays on with ROM 2.30, and it shows no CD+G pictures either (its screen
 is black). So the two emulators agree, and there is no reference yet
 for what a real CDTV shows.
 
+The menu of 0.17.0 (the port kit's `tpk_menu`). The owner tried a test
+build by hand on the badge on 2026-12-28 ("yes works perfectly"). Debug
+test builds played it by script on the badge with nobody there, with an
+A500, Kickstart 1.3 and Desert Dream: the power button opens and closes
+it; Left and Right on Disk change the disk; Save and Load (1.1 MB, 0.7 and
+0.2 seconds) and the Amiga goes on; the lists of disks, of the second
+drive, of hard disks, Kickstarts and machines; Port 1; the Keys page;
+Restart; Leave. The Amiga ran at 50 pictures a second and speed 100
+between the menus, and 3796 of the main task's 8192 bytes of stack were
+never used. On the PC every page is played by the keys alone, by a gamepad
+alone and by a mouse alone. Not tried on the badge by script: a gamepad
+and a mouse in the menu, the A1200, the CD32 and the CDTV with this menu,
+a hard disk, Other game, the questions after a list, and a save state of
+0.16.4 loaded by 0.17.0 (the code that reads it is unchanged).
+
 Kickstarts for the A3000 and the A4000 are refused.
