@@ -630,6 +630,15 @@ void app_main(void) {
     if (mem < 0) {
         mem = 0;
     }
+#ifdef AMIGA_TEST_STATE
+    // (the load then says that slot 1 is empty: its name is the disk's)
+    if (had_settings && last.df0[0] != '\0' && df0 < 0) {
+        port_state_test_note("the state's disk in DF0 is not in " PORT_DIR ": %s", last.df0);
+    }
+    if (had_settings && last.cd[0] != '\0' && cd < 0) {
+        port_state_test_note("the state's CD is not in " PORT_DIR ": %s", last.cd);
+    }
+#endif
     ESP_LOGI(TAG, "last choices%s: kick %s, DF0 %s, DF1 %s, memory %d", had_settings ? "" : " (none)",
              last.kick[0] ? last.kick : "-", last.df0[0] ? last.df0 : "-", last.df1[0] ? last.df1 : "-", mem);
 
