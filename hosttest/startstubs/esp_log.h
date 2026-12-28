@@ -17,3 +17,7 @@ extern int starttest_log;  // 1: the app's log lines show
 #define ESP_LOGI(tag, ...) STARTTEST_LOG("I", tag, __VA_ARGS__)
 #define ESP_LOGW(tag, ...) STARTTEST_LOG("W", tag, __VA_ARGS__)
 #define ESP_LOGE(tag, ...) STARTTEST_LOG("E", tag, __VA_ARGS__)
+// (hosttest/padmousetest.c builds components/port/usb_hid.c, which sets levels)
+#define ESP_LOG_ERROR 1
+#define ESP_LOG_WARN  2
+#define esp_log_level_set(tag, level) ((void)0)

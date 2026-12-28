@@ -27,6 +27,8 @@
 // HT_KEY=<frame>:<Amiga key code>[,...] (that key down for 5 frames there),
 // HT_PANEL=<frame>:<button> (the CDTV's front panel: 0 stop, 1 play/pause, 2 back, 3 forward),
 // HT_LMB=<frame>[,<frame>...] (the left mouse button down for 5 frames there),
+// HT_MOUSE=<frame>:<dx>:<dy>:<frames> (the mouse goes dx and dy counts on
+// each of that many frames from that frame on),
 // HT_CDTV=<the CDTV's extended ROM> (with HT_CD: the CDTV; HT_CDTVLOG: the
 // drive's last command and sector each 250 frames),
 // HT_FMV=<cd32fmv.rom> (with HT_CD: the CD32's FMV card; HT_FMVLOG: its
@@ -424,6 +426,11 @@ int main(int argc, char** argv) {
         panel_at = -1;
     }
     int         lmb_left = 0;
+    int         mouse_at = -1, mouse_dx = 0, mouse_dy = 0, mouse_frames = 0;
+    if (getenv("HT_MOUSE") &&
+        sscanf(getenv("HT_MOUSE"), "%d:%d:%d:%d", &mouse_at, &mouse_dx, &mouse_dy, &mouse_frames) != 4) {
+        mouse_at = -1;
+    }
     // The restart (port.c, start_machine()): the most memory allocated once
     int         restart_at = 0;
     char        restart_rom[400] = "";
@@ -545,6 +552,9 @@ int main(int argc, char** argv) {
             amiga_mouse(0, 0, 1);
         } else if (lmb_left > 0 && --lmb_left == 0) {
             amiga_mouse(0, 0, 0);
+        }
+        if (mouse_at >= 0 && f >= mouse_at && f < mouse_at + mouse_frames) {
+            amiga_mouse(mouse_dx, mouse_dy, lmb_left > 0 ? 1 : 0);
         }
         amiga_run_frame();
         // The sound, as the speaker task would take it

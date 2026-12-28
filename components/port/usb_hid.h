@@ -3,8 +3,9 @@
 //
 // USB mice and gamepads through the port kit's tpk_badge_hid. From the
 // uae4all port's port/usb_hid.c (this repository, up to 0.1.0), without
-// SDL: the mouse goes to amiga_mouse(), a gamepad to the joystick in port 2.
-// While the menu shows, both go to the menu.
+// SDL: the mouse goes to amiga_mouse(), a gamepad to the joystick in port 2,
+// and its right stick is the mouse too. While the menu shows, both go to the
+// menu.
 
 #pragma once
 
@@ -52,6 +53,17 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32);
 // shoulder, 6 and 8 the right, 9 and 10 (select, start) play
 void usb_hid_cd32(bool on);
 
+// The gamepad's right stick as the mouse in port 1 (padmouse.h): the counts
+// it moved since the last call, by the time between the two calls, and the
+// mouse buttons on the pad (bit 0 left, 1 right): the right stick pressed in
+// is the left button, the left stick pressed in the right one; without the
+// CD32's pad the right shoulder buttons are the left button too and the left
+// shoulder buttons the right one. Call it once a frame, after
+// usb_hid_poll_pad(). mouse: false while port 1 is a joystick; nothing moves
+// and no button is down then. False when nothing moved and no button
+// changed.
+bool usb_hid_poll_stick(bool mouse, int* dx, int* dy, uint8_t* buttons);
+
 
 // The menu was asked for since the last call: by the gamepad's Home, or its
 // Select with Start, or by a click of the mouse's wheel. *by: which of them.
@@ -64,5 +76,5 @@ void usb_hid_menu(tpk_menu_usb_t* usb);
 
 // The menu has closed: how far the mouse went in it is not the Amiga's, and
 // a button that is still down from choosing in it is no press for the Amiga
-// until it was let go.
+// until it was let go. The time in the menu is no time for the right stick.
 void usb_hid_menu_closed(void);

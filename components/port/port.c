@@ -2973,7 +2973,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     bsp_input_get_queue(&queue);
     keys_t keys;
     keys_init(&keys);
-    uint8_t usb_joy = 0, usb_buttons = 0;
+    uint8_t usb_joy = 0, usb_buttons = 0, pad_buttons = 0;
     // The CD32 pad on the badge's keys: middle space blue, right space
     // yellow, Tab green, the Shift keys the shoulders, Return play
     uint8_t kb_cd32 = 0, kb_blue = 0, usb_cd32 = 0;
@@ -3079,6 +3079,14 @@ void port_run(const port_config_t* c, char* message, size_t len) {
             joy_changed = true;
             pad_changed = true;
         }
+        // The gamepad's right stick is the mouse too, beside a USB mouse
+        // (not while port 1 is a joystick: the mouse is not read then)
+        int stick_dx = 0, stick_dy = 0;
+        if (usb_hid_poll_stick(!s_port1_joy, &stick_dx, &stick_dy, &pad_buttons)) {
+            mouse_changed  = true;
+            dx            += stick_dx;
+            dy            += stick_dy;
+        }
         if (usb_hid_menu_wanted(&menu_by)) {
             menu_wanted = true;
         }
@@ -3098,7 +3106,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
             amiga_cd32_pad(kb_cd32 | usb_cd32);
         }
         if (mouse_changed) {
-            amiga_mouse(dx, dy, (uint8_t)(keys.mouse | usb_buttons));
+            amiga_mouse(dx, dy, (uint8_t)(keys.mouse | usb_buttons | pad_buttons));
         }
 
         switch (out.cmd) {

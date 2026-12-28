@@ -568,9 +568,9 @@ amenu_did_t amenu_run(amenu_host_t* h) {
 static const tpk_key_row_t keys[] = {
     {"Joystick", "Arrow keys", "D-pad or left stick"},
     {"Fire", "Left space", "Any of the first four buttons"},
-    {"Mouse buttons", "Logo+left or middle space", "A USB mouse is the mouse"},
-    {"Menu", "Power, or Logo+M", "Home, or Select with Start"},
-    {"Menu, by mouse", "Wheel click", ""},
+    {"Mouse", "A USB mouse", "Right stick"},
+    {"Mouse buttons", "Logo+left or middle space", "Press the right or left stick"},
+    {"Menu", "Power, Logo+M, wheel click", "Home, or Select with Start"},
     {"Next disk", "Logo+N", "In the menu"},
     {"Picture, draw rate", "Logo+V, Logo+D", "In Options"},
     {"Figures, restart", "Logo+F, Logo+R", "In Options"},

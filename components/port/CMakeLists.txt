@@ -14,6 +14,7 @@ idf_component_register(
         speaker.c
         gapfade.c
         usb_hid.c
+        padmouse.c
         startask.c
         views.c
         overlay.c

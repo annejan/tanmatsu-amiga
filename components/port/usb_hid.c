@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "padmouse.h"
 
 static char const TAG[] = "usb-hid";
 
@@ -89,15 +90,18 @@ static bool pad_asks_menu(const gamepad_report_t* g) {
 
 bool usb_hid_poll_mouse(int* dx, int* dy, uint8_t* buttons) {
     static uint32_t sequence;
+    static bool     tapped;  // the last call showed a click that was over already: this one lets it go
     if (!s_started) {
         return false;
     }
     badge_hid_state_t state;
     badge_hid_take_state(&state, true, false);
-    if (!state.mouse_seen || (state.sequence == sequence && (state.mouse_pressed | state.mouse_released) == 0)) {
+    if (!state.mouse_seen ||
+        (state.sequence == sequence && (state.mouse_pressed | state.mouse_released) == 0 && !tapped)) {
         return false;
     }
     sequence = state.sequence;
+    tapped   = (state.mouse_pressed & ~state.mouse.buttons.val & MOUSE_BUTTONS) != 0;
     if (!s_mouse_seen) {
         ESP_LOGI(TAG, "mouse: %s %s", state.manufacturer, state.product);
         s_mouse_x    = state.mouse_x;
@@ -128,25 +132,67 @@ void usb_hid_cd32(bool on) {
     s_cd32 = on;
 }
 
+// The right stick as the mouse: where it lies and which mouse buttons the
+// pad holds, as usb_hid_poll_pad() last saw them
+static padmouse_t s_stick;
+static uint8_t    s_stick_x = 128, s_stick_y = 128;
+static uint8_t    s_stick_buttons;
+static int64_t    s_stick_at;  // when usb_hid_poll_stick() last ran (0: the next call counts no time)
+
+#define BUTTON(n) ((uint32_t)1 << ((n) - 1))
+
+// The buttons that click, as bits of usage_buttons. HID numbers a pad's
+// buttons and the pads do not agree: the port kit says which way this one
+// counts (the three tables of badge_hid_drivers.c).
+static void click_bits(gamepad_numbering_t numbering, uint32_t* left, uint32_t* right) {
+    uint32_t l3, r3, l, r;
+    switch (numbering) {
+        case GAMEPAD_NUMBERING_STANDARD:
+            l3 = BUTTON(14), r3 = BUTTON(15);
+            l  = BUTTON(7) | BUTTON(9) | BUTTON(19), r = BUTTON(8) | BUTTON(10) | BUTTON(20);
+            break;
+        case GAMEPAD_NUMBERING_DUALSHOCK3:
+            l3 = BUTTON(2), r3 = BUTTON(3);
+            l  = BUTTON(11) | BUTTON(9), r = BUTTON(12) | BUTTON(10);
+            break;
+        default:  // (PlayStation, and most plain pads)
+            l3 = BUTTON(11), r3 = BUTTON(12);
+            l  = BUTTON(5) | BUTTON(7), r = BUTTON(6) | BUTTON(8);
+            break;
+    }
+    // The right stick and the right shoulders are the left button. On the
+    // CD32 the shoulders are its pad's.
+    *left  = r3 | (s_cd32 ? 0 : r);
+    *right = l3 | (s_cd32 ? 0 : l);
+}
+
 bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
     static uint32_t sequence;
     static uint8_t  last, last_cd32;
     static bool     announced;
+    static bool     tapped;  // the last call showed a press that was over already: this one lets it go
     if (!s_started) {
         return false;
     }
     badge_hid_state_t state;
     badge_hid_take_state(&state, false, true);
-    if (state.sequence == sequence && (state.gamepad_pressed | state.gamepad_released) == 0) {
+    if (state.sequence == sequence && (state.gamepad_pressed | state.gamepad_released) == 0 && !tapped) {
         return false;
     }
     sequence                = state.sequence;
+    tapped                  = (state.gamepad_pressed & ~state.gamepad.usage_buttons) != 0;
     uint8_t                 now = 0, pad = 0;
     const gamepad_report_t* g   = &state.gamepad;
     if (state.gamepad_seen && g->valid) {
         if (!announced) {
             ESP_LOGI(TAG, "gamepad: %s %s", state.manufacturer, state.product);
             announced = true;
+            // (where its right stick lies now is its rest)
+            padmouse_plug(&s_stick, g->rx, g->ry);
+            if (s_stick.band[0] || s_stick.band[1]) {
+                ESP_LOGI(TAG, "right stick rests at %d, %d: band %d, %d", g->rx - 128, g->ry - 128, s_stick.band[0],
+                         s_stick.band[1]);
+            }
         }
         // Home, or Select with Start: the menu, on the press
         const bool menu = pad_asks_menu(g);
@@ -165,6 +211,12 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
         // dead.
         s_pad_held       &= g->usage_buttons;
         const uint32_t b  = (g->usage_buttons | state.gamepad_pressed) & ~s_pad_held;
+        // The right stick is the mouse, and these buttons are the mouse's
+        uint32_t left, right;
+        click_bits(g->numbering, &left, &right);
+        s_stick_x       = g->rx;
+        s_stick_y       = g->ry;
+        s_stick_buttons = (uint8_t)(((b & left) ? 1 : 0) | ((b & right) ? 2 : 0));
         if (s_cd32) {
             now |= (b & 0x001) ? AMIGA_JOY_FIRE : 0;
             now |= (b & 0x002) ? AMIGA_JOY_FIRE2 : 0;
@@ -174,12 +226,17 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
             pad |= (b & 0x0A0) ? AMIGA_CD32_FORWARD : 0;
             pad |= (b & 0x300) ? AMIGA_CD32_PLAY : 0;
         } else {
-            now |= (b & 0x0F) ? AMIGA_JOY_FIRE : 0;
+            // (a mouse button is no fire button: on a pad that counts a
+            // stick's press among its first four)
+            now |= (b & 0x0F & ~(left | right)) ? AMIGA_JOY_FIRE : 0;
         }
     } else {
-        announced      = false;
-        s_pad_menu_was = false;
-        s_pad_held     = 0;
+        announced       = false;
+        s_pad_menu_was  = false;
+        s_pad_held      = 0;
+        s_stick_x       = 128;  // (pulled out: the pointer stops, its buttons are up)
+        s_stick_y       = 128;
+        s_stick_buttons = 0;
     }
     if (now == last && pad == last_cd32) {
         return false;
@@ -191,6 +248,25 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
     return true;
 }
 
+bool usb_hid_poll_stick(bool mouse, int* dx, int* dy, uint8_t* buttons) {
+    static uint8_t last;
+    const int64_t  now = esp_timer_get_time();
+    const int64_t  us  = s_stick_at ? now - s_stick_at : 0;
+    s_stick_at         = now;
+    *dx                = 0;
+    *dy                = 0;
+    uint8_t held       = 0;
+    if (s_started && mouse) {
+        padmouse_step(&s_stick, s_stick_x, s_stick_y, us, dx, dy);
+        held = s_stick_buttons;
+    } else {
+        padmouse_stop(&s_stick);
+    }
+    *buttons           = held;
+    const bool changed = *dx != 0 || *dy != 0 || held != last;
+    last               = held;
+    return changed;
+}
 
 bool usb_hid_menu_wanted(tpk_device_t* by) {
     if (s_menu_by < 0) {
@@ -226,7 +302,10 @@ void usb_hid_menu(tpk_menu_usb_t* usb) {
 }
 
 void usb_hid_menu_closed(void) {
-    s_menu_by = -1;
+    s_menu_by  = -1;
+    s_stick_at = 0;
+    padmouse_stop(&s_stick);
+    s_stick_buttons = 0;  // (what is down now is held, see s_pad_held; what is up is up)
     if (!s_started) {
         return;
     }

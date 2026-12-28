@@ -5,7 +5,8 @@
 #
 #   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
 #                                   the five builds, keystest, statstest,
-#                                   amenutest, starttest, statelayout, settingstest, drawtest and gapfadetest
+#                                   amenutest, starttest, statelayout, settingstest, drawtest, gapfadetest
+#                                   and padmousetest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
@@ -43,7 +44,7 @@ PAX_LIB := $(B)/pax/libpax_gfx.a
 PAX_INC := -I$(PAX)/core/include -I$(PAX)/core/src/ptq/src
 
 all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest \
-     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest $(B)/gapfadetest
+     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest $(B)/gapfadetest $(B)/padmousetest
 	mkdir -p $(B)/out $(B)/out/cd
 	$(B)/cdimagetest $(B)/out/cd
 	$(B)/keystest
@@ -54,6 +55,7 @@ all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest
 	$(HERE)statelayout.sh
 	$(B)/drawtest
 	$(B)/gapfadetest
+	$(B)/padmousetest
 
 $(B)/.trees: $(HERE)mktrees.sh $(wildcard $(PROJ)/patches/*.diff) $(HERE)ref/hang-fix-original.diff $(PROJ)/core/.patched
 	$(HERE)mktrees.sh
@@ -108,6 +110,16 @@ $(B)/cdimagetest: $(HERE)cdimagetest.c $(PORT)/cdimage.c $(PORT)/cdimage.h
 $(B)/settingstest: $(HERE)settingstest.c $(PORT)/settings.c $(PORT)/settings.h $(PORT)/drawrate.h
 	mkdir -p $(B)
 	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)settingstest.c $(PORT)/settings.c
+
+# usb_hid.c as it is, with stand-ins for the USB host (the BSP's and the
+# port kit's own headers: managed_components, as starttest.sh)
+$(B)/padmousetest: $(HERE)padmousetest.c $(PORT)/padmouse.c $(PORT)/padmouse.h $(PORT)/usb_hid.c $(PORT)/usb_hid.h
+	mkdir -p $(B)
+	$(CC) -O1 -g $(WARN) -Werror -fsanitize=address,undefined -I$(HERE)startstubs \
+	    -I$(PROJ)/managed_components/badgeteam__badge-bsp -I$(PROJ)/managed_components/badgeteam__hid-host/include \
+	    -I$(PROJ)/port-kit/components/tpk_badge_hid/include -I$(PROJ)/port-kit/components/tpk_menu/include \
+	    -I$(PORT) -I$(PROJ)/core/esp32ami/components/amiga/include \
+	    -o $@ $(HERE)padmousetest.c $(PORT)/usb_hid.c $(PORT)/padmouse.c -lm
 
 $(B)/gapfadetest: $(HERE)gapfadetest.c $(PORT)/gapfade.c $(PORT)/gapfade.h
 	mkdir -p $(B)
