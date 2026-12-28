@@ -439,6 +439,10 @@ static void set_time_zone(void) {
 }
 
 void app_main(void) {
+    // Never run, only there: it moves the end of the code off a 64 KB page edge. The bootloader does not map a last
+    // page that holds at most 0x20 bytes, and the release build of 73c9e8e hung before app_main() for its last 28.
+    // tools/check-page-tail.py stops a build that ends so again: change the size here.
+    __asm__ volatile("j 1f\n.space 128\n1:");
     const bool crashed = crashlog_pending();
 #ifdef AMIGA_RELEASE
     // A release build keeps no crash report: after a crash, back to the launcher

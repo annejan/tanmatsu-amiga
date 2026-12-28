@@ -264,6 +264,7 @@ checkbuildenv:
 .PHONY: build
 build: check-sdk icons checkbuildenv core sdkconfig-fresh
 	source "$(IDF_SOURCE)" >/dev/null && idf.py $(IDF_PARAMS) build
+	python3 -I tools/check-page-tail.py $(BUILD)/application.bin
 
 # An sdkconfig older than one of its defaults files goes: ESP-IDF reads the
 # defaults only when it makes the sdkconfig, so a changed sdkconfigs/* would
