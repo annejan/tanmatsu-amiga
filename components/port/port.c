@@ -2263,8 +2263,7 @@ static tpk_menu_config_t s_menu_config = {
     .picture = menu_picture,
     .show    = menu_show,
     .volume  = amenu_volume_key,
-    .accent  = AMENU_ACCENT,
-    .mark    = AMENU_MARK,
+    // (no accent and no mark: the common blue of all emulators)
 };
 
 // The menu's record, as the Amiga is now

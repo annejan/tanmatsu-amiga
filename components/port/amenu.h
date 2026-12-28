@@ -26,22 +26,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "amenu_mark.h"
 #include "tpk_menu.h"
-
-// The Amiga's own touch in the common look, for tpk_menu_config_t: the
-// orange of Workbench 1.3, a little quieter, and a 3.5 inch disk
-// (amenu_mark.h). This is the one line to change: 0 is the common blue with
-// no mark.
-#define AMENU_TOUCH 1
-
-#if AMENU_TOUCH
-#define AMENU_ACCENT 0xE8913C
-#define AMENU_MARK   amenu_mark
-#else
-#define AMENU_ACCENT 0
-#define AMENU_MARK   NULL
-#endif
 
 #define AMENU_SLOTS   4  // save states, for each disk in DF0:
 #define AMENU_NEW_HDS 3  // the sizes of a new hard disk

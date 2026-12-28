@@ -59,7 +59,10 @@ Not yet: the list of files in place of the questions at the start, and
 going on where the Amiga was left.
 
 How it was tested. By hand on the badge, by the owner on 2026-12-28: a
-test build of this menu ("yes works perfectly"). By script on the badge,
+test build of this menu ("yes works perfectly"). That build had the menu
+in orange with a mark of a disk. This version has the common blue of all
+emulators and no mark, and differs from that build in nothing else. By
+script on the badge,
 with nobody there, in debug test builds, with an A500, Kickstart 1.3 and
 Desert Dream: every row of the main menu, a disk change by Left and Right,
 Save and Load, the lists of disks, hard disks, Kickstarts and machines,

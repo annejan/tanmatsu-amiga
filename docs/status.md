@@ -200,7 +200,10 @@ is black). So the two emulators agree, and there is no reference yet
 for what a real CDTV shows.
 
 The menu of 0.17.0 (the port kit's `tpk_menu`). The owner tried a test
-build by hand on the badge on 2026-12-28 ("yes works perfectly"). Debug
+build by hand on the badge on 2026-12-28 ("yes works perfectly"). That
+build, and those of the scripts below, had the menu in orange with a mark
+of a disk; 0.17.0 has the common blue of all emulators and no mark, and
+nothing else differs. Debug
 test builds played it by script on the badge with nobody there, with an
 A500, Kickstart 1.3 and Desert Dream: the power button opens and closes
 it; Left and Right on Disk change the disk; Save and Load (1.1 MB, 0.7 and

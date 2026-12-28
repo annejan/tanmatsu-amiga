@@ -130,8 +130,7 @@ static tpk_menu_config_t config = {
     .picture = script_picture,
     .show    = script_show,
     .volume  = amenu_volume_key,
-    .accent  = AMENU_ACCENT,  // as the app has them
-    .mark    = AMENU_MARK,
+    // (no accent and no mark, as the app: the common blue)
 };
 
 // ---- The same things by each device ----------------------------------------------
