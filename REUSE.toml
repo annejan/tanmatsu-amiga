@@ -143,14 +143,6 @@ precedence = "override"
 SPDX-FileCopyrightText = ["1992, 1993 The Regents of the University of California", "2026 Robert Lucencic"]
 SPDX-License-Identifier = "BSD-3-Clause"
 
-# USB mice, gamepads and keyboards: konsool-HID's badge_hid, as in
-# tanmatsu-descent. Its sources carry their own SPDX headers.
-[[annotations]]
-path = "components/badge_hid/**"
-precedence = "closest"
-SPDX-FileCopyrightText = "2025 Badge.Team"
-SPDX-License-Identifier = "MIT"
-
 # The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
 # which is CC0-1.0.
 [[annotations]]

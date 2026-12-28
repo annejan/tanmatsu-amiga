@@ -18,7 +18,7 @@ idf_component_register(
         overlay.c
         stats.c
         keys.c
-        menu.c
+        amenu.c
         settings.c
         drawrate.c
         rofiles.c
@@ -33,7 +33,6 @@ idf_component_register(
     REQUIRES amiga
     PRIV_REQUIRES
         badge-bsp
-        badge_hid
         bootloader_support
         esp_driver_gptimer
         esp_driver_i2s
@@ -46,6 +45,8 @@ idf_component_register(
         freertos
         heap
         pax-gfx
+        tpk_badge_hid
+        tpk_menu
     LDFRAGMENTS linker.lf
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter)

@@ -12,7 +12,8 @@ of the debug build and the checks on the PC. Building the app is in the
 | `patches/` | The changes to them (below) |
 | `tools/get-core.sh` | Copies the emulator to `core/` and applies the patches |
 | `components/port/` | The badge side: the tasks, the panel, the sound, the keys, the menu, the settings, the figures |
-| `components/badge_hid/` | USB mice, gamepads and keyboards (from konsool-HID) |
+| `port-kit/` | The Tanmatsu port kit, as a git submodule. Of it the app builds `tpk_menu` (the common menu of the emulators) and `tpk_badge_hid` (USB mice, gamepads and keyboards, from konsool-HID) |
+| `components/port/amenu.c` | The Amiga's rows in that menu; `port.c` carries out what they ask |
 | `main/main.c` | The start: the SD card, the choices, then `port_run()` |
 | `hosttest/` | Checks on the PC (below) |
 | `metadata/` | The launcher's name, description and icons |
@@ -111,13 +112,42 @@ If no frame comes for 30 seconds (not while the menu is open), the debug
 build writes where each task waits, and restarts.
 
 Where core 1's time goes: put an empty file `/sd/amiga/profile` on the
-card. The debug build then keeps core 1's program counter 10000 times a
+card (a test build: in `/sd/amiga-test`, and so for `prof.bin`). The debug build then keeps core 1's program counter 10000 times a
 second (the last 6.5 seconds outside the menu) and writes them to
 `/sd/amiga/prof.bin` when you go back to the launcher.
 `tools/prof.py prof.bin build/tanmatsu/application.elf riscv32-esp-elf-nm`
 names the functions; `(translated 68EC020 code, PSRAM)` is the A1200's
 translator's output. A `profile` file that begins with `0` samples core 0
 in its place (the FMV card's decoder runs there).
+
+## A test build, and a run with nobody at the badge
+
+`make build DEVICE=tanmatsu TEST=1` (with or without `RELEASE=1`) makes a
+build that stands beside the released app: it is `test.amiga` in the
+launcher ("Amiga menu test"), reads Kickstarts, disks, hard disks and CDs
+from `/sd/amiga`, and keeps what it writes itself in `/sd/amiga-test`: the
+last choices, the save states, the CD32's and the CDTV's memory, the log,
+the figures. (A new blank hard disk still goes to `/sd/amiga`, and "Disk
+writes" writes the image that is in the drive.)
+
+A debug build runs the Amiga without keys when the file `autorun` is in
+its own folder (`/sd/amiga`; the test build's: `/sd/amiga-test`): the start
+takes the last choices without asking, so put `amiga500.cfg` there first.
+Its lines are steps at a frame of the run, in order: `save <slot> <frame>`,
+`load <slot> <frame>`, `machine <choice> <frame>`, `fire <frame>`, `up`,
+`down`, `left`, `right <frame>`, `play <frame>` and `leave <frame>`.
+
+One more line plays the menu: `keys <steps>`, with commas between the
+steps. A number waits that many milliseconds. `power`, `esc`, `up`,
+`down`, `left`, `right`, `enter`, `back`, `home`, `end` and `f1` are that
+key, put into the board support's queue as its own task does; `down*3000`
+holds it that long; `=x` is the letter x. `shot` writes the picture to
+`shot-a.raw`, `shot-b.raw` and so on: the menu's while it shows, else the
+Amiga's. The port kit's `tools/shot2png.py` makes a PNG of each. The log
+has a line for each picture, for what the menu asked of the Amiga, and for
+the menu's opening and closing. A script cannot make a gamepad or a mouse:
+those are USB reports. A test build takes `autorun` away when it has read
+it.
 
 ## PC checks
 
@@ -129,7 +159,7 @@ It also builds the port's plain-C parts and PAX. It takes PAX from
 
 ```
 make build DEVICE=tanmatsu   # once: fetches PAX
-make hosttest                # builds the checks; runs keystest, statstest, settingstest, menutest, drawtest, cdimagetest, gapfadetest
+make hosttest                # builds the checks; runs keystest, statstest, settingstest, amenutest, drawtest, cdimagetest, gapfadetest
 hosttest/run.sh ew1m <kickstart 3.1> <disk.adf> - 1024 0 3000 3000
 P40=1518 hosttest/run.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 512 17000 16247
 hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
@@ -197,9 +227,15 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   and `.dms` runs in DF0 on the app's build, and each frame's picture,
   sound and 68000 PC must be the same for all. Make an `.adz` with
   `gzip -9 -n -c x.adf > x.adz`.
-- `keystest`, `statstest`, `settingstest` and `menutest` check the key map,
-  the figures line, the settings file and the menu. `menutest` also draws
-  each page of the menu to `hosttest/build/out/menu-*.png`.
+- `keystest`, `statstest` and `settingstest` check the key map, the
+  figures line and the settings file.
+- `amenutest.sh` plays every page of the menu three times, by the keys
+  only, by a gamepad only and by a mouse only, through the BSP's own input
+  events and the USB library's own gamepad report (the port kit's scripted
+  badge). The Amiga's side is a stand-in that writes down what it was
+  asked, so the test also checks what each row asks of the Amiga. It
+  draws the pages to `hosttest/build/out/menu/`. Run it alone with
+  `hosttest/amenutest.sh [folder]`.
 - `drawtest` checks the rule of the draw rate auto: step by step, and on
   frame times shaped like the ones measured on the badge (Desert Dream's
   heavy parts at 88 to 96 %, a heavy part followed by one at full speed,

@@ -427,6 +427,7 @@ void app_main(void) {
         return;
     }
     mkdir(PORT_DIR, 0777);
+    mkdir(PORT_OWN, 0777);  // (a test build's own folder; else the same one)
 #ifndef AMIGA_RELEASE
     // No serial console on the Tanmatsu: the log goes to the card
     sdlog_start(PORT_LOG, PORT_LOG_OLD);
@@ -560,7 +561,7 @@ void app_main(void) {
 #ifndef AMIGA_RELEASE
         // (debug builds: an autorun file starts with them, nobody asked; port.c)
         struct stat auto_st;
-        const int   answer = stat(PORT_DIR "/autorun", &auto_st) == 0
+        const int   answer = stat(PORT_OWN "/autorun", &auto_st) == 0
                                  ? 0
                                  : choose("The last choices:", s_message, s_start, 2, 0, FOOT_NEXT);
 #else

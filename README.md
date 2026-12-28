@@ -63,8 +63,8 @@ folder `/amiga`:
 A Kickstart ROM is under copyright. Use the ROM of your own Amiga, or buy one
 (for example with Amiga Forever).
 
-The floppy disks are read only unless the menu's "FD writes" is on (it is
-off at first). Off, the app opens no floppy image for writing, and a
+The floppy disks are read only unless "Disk writes" in the menu's Options
+is on (it is off at first). Off, the app opens no floppy image for writing, and a
 program that saves to a floppy tells you that the disk is write protected.
 On, the Amiga writes to `.adf`, `.adz` and `.dms` images: the written
 tracks go to the file 2 seconds after the last write, when the menu opens,
@@ -138,8 +138,8 @@ allocate ExpMem" with 4 MB, and runs with 8 MB.
 > **Save states are not possible while a hard disk is in.** A state holds
 > the Amiga's memory, but not the hard disk. A state loaded later would
 > not match what is on the disk, and the Amiga could damage its files. The
-> menu's States line says "not with a hard disk in". Choose "(none)" as
-> the hard disk to use save states again.
+> menu has no Save and no Load row then. Choose "No hard disk" to use save
+> states again.
 
 The hard disk is DH0:. Kickstart finds it while it starts, so a change of
 hard disk restarts the Amiga (the menu asks first). Kickstart 3.1 uses the
@@ -147,8 +147,8 @@ IDE port of Gayle, as an A600; Kickstart 1.3 uses a small autoconfig board
 with its own driver in ROM. Both read the disk's RDB (Rigid Disk Block).
 An image without an RDB (one partition only) also works.
 
-To start with a new disk: in the menu, choose Hard disk, then "New blank
-hard disk of 40 MB" (or 100 or 500 MB). The app makes
+To start with a new disk: in the menu, choose Options, Hard disk, then "New
+blank hard disk of 40 MB" (or 100 or 500 MB). The app makes
 `/amiga/harddisk-<size>mb.hdf` with one partition (DH0:, bootable, the old
 filesystem, which every Kickstart has). Making a 500 MB disk can take a
 while. Then start Workbench from a floppy and format DH0: (Workbench 3.1:
@@ -156,7 +156,7 @@ select the disk's icon, then Icons > Format Disk). Kickstart 2.0 and later
 can format it as FFS. Copy Workbench to it with the Install disk, or with
 the Shell.
 
-The menu line "HD writes" switches the writes off and on (Left and Right).
+"Hard disk writes" in the menu's Options switches the writes off and on.
 Off: the app opens the image read only, and the Amiga cannot change it.
 A program that tries to write gets "write error on disk block" (Retry or
 Cancel). Workbench starts from such a disk, but cannot save anything. Use
@@ -242,8 +242,7 @@ press F.
 | logo+Backspace | Del |
 | logo+right Shift | Caps Lock |
 | Volume keys | The volume of the speaker |
-| Power button | The menu |
-| Power button twice (within 1.5 s) | Back to the launcher |
+| Power button | The menu, and in the menu: back to the Amiga |
 | logo+M, logo+Esc | The menu |
 | logo+F | The speed figures on the screen, on or off |
 | logo+D | The draw rate: auto, every frame, every 2nd frame, every 4th frame |
@@ -269,7 +268,7 @@ Delete gives Del.
 A USB mouse is the Amiga's mouse in port 1. A USB gamepad is the joystick
 in port 2.
 
-The menu line "Port 1" puts a joystick in port 1 in place of the mouse.
+"Port 1" in the menu's Options puts a joystick in port 1 in place of the mouse.
 The badge's keys (the arrow keys, left space fire, middle space the second
 button) are then that joystick, and the USB gamepad stays the joystick in
 port 2: two players, or a game that reads its joystick in port 1. The mouse
@@ -285,42 +284,60 @@ still go to the Amiga's keyboard too.
 
 ## The menu
 
-The power button, logo+M or logo+Esc opens the menu. The Amiga stops
-between two frames while the menu is open. The sound is silent. The keys
-that were down are let go, so no key stays down on the Amiga.
+The power button opens the menu, and closes it again from every page. So do
+logo+M and logo+Esc, the Home button of a USB gamepad (or Select with
+Start), and a click of the mouse's wheel. The Amiga stops between two
+frames while the menu is open. The sound is silent. The keys that were down
+are let go, so no key stays down on the Amiga.
 
-Two presses of the power button within 1.5 seconds go back to the launcher.
-After the menu closes, the next press opens the menu again.
+It is the common menu of the emulators for the Tanmatsu (the port kit's
+`tpk_menu`), with the Amiga's rows. The keyboard, a gamepad and a mouse can
+each do all of it; the bottom line shows the keys of the one used last, and
+F1 shows the app's keys.
 
-| Line | What it does |
+| Row | What it does |
 |---|---|
-| Back to the Amiga | The Amiga goes on where it stopped. |
-| DF0, DF1 | Enter shows the disk images. Choose one, or "Eject". |
-| CD (the CD32, in the place of DF0) | Enter shows the CD images and "(none)". The disc changes as through the lid: the drive is empty for a second, then the new disc is in. The CD32's CD player goes on with the new disc; a CD32 that booted from its CD restarts, and a CD32 without a disc boots the one put in. The save states are those of the new CD. |
-| FD writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf`, `.adz` and `.dms` images (Left and Right). The disks in the drives go in again, writable or protected. |
-| Hard disk | Enter shows the `.hdf` files, "(none)" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
-| HD writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected (Left and Right). |
-| Reset the Amiga | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
-| States | Save the whole Amiga to the SD card, or load it again. Three slots for each disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("FD writes" on) does not load. Not possible while a hard disk is in. On the A1200 a state is about 2.2 MB, 6.5 MB with 4 MB fast RAM, 10.6 MB with 8 MB. On the CD32 the slots are those of the CD (`/sd/amiga/states/<cd>-<slot>.ast`, about 2.5 MB). A CD32 state holds the CD drive and where its music plays, and loads only with the same CD in the drive; the NVRAM is not in it (it keeps what the games saved last). |
-| Machine | Choose the A500, the A1200 or the CD32, and the memory. The Amiga restarts. If the Kickstart in use does not fit the new machine, the app takes the first Kickstart on the card that fits it. If none fits, the Amiga stays as it was. |
-| Kickstart | Choose another Kickstart. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
-| Port 1 | The mouse (the default), or a joystick on the badge's keys (Left and Right). See [Keys](#keys). |
-| View | How the picture fills the screen (Left and Right). |
-| Colours | `monitor`: the colours as a PAL monitor shows them, with darker middle steps (the default). `direct`: each 4-bit gun as it is, brighter (as 0.2.0). Left and Right. |
-| Draw | The draw rate: auto, every frame, every 2nd, every 4th (Left and Right). |
-| Volume | The volume of the speaker, in steps of 5 % (Left and Right). |
-| Figures | The speed figures on the screen, on or off (Left and Right). |
-| Leave to the launcher | Back to the launcher. |
+| Back to the game | The Amiga goes on where it stopped. |
+| Disk | The disk in DF0:. Left and Right put the next or the last disk image in, without a reset, and the menu stays. Enter shows all of them, with "No disk" to take it out; the one chosen goes in and the Amiga goes on. |
+| CD (the CD32 and the CDTV, in the place of Disk) | Enter shows the CD images and "No CD". The disc changes as through the lid: the drive is empty for a second, then the new disc is in. The CD32's CD player goes on with the new disc; a CD32 that booted from its CD restarts, and a CD32 without a disc boots the one put in. The save states are those of the new CD. |
+| Save, Load | The whole Amiga to the SD card, and back. The row shows the slot and the date of what it holds; Left and Right choose another of the four slots. Enter saves over it or loads it, and the Amiga goes on. The slots belong to the disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("Disk writes" on) does not load. On the A1200 a state is about 2.2 MB, 6.5 MB with 4 MB fast RAM, 10.6 MB with 8 MB. On the CD32 the slots are those of the CD (about 2.5 MB). A CD32 state holds the CD drive and where its music plays, and loads only with the same CD in the drive; the NVRAM is not in it (it keeps what the games saved last). **With a hard disk in, both rows are gone:** the image changes as the Amiga runs. |
+| Options | The page below. |
+| Other game | The list of the disk images (of the CD images on the CD32 and the CDTV). The one chosen goes into DF0: and the Amiga starts again. |
+| Leave | Back to the launcher. |
 
-A restart (Kickstart, machine or hard disk) loses what the Amiga was doing. The menu
-asks first: Enter restarts, Esc goes back. The disks stay in the drives.
+Options:
 
-In the menu: Up and Down choose, Left and Right change a value, Enter (or a
-space bar) does it, Esc (or Backspace) goes back one page. On the pages
-with the disks, the Kickstarts and the memory, Left goes back too, and `*`
-marks the one in use now. The bottom lines show the keys of each page. The
-power button leaves to the launcher. The menu saves the choices to
-`amiga500.cfg` when it closes.
+| Row | What it does |
+|---|---|
+| Volume | The volume of the speaker, in steps of 5. The volume keys do the same. |
+| Picture | How the picture fills the screen: see [Views](#views). |
+| Port 1 | The mouse (the default), or a joystick on the badge's keys. See [Keys](#keys). |
+| Second drive | The disk in DF1:. Enter shows the disk images and "No disk". |
+| Hard disk | Enter shows the `.hdf` files, "No hard disk" and new blank disks of 40, 100 and 500 MB. The Amiga restarts. See [Hard disks](#hard-disks). |
+| Kickstart | Enter shows the Kickstarts on the card. The Amiga restarts. A Kickstart that does not fit the machine is refused, and the Amiga stays as it was. |
+| Machine | Enter shows the A500, the A1200, the CD32 and the CDTV, each with its memory. The Amiga restarts. If the Kickstart in use does not fit the new machine, the app takes the first Kickstart on the card that fits it. If none fits, the Amiga stays as it was. |
+| Disk writes | Off: the floppy disks are write protected (the default). On: the Amiga writes to `.adf`, `.adz` and `.dms` images. The disks in the drives go in again, writable or protected. |
+| Hard disk writes | On: the Amiga writes to the hard disk image (the default). Off: the image is write protected. |
+| Colours | `monitor`: the colours as a PAL monitor shows them, with darker middle steps (the default). `direct`: each 4-bit gun as it is, brighter (as 0.2.0). |
+| Draw rate | Auto, every frame, every 2nd, every 4th: see [Draw rate](#draw-rate). |
+| Speed figures | The speed figures on the screen, on or off. |
+| Keys | The app's keys, on the badge and on a gamepad. |
+| Restart | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
+
+A restart (Kickstart, Machine, Hard disk, Restart) loses what the Amiga was
+doing. The menu asks first, with "No" chosen. The disks stay in the drives.
+
+| | Keyboard | Gamepad | Mouse |
+|---|---|---|---|
+| Another row | Up, Down; a letter jumps to the next name that starts with it | D-pad or left stick | Move, or the wheel |
+| Choose | Enter, or a space bar | The bottom button | Click |
+| Change a value | Left, Right | Left, Right | Click on `<` or `>` |
+| A page further in a long list | Left, Right | Left, Right | |
+| Back a page | Esc, or Backspace | The right button | The right button |
+| Close the menu | Power, or Fn+Esc | Home, or Select with Start | |
+
+A line at the bottom says why something could not be done, in red. The menu
+saves the choices to `amiga500.cfg` when it closes.
 
 ## Views
 
@@ -351,7 +368,7 @@ emulation more time.
 | every 2nd frame | 25 |
 | every 4th frame | 12.5 |
 
-To change it, press logo+D or use the menu's "Draw" line. A notice shows
+To change it, press logo+D or use "Draw rate" in the menu's Options. A notice shows
 `draw auto` or `draw 1/2`. The menu shows what auto uses now.
 
 Auto looks at the frames of each half second (25 frames):
@@ -430,14 +447,16 @@ The app as a whole is under the GNU General Public License, version 3 or
 later. The port is under that licence. esp32ami, esp32emu, Musashi and the
 patches are under the MIT licence; patch 48's `dms.c` (from xDMS) is
 public domain. Some other files have other licences:
-BSD-2-Clause, CC0-1.0, and the Unlicense or CC0-1.0 (in badge_hid). Each
-file says which, or `REUSE.toml` does. Parts of esp32emu that the app does
+BSD-2-Clause, CC0-1.0, and the Unlicense or CC0-1.0 (in the port kit's USB
+library). The menu's letters are the font Saira Regular, under the SIL Open
+Font License 1.1. Each file says which, or `REUSE.toml` does. Parts of esp32emu that the app does
 not build have other licences again (Apache-2.0, BSD-1-Clause,
 BSD-3-Clause, SoftFloat's); `REUSE.toml` names them. `reuse
 --include-submodules lint` passes.
 
-`LICENSE` has the GNU General Public License, and the MIT and BSD-2-Clause
-texts with the copyright notices of the parts under them. ESP-IDF, the BSP
+`LICENSE` has the GNU General Public License, the MIT and BSD-2-Clause
+texts with the copyright notices of the parts under them, and the font's
+licence. ESP-IDF, the BSP
 and the components they fetch are linked into the app under their own
 licences (Apache-2.0 and BSD-3-Clause among them).
 

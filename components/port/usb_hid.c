@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // See usb_hid.h. USB keyboards go straight into the BSP's input queue (in
-// badge_hid), like the built-in one.
+// tpk_badge_hid), like the built-in one.
 
 #include "usb_hid.h"
+
+#include <string.h>
 
 #include "amiga.h"
 #include "badge_hid_host.h"
@@ -61,10 +63,23 @@ void usb_hid_stop(void) {
     }
 }
 
+// Where the mouse was when the Amiga last read it, and what the menu left
+static int  s_mouse_x, s_mouse_y;
+static bool s_mouse_seen;
+static bool s_mouse_wait_up;  // a button was down when the menu closed: not the Amiga's until it is up
+static bool s_pad_wait_up;
+static bool s_pad_menu_was;  // Home, or Select with Start, was down at the last look
+static int  s_menu_by = -1;  // a tpk_device_t: the menu was asked for; -1: it was not
+
+#define MOUSE_BUTTONS 0x03  // left and right are the Amiga's
+#define MOUSE_WHEEL   0x04  // the wheel's click is the menu
+
+static bool pad_asks_menu(const gamepad_report_t* g) {
+    return g->valid && (g->buttons.home || (g->buttons.select && g->buttons.start));
+}
+
 bool usb_hid_poll_mouse(int* dx, int* dy, uint8_t* buttons) {
     static uint32_t sequence;
-    static int      x, y;
-    static bool     seen;
     if (!s_started) {
         return false;
     }
@@ -74,18 +89,27 @@ bool usb_hid_poll_mouse(int* dx, int* dy, uint8_t* buttons) {
         return false;
     }
     sequence = state.sequence;
-    if (!seen) {
+    if (!s_mouse_seen) {
         ESP_LOGI(TAG, "mouse: %s %s", state.manufacturer, state.product);
-        x    = state.mouse_x;
-        y    = state.mouse_y;
-        seen = true;
+        s_mouse_x    = state.mouse_x;
+        s_mouse_y    = state.mouse_y;
+        s_mouse_seen = true;
     }
-    *dx = state.mouse_x - x;
-    *dy = state.mouse_y - y;
-    x   = state.mouse_x;
-    y   = state.mouse_y;
+    *dx       = state.mouse_x - s_mouse_x;
+    *dy       = state.mouse_y - s_mouse_y;
+    s_mouse_x = state.mouse_x;
+    s_mouse_y = state.mouse_y;
+    if (state.mouse_pressed & MOUSE_WHEEL) {
+        s_menu_by = TPK_MOUSE;
+    }
     // A click shorter than a poll still shows as pressed once
-    *buttons = (uint8_t)((state.mouse.buttons.val | state.mouse_pressed) & 0x07);
+    *buttons = (uint8_t)((state.mouse.buttons.val | state.mouse_pressed) & MOUSE_BUTTONS);
+    if (s_mouse_wait_up) {
+        if ((state.mouse.buttons.val & MOUSE_BUTTONS) == 0) {
+            s_mouse_wait_up = false;
+        }
+        *buttons = 0;
+    }
     return true;
 }
 
@@ -115,12 +139,25 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
             ESP_LOGI(TAG, "gamepad: %s %s", state.manufacturer, state.product);
             announced = true;
         }
+        // Home, or Select with Start: the menu, on the press
+        const bool menu = pad_asks_menu(g);
+        if (menu && !s_pad_menu_was) {
+            s_menu_by = TPK_PAD;
+        }
+        s_pad_menu_was = menu;
         // badge_hid scales the sticks to a byte with 128 in the middle
         now |= (g->dpad_up || g->ly < 64) ? AMIGA_JOY_UP : 0;
         now |= (g->dpad_down || g->ly > 192) ? AMIGA_JOY_DOWN : 0;
         now |= (g->dpad_left || g->lx < 64) ? AMIGA_JOY_LEFT : 0;
         now |= (g->dpad_right || g->lx > 192) ? AMIGA_JOY_RIGHT : 0;
-        const uint32_t b = g->usage_buttons | state.gamepad_pressed;
+        uint32_t b = g->usage_buttons | state.gamepad_pressed;
+        if (s_pad_wait_up) {
+            // The button that chose "Back to the game" is no fire button
+            if (g->usage_buttons == 0) {
+                s_pad_wait_up = false;
+            }
+            b = 0;
+        }
         if (s_cd32) {
             now |= (b & 0x001) ? AMIGA_JOY_FIRE : 0;
             now |= (b & 0x002) ? AMIGA_JOY_FIRE2 : 0;
@@ -133,7 +170,9 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
             now |= (b & 0x0F) ? AMIGA_JOY_FIRE : 0;
         }
     } else {
-        announced = false;
+        announced      = false;
+        s_pad_menu_was = false;
+        s_pad_wait_up  = false;
     }
     if (now == last && pad == last_cd32) {
         return false;
@@ -143,4 +182,53 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
     *joy      = now;
     *cd32     = pad;
     return true;
+}
+
+
+bool usb_hid_menu_wanted(tpk_device_t* by) {
+    if (s_menu_by < 0) {
+        return false;
+    }
+    *by       = (tpk_device_t)s_menu_by;
+    s_menu_by = -1;
+    return true;
+}
+
+void usb_hid_menu(tpk_menu_usb_t* usb) {
+    // badge_hid counts how far the mouse went since the start: the menu
+    // wants how far since the call before
+    static int x, y, scroll;
+    memset(usb, 0, sizeof(*usb));
+    if (!s_started) {
+        return;
+    }
+    badge_hid_state_t state;
+    badge_hid_take_state(&state, true, true);
+    usb->pad    = state.gamepad_seen;
+    usb->report = state.gamepad;
+    if (state.mouse_seen) {
+        usb->dx      = state.mouse_x - x;
+        usb->dy      = state.mouse_y - y;
+        usb->wheel   = state.mouse_scroll - scroll;
+        usb->buttons = state.mouse.buttons.val & MOUSE_BUTTONS;
+        usb->pressed = state.mouse_pressed & MOUSE_BUTTONS;
+    }
+    x      = state.mouse_x;
+    y      = state.mouse_y;
+    scroll = state.mouse_scroll;
+}
+
+void usb_hid_menu_closed(void) {
+    s_menu_by = -1;
+    if (!s_started) {
+        return;
+    }
+    badge_hid_state_t state;
+    badge_hid_take_state(&state, true, true);
+    s_mouse_x       = state.mouse_x;
+    s_mouse_y       = state.mouse_y;
+    s_mouse_wait_up = state.mouse_seen && (state.mouse.buttons.val & MOUSE_BUTTONS) != 0;
+    const bool pad  = state.gamepad_seen && state.gamepad.valid;
+    s_pad_wait_up   = pad && state.gamepad.usage_buttons != 0;
+    s_pad_menu_was  = pad && pad_asks_menu(&state.gamepad);
 }

@@ -82,6 +82,11 @@ uint16_t* panel_alloc_source(void) {
                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
+uint16_t* panel_alloc_picture(int w, int h) {
+    return heap_caps_aligned_calloc(BUFFER_ALIGNMENT, 1, align_up((size_t)w * (size_t)h * sizeof(uint16_t)),
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
 esp_err_t panel_init(void) {
     bsp_display_color_format_t format     = 0;
     bsp_display_endianness_t   endianness = BSP_DISPLAY_ENDIAN_LITTLE;

@@ -4,6 +4,41 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## Not released: the common menu (test build `test.amiga`)
+
+A test version, on the branch `menu`. It has not run on a badge yet.
+
+- The menu is the common menu of the emulators for the Tanmatsu (the port
+  kit's `tpk_menu`), with the Amiga's rows: Back to the game, Disk, Save,
+  Load, Options, Other game, Leave. Options has the other fourteen. The 17
+  rows of the old menu are all there; Reset is "Restart", States are Save
+  and Load, View is "Picture".
+- A USB gamepad and a USB mouse can each do all of the menu. The gamepad's
+  Home (or Select with Start) and a click of the mouse's wheel open it.
+- The power button opens the menu and closes it. Two presses no longer
+  leave to the launcher: that is the last row, Leave.
+- Left and Right on Disk put the next or the last disk in DF0:, and the
+  menu stays. Enter shows all disks.
+- Save and Load are rows of the menu, with the slot and the date of what it
+  holds. There are four slots for each disk (there were three).
+- Other game puts a disk in DF0: and starts the Amiga again.
+- The wheel's click is no longer the Amiga's middle mouse button.
+- The button of a gamepad or a mouse that chose in the menu is no press for
+  the Amiga until it was let go, and how far the mouse went in the menu
+  does not move the Amiga's pointer.
+- The USB library is the port kit's `tpk_badge_hid` (the app's own copy of
+  it is gone): it names a pad's buttons by their place, so the bottom
+  button chooses on a PlayStation pad too. The USB host library under it
+  went from 1.6.1 to 1.7.0 with this, the version that PicoDrive 0.1.1
+  has.
+- `make build DEVICE=tanmatsu RELEASE=1 TEST=1` makes the test build: it is
+  `test.amiga` in the launcher, reads Kickstarts and disks from
+  `/sd/amiga`, and keeps its own choices, save states and CD32 memory in
+  `/sd/amiga-test`.
+
+Not yet: the list of files in place of the questions at the start, and
+going on where the Amiga was left.
+
 ## 0.16.4
 
 Version 0.16.4 repairs the picture in some A500 demos and makes both

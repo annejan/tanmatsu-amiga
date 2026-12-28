@@ -5,7 +5,7 @@
 #
 #   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
 #                                   the five builds, keystest, statstest,
-#                                   menutest, settingstest, drawtest and gapfadetest
+#                                   amenutest, settingstest, drawtest and gapfadetest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
@@ -22,7 +22,8 @@
 #          HT_CD=: the CD32, with the app's akiko.c)
 # The front end (hosttest.c) links the port's views.c, overlay.c, stats.c
 # and rofiles.c (the read-only guard) and PAX for the overlay's text.
-# menutest draws the menu's pages with PAX into build/out.
+# amenutest.sh plays the menu's pages by the keys, by a gamepad and by a
+# mouse, with the port kit's tpk_menu, and draws them into build/out/menu.
 
 HERE    := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 PROJ    := $(abspath $(HERE)..)
@@ -39,17 +40,16 @@ APPDEFS := -DAMI_68000_ONLY -DM68K_NO_FPU -DHT_TUNED
 PAX_LIB := $(B)/pax/libpax_gfx.a
 PAX_INC := -I$(PAX)/core/include -I$(PAX)/core/src/ptq/src
 
-all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest $(B)/menutest \
+all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest \
      $(B)/settingstest $(B)/drawtest $(B)/cdimagetest $(B)/gapfadetest
 	mkdir -p $(B)/out $(B)/out/cd
 	$(B)/cdimagetest $(B)/out/cd
 	$(B)/keystest
 	$(B)/statstest $(B)/out/statstest-log.txt
 	$(B)/settingstest $(B)/out
-	$(B)/menutest $(B)/out
+	$(HERE)amenutest.sh $(B)/out/menu
 	$(B)/drawtest
 	$(B)/gapfadetest
-	for f in $(B)/out/menu-*.ppm; do magick "$$f" "$${f%.ppm}.png" && rm -f "$$f"; done
 
 $(B)/.trees: $(HERE)mktrees.sh $(wildcard $(PROJ)/patches/*.diff) $(HERE)ref/hang-fix-original.diff $(PROJ)/core/.patched
 	$(HERE)mktrees.sh
@@ -96,10 +96,6 @@ $(B)/keystest: $(HERE)keystest.c $(PORT)/keys.c $(PORT)/keys.h
 $(B)/statstest: $(HERE)statstest.c $(PORT)/stats.c $(PORT)/stats.h
 	mkdir -p $(B)
 	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) -o $@ $(HERE)statstest.c $(PORT)/stats.c
-
-$(B)/menutest: $(HERE)menutest.c $(PORT)/menu.c $(PORT)/menu.h $(PORT)/drawrate.h $(PAX_LIB)
-	mkdir -p $(B)
-	$(CC) -O1 -g $(WARN) -Werror -I$(PORT) $(PAX_INC) -o $@ $(HERE)menutest.c $(PORT)/menu.c $(PAX_LIB) -lm -lpthread
 
 $(B)/cdimagetest: $(HERE)cdimagetest.c $(PORT)/cdimage.c $(PORT)/cdimage.h
 	mkdir -p $(B)

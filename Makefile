@@ -1,6 +1,7 @@
 # Amiga 500 for the Tanmatsu: esp32ami's Amiga 500.
 #
 #   make build DEVICE=tanmatsu [RELEASE=1]     patches core/ first (tools/get-core.sh)
+#   make build DEVICE=tanmatsu RELEASE=1 TEST=1  a test build beside the released app (test.amiga)
 #   make install DEVICE=tanmatsu [RELEASE=1]   into AppFS, over badgelink
 #   make install-sd DEVICE=tanmatsu [RELEASE=1]  onto the SD card, over badgelink
 #   make uninstall-appfs                       the launcher's AppFS copy away (after install-sd)
@@ -35,6 +36,16 @@ ifeq ($(RELEASE), 1)
 VARIANT := -release
 VARIANT_SDKCONFIG := ;sdkconfigs/release
 endif
+# TEST=1: a test build that stands beside the released app: its own name in
+# the launcher, and its own folder on the card for what it writes (the last
+# choices, save states, the CD machines' memory): /sd/amiga-test. Kickstarts,
+# disks and hard disks are read from /sd/amiga as always.
+TEST ?= 0
+ifeq ($(TEST), 1)
+APP_SLUG := test.amiga
+APP_TITLE := Amiga menu test
+VARIANT := -test$(VARIANT)
+endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)
 FAT ?= 0
@@ -64,7 +75,7 @@ else
 $(error "The Amiga emulator only runs on the Tanmatsu: DEVICE=tanmatsu")
 endif
 
-IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE)
+IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE) -DAMIGA_TEST=$(TEST)
 
 #####
 

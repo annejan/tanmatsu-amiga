@@ -39,6 +39,9 @@ set(EXTRA_COMPONENT_DIRS
     ${CORE}/esp32ami/components/amiga
     ${CORE}/esp32emu/components/musashi
     ${CORE}/esp32emu/components/emudbg
+    # Of the port kit only the menu and the USB library that it reads
+    ${CMAKE_CURRENT_LIST_DIR}/port-kit/components/tpk_menu
+    ${CMAKE_CURRENT_LIST_DIR}/port-kit/components/tpk_badge_hid
 )
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # The version, for the log: metadata/metadata.json's
@@ -49,5 +52,8 @@ idf_build_set_property(COMPILE_DEFINITIONS "APP_VERSION=\"${app_version}\"" APPE
 # make build RELEASE=1: leave out the debugging aids (see the Makefile)
 if(AMIGA_RELEASE)
     idf_build_set_property(COMPILE_DEFINITIONS "AMIGA_RELEASE" APPEND)
+endif()
+if(AMIGA_TEST)
+    idf_build_set_property(COMPILE_DEFINITIONS "AMIGA_TEST" APPEND)
 endif()
 project(application)

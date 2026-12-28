@@ -21,7 +21,7 @@
 #include "riscv/csr.h"
 
 #define PROF_N    65536u  // a power of two
-#define PROF_FILE PORT_DIR "/prof.bin"
+#define PROF_FILE PORT_OWN "/prof.bin"
 
 static const char*        TAG = "prof";
 static uint32_t*          s_ring;
@@ -46,7 +46,7 @@ static void core0_task(void* arg) {
 }
 
 void prof_start(void) {
-    FILE* f = fopen(PORT_DIR "/profile", "r");
+    FILE* f = fopen(PORT_OWN "/profile", "r");
     if (!f) {
         return;
     }

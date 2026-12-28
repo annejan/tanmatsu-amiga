@@ -53,7 +53,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "keys.h"
-#include "menu.h"
+#include "amenu.h"
 #include "overlay.h"
 #include "panel.h"
 #include "rofiles.h"
@@ -61,6 +61,8 @@
 #include "settings.h"
 #include "speaker.h"
 #include "stats.h"
+#include "tpk_menu.h"
+#include "tpk_menu_port.h"
 #include "usb_hid.h"
 #include "views.h"
 
@@ -72,7 +74,7 @@ _Static_assert(KEYS_SC_SPACE == BSP_INPUT_SCANCODE_SPACE, "space scancode");
 _Static_assert(KEYS_SC_RELEASE == BSP_INPUT_SCANCODE_RELEASE_MODIFIER, "release bit");
 _Static_assert(KEYS_SC_LOGO == BSP_INPUT_SCANCODE_ESCAPED_LEFTMETA, "logo key scancode");
 // The menu's picture fits the panel at factor 1
-_Static_assert(MENU_W <= VIEW_PANEL_W && MENU_H <= VIEW_PANEL_H, "menu size");
+_Static_assert(TPK_MENU_W <= VIEW_PANEL_W && TPK_MENU_H <= VIEW_PANEL_H, "menu size");
 
 #define ROM_MAX         (512 * 1024)
 #define CHIP_MAX_KB     2048
@@ -195,6 +197,11 @@ static volatile bool     s_box_shown;
 static uint16_t* s_src;
 static uint16_t  s_tmp[AMIGA_SCREEN_WIDTH * 2];
 static uint16_t* s_menu_pic;
+#ifndef AMIGA_RELEASE
+// (debug builds, for a test's pictures: what is on the panel now)
+static volatile bool s_in_menu;           // the menu's picture, not the Amiga's
+static volatile int  s_shown_w, s_shown_h;  // the Amiga's in s_src; 0: none, or the FMV card's YUV
+#endif
 
 // ---- Names ----
 
@@ -1031,7 +1038,7 @@ static bool save_state(int slot, char* why, size_t len) {
     char path[160], part[168];
     state_path(slot, path, sizeof(path));
     snprintf(part, sizeof(part), "%s.new", path);
-    mkdir(PORT_DIR, 0777);
+    mkdir(PORT_OWN, 0777);
     mkdir(PORT_STATES, 0777);
     const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     bool      ok = fd >= 0 && file_io(fd, s_state, h.ram_at, true);
@@ -1538,6 +1545,10 @@ static void pres_task(void* arg) {
         panel_times_t times;
         esp_err_t     res = video ? panel_present_yuv((const uint8_t*)s_src, &layout, &times)
                                   : panel_present(s_src, &layout, &times);
+#ifndef AMIGA_RELEASE
+        s_shown_w = video ? 0 : layout.src_w;
+        s_shown_h = video ? 0 : layout.src_h;
+#endif
         portENTER_CRITICAL(&s_mux);
         s_cnt.render_us += (uint64_t)(t1 - t0);
         if (res == ESP_OK) {
@@ -1870,7 +1881,8 @@ static bool ask(req_t req, int drive, int index, int kick, int memory);
 static int  answer(void);
 
 #ifndef AMIGA_RELEASE
-// Debug builds: /sd/amiga/autorun runs the Amiga without keys, for tests on
+// Debug builds: the file "autorun" in the app's own folder (/sd/amiga; a
+// test build's: /sd/amiga-test) runs the Amiga without keys, for tests on
 // the badge with nobody there. Lines "save <slot> <frame>", "load <slot>
 // <frame>", "play <frame>" (the CD32 pad's play button, for 10 frames),
 // "fire <frame>" (the joystick's fire button in port 2, for 10 frames),
@@ -1878,6 +1890,20 @@ static int  answer(void);
 // "machine <choice> <frame>" (a restart as port_memory[choice], from 0) and
 // "leave <frame>" (slots 1-3; frames of this run), in order.
 // The start (main.c) takes the last choices without asking.
+//
+// One more line, "keys <steps>", is a player by script, from the moment the
+// Amiga runs: the menu's test. The steps have commas between them:
+//   800        wait that many milliseconds
+//   power esc up down left right enter back home end f1
+//              that key: a press and its release 60 ms later, put into the
+//              board support's queue as its own task does
+//   down*3000  the key held that long
+//   =x         the letter or digit x
+//   shot       the picture to "shot-<a, b, ...>.raw" in the app's own folder
+//              (a line "width height", then RGB565): the menu's while it
+//              shows, else the Amiga's as the presenter drew it last
+// It has no gamepad and no mouse: those are USB reports, and nothing here
+// can make one. A test build takes the file away when it has read it.
 #define AUTORUN_STEPS 16
 static struct {
     char     kind;  // 's', 'l', 'q', 'p', 'f', 'j' (slot: the joystick's bits), 'm' (slot: the machine)
@@ -1889,16 +1915,125 @@ static bool    s_auto_busy;
 static uint32_t s_auto_pad_until, s_auto_fire_until;
 static int64_t s_auto_t0;
 
+static struct {
+    char steps[700];
+    int  shots;
+} s_player;
+
+static void player_shot(void) {
+    char path[64];
+    snprintf(path, sizeof(path), PORT_OWN "/shot-%c.raw", 'a' + s_player.shots++ % 26);
+    const bool      menu = s_in_menu;
+    const uint16_t* pic  = menu ? s_menu_pic : s_src;
+    const int       w    = menu ? TPK_MENU_W : s_shown_w;
+    const int       h    = menu ? TPK_MENU_H : s_shown_h;
+    FILE*           f    = w > 0 && h > 0 ? fopen(path, "wb") : NULL;
+    bool            ok   = f != NULL;
+    if (ok) {
+        ok = fprintf(f, "%d %d\n", w, h) > 0 && fwrite(pic, 2, (size_t)w * h, f) == (size_t)w * h;
+        ok = fclose(f) == 0 && ok;
+    }
+    ESP_LOGI(TAG, "player: picture %s of %s, %d x %d, at frame %lu: %s", path, menu ? "the menu" : "the Amiga", w, h,
+             (unsigned long)s_frames, ok ? "written" : "NOT written");
+}
+
+static void player_press(const char* name, int hold_ms) {
+    static const struct {
+        const char*                name;
+        bsp_input_navigation_key_t key;
+    } keys[] = {
+        {"esc", BSP_INPUT_NAVIGATION_KEY_ESC},        {"up", BSP_INPUT_NAVIGATION_KEY_UP},
+        {"down", BSP_INPUT_NAVIGATION_KEY_DOWN},      {"left", BSP_INPUT_NAVIGATION_KEY_LEFT},
+        {"right", BSP_INPUT_NAVIGATION_KEY_RIGHT},    {"enter", BSP_INPUT_NAVIGATION_KEY_RETURN},
+        {"back", BSP_INPUT_NAVIGATION_KEY_BACKSPACE}, {"home", BSP_INPUT_NAVIGATION_KEY_HOME},
+        {"end", BSP_INPUT_NAVIGATION_KEY_END},        {"f1", BSP_INPUT_NAVIGATION_KEY_F1},
+    };
+    bsp_input_event_t event = {0};
+    if (strcmp(name, "power") == 0) {
+        event.type             = INPUT_EVENT_TYPE_ACTION;
+        event.args_action.type = BSP_INPUT_ACTION_TYPE_POWER_BUTTON;
+    } else if (name[0] == '=') {
+        event.type                  = INPUT_EVENT_TYPE_KEYBOARD;
+        event.args_keyboard.ascii   = name[1];
+        event.args_keyboard.utf8[0] = name[1];
+        bsp_input_inject_event(&event);
+        return;
+    } else {
+        event.type = INPUT_EVENT_TYPE_NAVIGATION;
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+            if (strcmp(name, keys[i].name) == 0) {
+                event.args_navigation.key = keys[i].key;
+            }
+        }
+        if (event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_NONE) {
+            ESP_LOGW(TAG, "player: no key \"%s\"", name);
+            return;
+        }
+    }
+    for (int down = 1; down >= 0; down--) {
+        if (event.type == INPUT_EVENT_TYPE_ACTION) {
+            event.args_action.state = down;
+        } else {
+            event.args_navigation.state = down;
+        }
+        bsp_input_inject_event(&event);
+        if (down) {
+            vTaskDelay(pdMS_TO_TICKS(hold_ms));
+        }
+    }
+}
+
+static void player_task(void* arg) {
+    (void)arg;
+    while (s_frames == 0) {
+        vTaskDelay(pdMS_TO_TICKS(20));  // the steps count from the Amiga's first frame
+    }
+    for (const char* c = s_player.steps; *c != '\0';) {
+        char         word[24];
+        const size_t n = strcspn(c, ",");
+        snprintf(word, sizeof(word), "%.*s", (int)(n < sizeof(word) - 1 ? n : sizeof(word) - 1), c);
+        c          += n + (c[n] == ',');
+        char* star  = strchr(word, '*');
+        if (star != NULL) {
+            *star = '\0';
+        }
+        if (word[0] >= '0' && word[0] <= '9') {
+            vTaskDelay(pdMS_TO_TICKS(atoi(word)));
+        } else if (strcmp(word, "shot") == 0) {
+            vTaskDelay(pdMS_TO_TICKS(150));  // what the step before did is on the panel by then
+            player_shot();
+        } else {
+            player_press(word, star != NULL ? atoi(star + 1) : 60);
+            vTaskDelay(pdMS_TO_TICKS(60));
+        }
+    }
+    ESP_LOGI(TAG, "player: the steps are done at frame %lu%s", (unsigned long)s_frames,
+             s_in_menu ? ", inside the menu" : "");
+    // Steps that end inside the menu would hold the test for ever
+    for (int i = 0; i < 5 && s_in_menu; i++) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (s_in_menu) {
+            player_press("power", 60);
+        }
+    }
+    vTaskDelete(NULL);
+}
+
 static void autorun_read(void) {
-    FILE* f = fopen(PORT_DIR "/autorun", "r");
+    FILE* f = fopen(PORT_OWN "/autorun", "r");
     if (f == NULL) {
         return;
     }
-    char line[64];
+    static char line[sizeof(s_player.steps) + 5];  // "keys " and the steps
     while (s_auto_n < AUTORUN_STEPS && fgets(line, sizeof(line), f)) {
         char     word[8];
         int      slot  = 1;
         unsigned frame = 0;
+        if (strncmp(line, "keys ", 5) == 0) {
+            line[strcspn(line, "\r\n")] = '\0';
+            snprintf(s_player.steps, sizeof(s_player.steps), "%s", line + 5);
+            continue;
+        }
         if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && (word[0] == 's' || word[0] == 'l')) {
             s_auto[s_auto_n++] = (typeof(s_auto[0])){word[0], slot - 1, frame};
         } else if (sscanf(line, "%7s %d %u", word, &slot, &frame) == 3 && strcmp(word, "machine") == 0) {
@@ -1923,7 +2058,14 @@ static void autorun_read(void) {
         }
     }
     fclose(f);
-    ESP_LOGI(TAG, "autorun: %d steps", s_auto_n);
+#ifdef AMIGA_TEST
+    remove(PORT_OWN "/autorun");  // the test build is the one a player gets next
+#endif
+    ESP_LOGI(TAG, "autorun: %d steps%s", s_auto_n, s_player.steps[0] ? ", and a player's keys" : "");
+    if (s_player.steps[0] != '\0' &&
+        xTaskCreatePinnedToCore(player_task, "ami-player", 6144, NULL, 2, NULL, 0) != pdPASS) {
+        ESP_LOGW(TAG, "player: no task");
+    }
 }
 
 static void autorun_log(const char* what) {
@@ -2024,51 +2166,21 @@ static int wait_answer(void) {
 }
 
 // ---- The menu ----
+//
+// The common menu of the emulators (the port kit's tpk_menu) with the
+// Amiga's rows (amenu.c). The Amiga stands still while it shows: between
+// two frames, sound silent, the presenter held. What the menu asks of the
+// Amiga goes to the emulation task as a request (ask()), as before.
 
-static menu_t       s_menu;
-static const char*  s_disk_names[PORT_MAX_FILES];
-static const char*  s_cd_names[PORT_MAX_FILES];
-static const char*  s_kick_names[PORT_MAX_FILES];
-static const char*  s_memory_names[PORT_MEMORY_COUNT];
-static const char*  s_view_names[VIEW_COUNT];
-static int64_t      s_power_at;  // the last press of the power button
-
-// What each save state slot of the disk in DF0: holds (the menu's States page)
-static void slot_notes(menu_t* m) {
-    for (int k = 0; k < MENU_SLOTS; k++) {
-        char        path[160];
-        struct stat st;
-        state_path(k, path, sizeof(path));
-        m->slot[k][0] = '\0';
-        if (stat(path, &st) == 0) {
-            struct tm tm;
-            localtime_r(&st.st_mtime, &tm);
-            if (tm.tm_year >= 120) {
-                strftime(m->slot[k], sizeof(m->slot[k]), "saved %m-%d %H:%M", &tm);
-            } else {
-                snprintf(m->slot[k], sizeof(m->slot[k]), "saved");
-            }
-        }
-    }
-}
-
-static void menu_show(void) {
-    static const view_layout_t layout = {
-        .src_w   = MENU_W,
-        .src_h   = MENU_H,
-        .scale_x = 1.0f,
-        .scale_y = 1.0f,
-        .out_w   = MENU_W,
-        .out_h   = MENU_H,
-        .out_x   = (VIEW_PANEL_W - MENU_W) / 2,
-        .out_y   = (VIEW_PANEL_H - MENU_H) / 2,
-    };
-    menu_draw(&s_menu, s_menu_pic);
-    panel_times_t times;
-    if (panel_present(s_menu_pic, &layout, &times) != ESP_OK) {
-        ESP_LOGW(TAG, "the menu could not be shown");
-    }
-}
+static amenu_host_t  s_host;
+static const char*   s_disk_names[PORT_MAX_FILES];
+static const char*   s_cd_names[PORT_MAX_FILES];
+static const char*   s_kick_names[PORT_MAX_FILES];
+static const char*   s_memory_names[PORT_MEMORY_COUNT];
+static const char*   s_view_names[VIEW_COUNT];
+static QueueHandle_t s_menu_queue;  // the BSP's queue, while the menu shows
+static keys_t*       s_menu_keys;
+static char          s_host_why[80];  // why the Amiga did not do what the menu asked
 
 static bool wait_flag(volatile bool* flag) {
     for (int ms = 0; ms < STOP_WAIT_MS && !*flag; ms += 2) {
@@ -2078,26 +2190,6 @@ static bool wait_flag(volatile bool* flag) {
         vTaskDelay(pdMS_TO_TICKS(2));
     }
     return *flag;
-}
-
-// Maps a key of the BSP's to the menu's; false for others
-static bool menu_key_of(const bsp_input_event_t* e, menu_key_t* key) {
-    if (e->type != INPUT_EVENT_TYPE_NAVIGATION || !e->args_navigation.state) {
-        return false;
-    }
-    switch (e->args_navigation.key) {
-        case BSP_INPUT_NAVIGATION_KEY_UP: *key = MENU_KEY_UP; return true;
-        case BSP_INPUT_NAVIGATION_KEY_DOWN: *key = MENU_KEY_DOWN; return true;
-        case BSP_INPUT_NAVIGATION_KEY_LEFT: *key = MENU_KEY_LEFT; return true;
-        case BSP_INPUT_NAVIGATION_KEY_RIGHT: *key = MENU_KEY_RIGHT; return true;
-        case BSP_INPUT_NAVIGATION_KEY_RETURN:
-        case BSP_INPUT_NAVIGATION_KEY_SPACE_L:
-        case BSP_INPUT_NAVIGATION_KEY_SPACE_M:
-        case BSP_INPUT_NAVIGATION_KEY_SPACE_R: *key = MENU_KEY_ENTER; return true;
-        case BSP_INPUT_NAVIGATION_KEY_ESC:
-        case BSP_INPUT_NAVIGATION_KEY_BACKSPACE: *key = MENU_KEY_ESC; return true;
-        default: return false;
-    }
 }
 
 static bool power_pressed(const bsp_input_event_t* e) {
@@ -2119,10 +2211,297 @@ static void follow_fn(keys_t* keys, const bsp_input_event_t* e) {
     }
 }
 
-// The menu: the Amiga stands still (between two frames, sound silent, the
-// presenter held) until it closes. Returns after "back to the Amiga";
-// "leave" does not return.
-static void run_menu(QueueHandle_t queue, keys_t* keys) {
+// The menu's four doors to the badge (tpk_menu_port.h; CONFIG_TPK_MENU_BADGE
+// is off): the app has its own, because Fn and the logo key must still
+// reach keys.c while the menu has the queue.
+bool tpk_menu_port_event(bsp_input_event_t* event) {
+    if (s_menu_queue == NULL || xQueueReceive(s_menu_queue, event, 0) != pdTRUE) {
+        return false;
+    }
+    follow_fn(s_menu_keys, event);
+    return true;
+}
+
+void tpk_menu_port_usb(tpk_menu_usb_t* usb) {
+    usb_hid_menu(usb);
+}
+
+uint32_t tpk_menu_port_ms(void) {
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+void tpk_menu_port_wait(void) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+// The menu's pictures go to the panel as they are, at factor 1. One picture
+// is enough: panel_present() copies it and comes back when that is done.
+static uint16_t* menu_picture(void) {
+    return s_menu_pic;
+}
+
+static void menu_show(const uint16_t* pic) {
+    static const view_layout_t layout = {
+        .src_w   = TPK_MENU_W,
+        .src_h   = TPK_MENU_H,
+        .scale_x = 1.0f,
+        .scale_y = 1.0f,
+        .out_w   = TPK_MENU_W,
+        .out_h   = TPK_MENU_H,
+        .out_x   = (VIEW_PANEL_W - TPK_MENU_W) / 2,
+        .out_y   = (VIEW_PANEL_H - TPK_MENU_H) / 2,
+    };
+    panel_times_t times;
+    if (panel_present(pic, &layout, &times) != ESP_OK) {
+        ESP_LOGW(TAG, "the menu could not be shown");
+    }
+}
+
+static tpk_menu_config_t s_menu_config = {
+    .machine = "Amiga",
+    .picture = menu_picture,
+    .show    = menu_show,
+    .volume  = amenu_volume_key,
+    .accent  = AMENU_ACCENT,
+    .mark    = AMENU_MARK,
+};
+
+// The menu's record, as the Amiga is now
+static void host_sync(void) {
+    amenu_host_t* h = &s_host;
+    h->df[0]        = s_df[0];
+    h->df[1]        = s_df[1];
+    h->fd_write     = s_fd_write;
+    h->hd           = s_hd;
+    h->hd_count     = s_hd_count;  // (with the ones made in this run)
+    h->hd_write     = s_hd_write;
+    h->kick         = s_kick_index;
+    h->memory       = s_memory;
+    h->port1_joy    = s_port1_joy;
+    h->view         = s_view;
+    h->crt          = s_crt;
+    h->draw         = s_draw;
+    h->draw_now     = s_auto_now;  // shown when the menu chooses auto
+    h->volume       = speaker_get_volume();
+    h->figures      = s_stats_on;
+    h->cd_machine   = port_model_cd(port_memory[s_memory].model);  // (a CD row in the disk's place)
+    h->cd           = s_cd_index;
+}
+
+// What the emulation task answered. NULL: it is done.
+static const char* host_said(int got) {
+    host_sync();
+    if (got == ANSWER_OK) {
+        return NULL;
+    }
+    ESP_LOGW(TAG, "menu: not done: %s", got == ANSWER_FAILED && s_req_message[0] ? s_req_message : "no answer");
+    if (got == ANSWER_FAILED && s_req_message[0]) {
+        snprintf(s_host_why, sizeof(s_host_why), "%s", s_req_message);
+        // (a line of the menu has no full stop)
+        const size_t n = strlen(s_host_why);
+        if (n > 0 && s_host_why[n - 1] == '.') {
+            s_host_why[n - 1] = '\0';
+        }
+        return s_host_why;
+    }
+    return "The Amiga does not answer";
+}
+
+// What a save state slot of the disk in DF0: holds: "27 Dec 14:32"
+static bool host_slot_text(int slot, char* text, size_t size) {
+    static const char* const months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char        path[160];
+    struct stat st;
+    state_path(slot, path, sizeof(path));
+    if (stat(path, &st) != 0) {
+        return false;
+    }
+    struct tm tm;
+    localtime_r(&st.st_mtime, &tm);
+    if (tm.tm_year >= 120 && tm.tm_mon >= 0 && tm.tm_mon < 12) {
+        snprintf(text, size, "%d %s %02d:%02d", tm.tm_mday, months[tm.tm_mon], tm.tm_hour, tm.tm_min);
+    } else {
+        snprintf(text, size, "saved");  // (the clock was not set)
+    }
+    return true;
+}
+
+static const char* save_or_load(int slot, bool save) {
+    const int64_t t0  = esp_timer_get_time();
+    const int     got = ask(save ? REQ_SAVE : REQ_LOAD, 0, slot, 0, 0) ? wait_answer() : ANSWER_NONE;
+    const int     ds  = (int)((esp_timer_get_time() - t0 + 50000) / 100000);  // tenths of a second
+    // (a load may have started the Amiga again before it failed, and puts
+    // its own disks back in)
+    const char* why = host_said(got);
+    if (why == NULL) {
+        if (!save) {
+            make_header();
+        }
+        snprintf(s_host.toast, sizeof(s_host.toast), "%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded", slot + 1,
+                 ds / 10, ds % 10);
+    }
+    return why;
+}
+
+static const char* host_save(int slot) {
+    return save_or_load(slot, true);
+}
+
+static const char* host_load(int slot) {
+    return save_or_load(slot, false);
+}
+
+static const char* host_disk(int drive, int index) {
+    const bool insert = index >= 0;
+    const int  got    = ask(insert ? REQ_INSERT : REQ_EJECT, drive, index, 0, 0) ? wait_answer() : ANSWER_NONE;
+    if (got == ANSWER_NONE) {
+        return host_said(got);
+    }
+    // (insert_disk() took the old disk out before it failed)
+    s_df[drive] = got == ANSWER_OK && insert ? index : -1;
+    make_header();
+    host_sync();
+    if (got != ANSWER_OK) {
+        snprintf(s_host_why, sizeof(s_host_why), "DF%d: cannot use %.50s", drive, disk_name(index));
+        return s_host_why;
+    }
+    if (insert) {
+        snprintf(s_host.toast, sizeof(s_host.toast), "DF%d: %.40s", drive, disk_name(index));
+    } else {
+        snprintf(s_host.toast, sizeof(s_host.toast), "DF%d: empty", drive);
+    }
+    return NULL;
+}
+
+static const char* host_cd(int index) {
+    const int got = ask(REQ_CD, 0, index, 0, 0) ? wait_answer() : ANSWER_NONE;
+    if (got == ANSWER_NONE) {
+        return host_said(got);
+    }
+    make_header();
+    host_sync();  // (the states are the CD's)
+    if (got != ANSWER_OK) {
+        snprintf(s_host_why, sizeof(s_host_why), "CD: cannot use %.50s",
+                 index >= 0 ? base_name(s_conf->cds[index]) : "none");
+        return s_host_why;
+    }
+    save_settings();
+    snprintf(s_host.toast, sizeof(s_host.toast), "CD: %.40s", s_cd_index >= 0 ? base_name(s_cd) : "none");
+    return NULL;
+}
+
+static const char* host_restart(int kick, int memory) {
+    const char* why = host_said(ask(REQ_RESTART, 0, 0, kick, memory) ? wait_answer() : ANSWER_NONE);
+    if (why == NULL) {
+        make_header();
+        snprintf(s_host.toast, sizeof(s_host.toast), "KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
+    }
+    return why;
+}
+
+static const char* host_hard_disk(int index, int new_mb) {
+    if (new_mb > 0) {
+        index = new_hd(new_mb);
+        host_sync();
+        if (index < 0) {
+            return "Cannot make a hard disk on the card";
+        }
+    }
+    const int got = ask(REQ_HD, 0, index, 1, 0) ? wait_answer() : ANSWER_NONE;
+    if (got == ANSWER_OK) {
+        s_hd = index;
+        make_header();
+        if (s_hd >= 0) {
+            snprintf(s_host.toast, sizeof(s_host.toast), "DH0: %.36s%s", hd_name(s_hd), s_hd_write ? "" : " (ro)");
+        } else {
+            snprintf(s_host.toast, sizeof(s_host.toast), "no hard disk");
+        }
+    }
+    return host_said(got);
+}
+
+static const char* host_reset(void) {
+    if (!ask(REQ_RESET, 0, 0, 0, 0) || wait_answer() != ANSWER_OK) {
+        return "The Amiga does not answer";
+    }
+    snprintf(s_host.toast, sizeof(s_host.toast), "reset");
+    return NULL;
+}
+
+// Other game: this disk into DF0: (or this CD into its drive), and the
+// Amiga starts again
+static const char* host_other(int index) {
+    const bool  cd  = port_model_cd(port_memory[s_memory].model);
+    const char* why = NULL;
+    if (cd && index != s_cd_index) {
+        why = host_cd(index);
+    } else if (!cd && index != s_df[0]) {
+        why = host_disk(0, index);
+    }
+    if (why != NULL) {
+        return why;
+    }
+    char into[sizeof(s_host.toast)];
+    snprintf(into, sizeof(into), "%s", s_host.toast);  // "DF0: <the disk>"
+    why = host_reset();
+    if (why == NULL && into[0]) {
+        snprintf(s_host.toast, sizeof(s_host.toast), "%s", into);
+    }
+    return why;
+}
+
+static const char* host_set(amenu_set_t what) {
+    const amenu_host_t* h = &s_host;
+    ESP_LOGI(TAG, "menu: set %d (volume %d, view %d, port 1 %s, draw %d)", (int)what, h->volume, h->view,
+             h->port1_joy ? "joystick" : "mouse", h->draw);
+    switch (what) {
+        case AMENU_SET_VOLUME:
+            speaker_set_volume(h->volume);
+            break;
+        case AMENU_SET_VIEW:
+            s_view = (view_t)h->view;
+            break;
+        case AMENU_SET_PORT1:
+            s_port1_joy = h->port1_joy;
+            amiga_port1_joystick(s_port1_joy);
+            amiga_joystick1(0);
+            s_ports_changed = true;
+            break;
+        case AMENU_SET_FD_WRITE:
+            // (the disks go in again, writable or not)
+            return host_said(ask(REQ_FD_WRITE, 0, h->fd_write ? 1 : 0, 0, 0) ? wait_answer() : ANSWER_NONE);
+        case AMENU_SET_HD_WRITE:
+            s_hd_write = h->hd_write;
+            rofiles_hdf_writable(s_hd_write);
+            if (s_hd < 0) {
+                break;  // for the next hard disk
+            }
+            // The image opened again, writable or not: the Amiga sees the
+            // write protection at its next write
+            return host_said(ask(REQ_HD, 0, s_hd, 0, 0) ? wait_answer() : ANSWER_NONE);
+        case AMENU_SET_COLOURS:
+            // The presenter is held (s_held) while the menu shows
+            if (s_held) {
+                s_crt = h->crt;
+                amiga_set_crt_colours(s_crt);
+            } else {
+                host_sync();
+            }
+            break;
+        case AMENU_SET_DRAW:
+            s_draw = h->draw;
+            break;
+        case AMENU_SET_FIGURES:
+            set_figures(h->figures);
+            break;
+    }
+    return NULL;
+}
+
+// The menu: the Amiga stands still until it closes. `by`: what opened it.
+// Returns after "Back to the game"; "Leave" does not return.
+static void run_menu(QueueHandle_t queue, keys_t* keys, tpk_device_t by) {
     ESP_LOGI(TAG, "menu");
     s_pause = true;
     if (!wait_flag(&s_paused)) {
@@ -2142,275 +2521,45 @@ static void run_menu(QueueHandle_t queue, keys_t* keys) {
     amiga_joystick(0);
     amiga_mouse(0, 0, 0);
 
-    menu_t* m  = &s_menu;
-    m->df[0]   = s_df[0];
-    m->df[1]   = s_df[1];
-    m->hd      = s_hd;
-    m->hd_write = s_hd_write;
-    m->fd_write = s_fd_write;
-    m->port1_joy = s_port1_joy;
-    m->hd_count = s_hd_count;  // (with the ones made in this run)
-    m->kick    = s_kick_index;
-    m->memory  = s_memory;
-    m->view    = s_view;
-    m->crt     = s_crt;
-    m->draw    = s_draw;
-    m->draw_now = s_auto_now;  // shown when the menu chooses auto
-    m->volume  = speaker_get_volume();
-    m->figures = s_stats_on;
-    m->cd32    = port_model_cd(port_memory[s_memory].model);  // (a CD row in DF0's place)
-    m->cd      = s_cd_index;
-    slot_notes(m);
-    menu_open(m);
-    menu_show();
-    // What came while the Amiga stopped and the menu was drawn (or while
-    // the app started): a second press of the power button leaves, as
-    // "twice"; other keys were meant for the Amiga, not for the menu
+    // What came while the Amiga stopped (or while the app started) was meant
+    // for the Amiga, not for the menu: a second press of the power button
+    // must not close the menu before it is seen
     if (queue != NULL) {
         bsp_input_event_t event;
         while (xQueueReceive(queue, &event, 0) == pdTRUE) {
-            if (power_pressed(&event)) {
-                leave();
-                return;
-            }
             follow_fn(keys, &event);
         }
     }
 
-    bool open = true;
-    while (open) {
-        bsp_input_event_t event;
-        if (queue == NULL || xQueueReceive(queue, &event, pdMS_TO_TICKS(1000)) != pdTRUE) {
-            continue;
-        }
-        if (power_pressed(&event)) {
-            leave();
-            return;
-        }
-        follow_fn(keys, &event);
-        if (event.type == INPUT_EVENT_TYPE_NAVIGATION && event.args_navigation.state &&
-            (event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_VOLUME_UP ||
-             event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_VOLUME_DOWN)) {
-            speaker_set_volume(speaker_get_volume() +
-                               (event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_VOLUME_UP ? 5 : -5));
-            m->volume = speaker_get_volume();
-            menu_show();
-            continue;
-        }
-        menu_key_t key;
-        if (!menu_key_of(&event, &key)) {
-            continue;
-        }
-        const menu_action_t a = menu_key(m, key);
-        switch (a.what) {
-            case MENU_DO_CLOSE:
-                open = false;
-                break;
-            case MENU_DO_LEAVE:
-                leave();
-                return;
-            case MENU_DO_RESET:
-                if (ask(REQ_RESET, 0, 0, 0, 0) && wait_answer() == ANSWER_OK) {
-                    notice("reset");
-                    open = false;
-                } else {
-                    menu_note(m, "The Amiga does not answer.");
-                }
-                break;
-            case MENU_DO_INSERT:
-            case MENU_DO_EJECT: {
-                const bool insert = a.what == MENU_DO_INSERT;
-                const int  got = ask(insert ? REQ_INSERT : REQ_EJECT, a.drive, a.index, 0, 0) ? wait_answer() : ANSWER_NONE;
-                if (got == ANSWER_OK) {
-                    s_df[a.drive]  = insert ? a.index : -1;
-                    m->df[a.drive] = s_df[a.drive];
-                    make_header();
-                    if (insert) {
-                        notice("DF%d: %.34s", a.drive, disk_name(a.index));
-                    } else {
-                        notice("DF%d: empty", a.drive);
-                    }
-                    open = false;
-                } else if (got == ANSWER_FAILED) {
-                    // insert_disk() took the old disk out
-                    s_df[a.drive]  = -1;
-                    m->df[a.drive] = -1;
-                    make_header();
-                    menu_note(m, "DF%d: cannot use %.30s", a.drive, disk_name(a.index));
-                } else {
-                    menu_note(m, "The Amiga does not answer.");
-                }
-                break;
-            }
-            case MENU_DO_CD: {
-                const int got = ask(REQ_CD, 0, a.index, 0, 0) ? wait_answer() : ANSWER_NONE;
-                if (got == ANSWER_NONE) {
-                    menu_note(m, "The Amiga does not answer.");
-                    break;
-                }
-                m->cd = s_cd_index;
-                slot_notes(m);  // (the states are the CD's)
-                make_header();
-                if (got == ANSWER_OK) {
-                    save_settings();
-                    notice("CD: %.36s", s_cd_index >= 0 ? base_name(s_cd) : "none");
-                    open = false;
-                } else {
-                    menu_note(m, "CD: cannot use %.34s", base_name(s_conf->cds[a.index]));
-                }
-                break;
-            }
-            case MENU_DO_RESTART: {
-                menu_note(m, "Starting the Amiga again...");
-                menu_show();
-                const int got = ask(REQ_RESTART, 0, 0, a.kick, a.memory) ? wait_answer() : ANSWER_NONE;
-                if (got == ANSWER_OK) {
-                    m->kick   = s_kick_index;
-                    m->memory = s_memory;
-                    make_header();
-                    notice("KS %d.%d, %s", s_ks_major, s_ks_minor, memory_short(s_memory));
-                    open = false;
-                } else if (got == ANSWER_FAILED) {
-                    menu_note(m, "%s", s_req_message);
-                } else {
-                    menu_note(m, "The Amiga does not answer.");
-                }
-                break;
-            }
-            case MENU_DO_HD: {
-                int index = a.index;
-                if (a.new_mb > 0) {
-                    menu_note(m, "Making a hard disk of %d MB...", a.new_mb);
-                    menu_show();
-                    index = new_hd(a.new_mb);
-                    m->hd_count = s_hd_count;
-                    if (index < 0) {
-                        menu_note(m, "Cannot make a hard disk on the card.");
-                        break;
-                    }
-                }
-                menu_note(m, "Starting the Amiga again...");
-                menu_show();
-                const int got = ask(REQ_HD, 0, index, 1, 0) ? wait_answer() : ANSWER_NONE;
-                if (got == ANSWER_OK) {
-                    s_hd  = index;
-                    m->hd = s_hd;
-                    make_header();
-                    if (s_hd >= 0) {
-                        notice("DH0: %.30s%s", hd_name(s_hd), s_hd_write ? "" : " (ro)");
-                    } else {
-                        notice("no hard disk");
-                    }
-                    open = false;
-                } else if (got == ANSWER_FAILED) {
-                    menu_note(m, "%s", s_req_message);
-                } else {
-                    menu_note(m, "The Amiga does not answer.");
-                }
-                break;
-            }
-            case MENU_DO_PORT1:
-                s_port1_joy = m->port1_joy;
-                amiga_port1_joystick(s_port1_joy);
-                amiga_joystick1(0);
-                s_ports_changed = true;
-                break;
-            case MENU_DO_FD_WRITE: {
-                const int got = ask(REQ_FD_WRITE, 0, m->fd_write ? 1 : 0, 0, 0) ? wait_answer() : ANSWER_NONE;
-                if (got != ANSWER_OK) {
-                    menu_note(m, "%s", got == ANSWER_FAILED ? s_req_message : "The Amiga does not answer.");
-                }
-                m->fd_write = s_fd_write;
-                m->df[0]    = s_df[0];
-                m->df[1]    = s_df[1];
-                make_header();
-                break;
-            }
-            case MENU_DO_HD_WRITE: {
-                s_hd_write = m->hd_write;
-                rofiles_hdf_writable(s_hd_write);
-                if (s_hd < 0) {
-                    break;  // for the next hard disk
-                }
-                // The image opened again, writable or not: the Amiga sees
-                // the write protection at its next write
-                const int got = ask(REQ_HD, 0, s_hd, 0, 0) ? wait_answer() : ANSWER_NONE;
-                if (got == ANSWER_OK) {
-                    make_header();
-                } else {
-                    menu_note(m, "%s", got == ANSWER_FAILED ? s_req_message : "The Amiga does not answer.");
-                }
-                break;
-            }
-            case MENU_DO_SAVE:
-            case MENU_DO_LOAD: {
-                const bool save = a.what == MENU_DO_SAVE;
-                menu_note(m, save ? "Saving the Amiga..." : "Loading the Amiga...");
-                menu_show();
-                const int64_t t0  = esp_timer_get_time();
-                const int     got = ask(save ? REQ_SAVE : REQ_LOAD, 0, a.index, 0, 0) ? wait_answer() : ANSWER_NONE;
-                const int     ds  = (int)((esp_timer_get_time() - t0 + 50000) / 100000);  // tenths of a second
-                if (got == ANSWER_OK) {
-                    if (!save) {
-                        m->df[0]  = s_df[0];
-                        m->df[1]  = s_df[1];
-                        m->kick   = s_kick_index;
-                        m->memory = s_memory;
-                        make_header();
-                    }
-                    notice("%s slot %d (%d.%d s)", save ? "Saved in" : "Loaded from", a.index + 1, ds / 10, ds % 10);
-                    open = false;
-                } else if (got == ANSWER_FAILED) {
-                    menu_note(m, "%s", s_req_message);
-                    // (a load may have started the Amiga again before it failed)
-                    m->kick   = s_kick_index;
-                    m->memory = s_memory;
-                } else {
-                    menu_note(m, "The Amiga does not answer.");
-                }
-                slot_notes(m);
-                break;
-            }
-            case MENU_DO_VIEW:
-                s_view = (view_t)m->view;
-                break;
-            case MENU_DO_COLOURS:
-                // The presenter is held (s_held) while the menu shows
-                if (s_held) {
-                    s_crt = m->crt;
-                    amiga_set_crt_colours(s_crt);
-                } else {
-                    m->crt = s_crt;
-                }
-                break;
-            case MENU_DO_DRAW:
-                s_draw = m->draw;
-                break;
-            case MENU_DO_VOLUME:
-                speaker_set_volume(m->volume);
-                break;
-            case MENU_DO_FIGURES:
-                set_figures(m->figures);
-                break;
-            default:
-                break;
-        }
-        if (open) {
-            menu_show();
-        }
+    host_sync();
+    s_menu_queue = queue;
+    s_menu_keys  = keys;
+    tpk_menu_device(by);
+#ifndef AMIGA_RELEASE
+    s_in_menu = true;
+#endif
+    const amenu_did_t did = amenu_run(&s_host);
+    s_menu_queue          = NULL;
+#ifndef AMIGA_RELEASE
+    s_in_menu = false;
+#endif
+    if (did == AMENU_LEAVE) {
+        leave();
+        return;
     }
 
     save_settings();
-    // "Twice" is a quick double press only: power soon after the menu
-    // closes opens it again
-    s_power_at = 0;
-    s_hold     = false;
+    usb_hid_menu_closed();
+    if (s_host.toast[0]) {
+        notice("%s", s_host.toast);
+    }
+    s_hold = false;
     speaker_pause(false);
     s_pause  = false;
     s_redraw = true;  // the Amiga's picture again at once
     xTaskNotifyGive(s_pres_task);
     restart_periods();
-    ESP_LOGI(TAG, "menu closed");
+    ESP_LOGI(TAG, "menu closed%s%s", s_host.toast[0] ? ": " : "", s_host.toast);
 }
 
 // ---- Running ----
@@ -2455,7 +2604,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     s_box               = heap_caps_calloc(1, sizeof(overlay_t), MALLOC_CAP_SPIRAM);
     s_box_lock          = xSemaphoreCreateMutex();
     s_src               = panel_alloc_source();
-    s_menu_pic          = panel_alloc_source();
+    s_menu_pic          = panel_alloc_picture(TPK_MENU_W, TPK_MENU_H);
     if (!s_cfg.chip || !s_slow || !s_rom || !s_cfg.opcode_tables || !s_cfg.picture || !s_box || !s_box_lock ||
         !s_src || !s_menu_pic) {
         snprintf(message, len, "Not enough memory for the Amiga.");
@@ -2528,18 +2677,31 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     for (int i = 0; i < VIEW_COUNT; i++) {
         s_view_names[i] = view_info((view_t)i)->name;
     }
-    s_menu.hds          = s_hd_names;
-    s_menu.hd_count     = s_hd_count;
-    s_menu.disks        = s_disk_names;
-    s_menu.disk_count   = c->disk_count < PORT_MAX_FILES ? c->disk_count : PORT_MAX_FILES;
-    s_menu.kicks        = s_kick_names;
-    s_menu.kick_count   = c->kick_count < PORT_MAX_FILES ? c->kick_count : PORT_MAX_FILES;
-    s_menu.memories     = s_memory_names;
-    s_menu.memory_count = PORT_MEMORY_COUNT;
-    s_menu.cds          = s_cd_names;
-    s_menu.cd_count     = c->cd_count < PORT_MAX_FILES ? c->cd_count : PORT_MAX_FILES;
-    s_menu.views        = s_view_names;
-    s_menu.view_count   = VIEW_COUNT;
+    s_host = (amenu_host_t){
+        .disks        = s_disk_names,
+        .disk_count   = c->disk_count < PORT_MAX_FILES ? c->disk_count : PORT_MAX_FILES,
+        .hds          = s_hd_names,
+        .kicks        = s_kick_names,
+        .kick_count   = c->kick_count < PORT_MAX_FILES ? c->kick_count : PORT_MAX_FILES,
+        .memories     = s_memory_names,
+        .memory_count = PORT_MEMORY_COUNT,
+        .views        = s_view_names,
+        .view_count   = VIEW_COUNT,
+        .cds          = s_cd_names,
+        .cd_count     = c->cd_count < PORT_MAX_FILES ? c->cd_count : PORT_MAX_FILES,
+        .slot_text    = host_slot_text,
+        .save         = host_save,
+        .load         = host_load,
+        .disk         = host_disk,
+        .cd_in        = host_cd,
+        .restart      = host_restart,
+        .hard_disk    = host_hard_disk,
+        .reset        = host_reset,
+        .other        = host_other,
+        .set          = host_set,
+    };
+    amenu_keys(&s_menu_config.keys, &s_menu_config.key_count);
+    tpk_menu_init(&s_menu_config);
 
     // The header of this run in the figures' file
     make_header();
@@ -2585,7 +2747,8 @@ void port_run(const port_config_t* c, char* message, size_t len) {
     bool    disk_wanted = false;  // Fn+N, not asked yet (another request was open)
     bool    disk_busy   = false;  // Fn+N asked the emulation task, not answered yet
     int     disk_next   = -1;
-    bool    menu_wanted = false;  // the power button, Fn+M or Fn+Esc
+    bool    menu_wanted = false;  // the power button, Fn+M or Fn+Esc; the pad's Home, the mouse's wheel
+    tpk_device_t menu_by = TPK_KEYS;  // which of them: the menu's bottom line shows its keys
 
     restart_periods();
 #ifndef AMIGA_RELEASE
@@ -2645,13 +2808,10 @@ void port_run(const port_config_t* c, char* message, size_t len) {
                     break;
                 }
                 case INPUT_EVENT_TYPE_ACTION:
-                    // The power button: the menu; twice in a short time: leave
+                    // The power button: the menu (and in the menu: back to the Amiga)
                     if (power_pressed(&event)) {
-                        if (menu_power(esp_timer_get_time(), &s_power_at, false)) {
-                            leave();
-                            return;
-                        }
                         menu_wanted = true;
+                        menu_by     = TPK_KEYS;
                     }
                     break;
                 default:
@@ -2685,6 +2845,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         if (usb_hid_poll_pad(&usb_joy, &usb_cd32)) {
             joy_changed = true;
             pad_changed = true;
+        }
+        if (usb_hid_menu_wanted(&menu_by)) {
+            menu_wanted = true;
         }
         if (s_ports_changed) {
             s_ports_changed = false;
@@ -2734,6 +2897,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
                 break;
             case KEYS_CMD_MENU:
                 menu_wanted = true;
+                menu_by     = TPK_KEYS;
                 break;
             case KEYS_CMD_VOLUME_UP:
             case KEYS_CMD_VOLUME_DOWN:
@@ -2779,7 +2943,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         // (after Fn+N's change, if one is open: the menu shows the drives as they are)
         if (menu_wanted && !disk_busy && !disk_wanted) {
             menu_wanted = false;
-            run_menu(queue, &keys);
+            run_menu(queue, &keys, menu_by);
         }
 
         const int64_t now = esp_timer_get_time();

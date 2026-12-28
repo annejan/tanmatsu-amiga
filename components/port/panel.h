@@ -23,6 +23,10 @@ esp_err_t panel_init(void);
 // aligned, in PSRAM (what the PPA reads).
 uint16_t* panel_alloc_source(void);
 
+// A picture of w x h pixels in the same kind of memory (the menu's: the
+// whole panel, which is wider than a source picture and less high)
+uint16_t* panel_alloc_picture(int w, int h);
+
 // Puts pic (l->src_w x l->src_h) on the panel as the layout says. A new place
 // on the panel (out_x, out_y, out_w, out_h) first paints both buffers black.
 esp_err_t panel_present(const uint16_t* pic, const view_layout_t* l, panel_times_t* times);

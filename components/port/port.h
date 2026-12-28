@@ -13,12 +13,19 @@
 #include <stdint.h>
 
 #define PORT_SD_MOUNT "/sd"
-#define PORT_DIR      PORT_SD_MOUNT "/amiga"
-#define PORT_FIGURES  PORT_DIR "/figures.txt"   // the measured line, every 5 s
-#define PORT_SETTINGS PORT_DIR "/amiga500.cfg"  // the last choices (settings.h)
-#define PORT_LOG      PORT_DIR "/log.txt"       // the debug build's log
-#define PORT_LOG_OLD  PORT_DIR "/log.old.txt"   // the run before's
-#define PORT_STATES   PORT_DIR "/states"        // save states: <disk in DF0>-<slot>.ast
+#define PORT_DIR      PORT_SD_MOUNT "/amiga"  // Kickstarts, disks, hard disks, CDs
+// What the app writes itself. A test build (make TEST=1) stands beside the
+// released app and leaves that one's choices and save states as they are.
+#ifdef AMIGA_TEST
+#define PORT_OWN PORT_SD_MOUNT "/amiga-test"
+#else
+#define PORT_OWN PORT_DIR
+#endif
+#define PORT_FIGURES  PORT_OWN "/figures.txt"   // the measured line, every 5 s
+#define PORT_SETTINGS PORT_OWN "/amiga500.cfg"  // the last choices (settings.h)
+#define PORT_LOG      PORT_OWN "/log.txt"       // the debug build's log
+#define PORT_LOG_OLD  PORT_OWN "/log.old.txt"   // the run before's
+#define PORT_STATES   PORT_OWN "/states"        // save states: <disk in DF0>-<slot>.ast
 #define PORT_MAX_FILES 64                       // Kickstarts, disk images
 #define PORT_NEW_HDS   8                        // hard disks the menu may make in one run
 
@@ -36,8 +43,8 @@ typedef struct {
 
 #define PORT_MEMORY_COUNT 12
 #define PORT_MODEL_CDTV   1991                   // (the model number of the CDTV: its year)
-#define PORT_CD32_NVRAM   PORT_DIR "/cd32.nvr"   // the CD32's 1 KB NVRAM (high scores, settings)
-#define PORT_CDTV_NVRAM   PORT_DIR "/cdtv.nvr"   // the CDTV's 16 KB bookmark RAM
+#define PORT_CD32_NVRAM   PORT_OWN "/cd32.nvr"   // the CD32's 1 KB NVRAM (high scores, settings)
+#define PORT_CDTV_NVRAM   PORT_OWN "/cdtv.nvr"   // the CDTV's 16 KB bookmark RAM
 
 // Whether the model has a CD drive and no floppy disks: the CD32, the CDTV
 static inline bool port_model_cd(int model) {
