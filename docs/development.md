@@ -71,6 +71,7 @@ in name order, with `patch` (or `git apply` if `patch` is not there):
 | `64-late-modulo.diff` | Patch 61 counts a modulo for the line on which it is written. The copper loses no slots to the bitplanes here, so a long copper list that writes a modulo last, on a line with 5 or 6 lores planes (or 3 or 4 hires planes), wrote it before the line's last fetch and not after it: the picture of the skeleton in Arte on the A500 was one line too high (0.16.3). The time of such a write now counts the slots that the bitplanes took (68000 machines only). The copper itself keeps its timing. A500 only: 17 disks, 12000 to 19000 frames each, twice: only Arte's picture changes, back to that of 0.16.2 and vAmiga. |
 | `65-dmacon-unchanged.diff` | Each change of DMACON planned the line's bitplane fetch and the copper's next step again from the time of the write. With BLTPRI set the 68000 waits for the end of a blit inside one instruction, so that time can be lines later: a fetch that was already due was lost, a black line stood in the picture and the rest of it moved down one line. Now only a write that changes DMAEN or BPLEN plans the fetch again, and one that changes DMAEN or COPEN the copper. Mental Hangover on the A500 (15792 lost fetches in 7150 frames, now 0) and single frames of seven other demos are right now. The hangs of patches 30 and 31 stay fixed. |
 | `66-cpu-tester.diff` | What WinUAE's CPU tester (cputest, December 2026) found in the 68000 and the 68EC020, one instruction a case, its records replayed on the interpreter and on the translator. 68EC020: BFCHG, BFCLR, BFSET and BFINS over 5 bytes changed bits outside the field; BFFFO with an offset register above 31; PACK and UNPK with `-(An)` had the bytes swapped, and A7 moved too far; CHK2 and CMP2; CAS2.W; MULU.L and MULS.L with one register for both halves; DIVS.L of $80000000 by -1; MOVEM to `-(An)` with An in its list. Both: LINK A7; DIVS.W of $80000000 by -1; ABCD, SBCD and NBCD with digits above 9; the flags after an overflow or a zero divide of DIVx, and after CHK (most of them undefined in the manual, as measured on chips). Exceptions: the numbers and frames of coprocessor and MMU opcodes and of RTE's format error, the 92-byte frame for an odd PC, the 68000's address error frame and registers, T0 trace; an odd address error vector halts the CPU. Of 976130 cases 7767 were different on the 68000, of 1349344 on the 68EC020 29237 (interpreter and translator alike): now 0. Rare cases with odd addresses, off in that run, still differ in what is saved on the stack. The demos: 17 A500 disks are the same in picture, sound and PC, 17 on the A1200 in sound, and in picture but for some rows of a loader's flashing colours. The tester's records and scripts are not in this repository. |
+| `67-state-version-4.diff` | A save state's layout changed twice without a new number: 0.7.0 gave the input more fields (version 2) and 0.16.0 gave autoconfig a fourth board (version 3), so the states of the versions before were refused as "a damaged state" after the Amiga was reset. The present layout is version 4. A state of version 2 or 3 is still read when its sections have this build's lengths (the states of 0.16.0 to 0.16.4 do). `amiga_state_older()` compares the lengths of the sections with a fixed length, and of the hosts' parts, before anything is loaded: an older layout is refused as "this state is from an older version" and the Amiga runs on. `amiga_state_section()` gives those lengths to `hosttest/statelayout.sh`. |
 
 Patches 10 and 11 change only CMake and Kconfig files. Patches 30 and 31
 are the two hang fixes. Patches 40 and 43 change only the picture. Patch 41
@@ -331,6 +332,16 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   lines of `port.c` that write and read a state differ from the tag's, and
   whether the emulator's files do: the state file's head is read by
   `port.c`, which builds only for the badge.
+- `statelayout.sh` checks that a save state's layout has a number of its
+  own. The lengths of the state's sections with a fixed length must be the
+  lines of the source's `AMIGA_STATE_VERSION` in `hosttest/state-layout.txt`.
+  A field more or less in a unit's state changes a length: give the layout
+  the next number then, and a block of its own in that file. Without a new
+  number the released version's states are refused as damaged and the Amiga
+  is reset, as 0.16.0 did to the states of 0.15.2. With a Kickstart, a
+  number of frames and a state of an older layout as arguments, it also
+  loads that state into the running machine: it must be refused as "from
+  an older version" and the run must go on as without it.
 - `drawtest` checks the rule of the draw rate auto: step by step, and on
   frame times shaped like the ones measured on the badge (Desert Dream's
   heavy parts at 88 to 96 %, a heavy part followed by one at full speed,

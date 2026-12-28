@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A save state's sections of a fixed length, in bytes, for each
+# AMIGA_STATE_VERSION (core: include/amiga.h). hosttest/statelayout.sh
+# compares the block of the source's version with what the source writes.
+# A length that changed means another layout: give it the next number and
+# add a block here; never change the lines of a number that was released.
+# (Version 3 as 0.16.0 to 0.16.4 wrote it. From 0.10.0 to 0.15.2 the same
+# number had ACON 59, and version 2 before 0.7.0 had INPT 1116: that is how
+# states of released versions came to be refused as damaged.)
+
+version 3
+AMIG 72
+ACON 76
+CPU  637
+CIA  96
+CUST 320
+COPR 28
+BLIT 72
+AUDI 200
+INPT 1124
+RTC  18
+WAIT 3468
+GAYL 46
+
+version 4
+AMIG 72
+ACON 76
+CPU  637
+CIA  96
+CUST 320
+COPR 28
+BLIT 72
+AUDI 200
+INPT 1124
+RTC  18
+WAIT 3468
+GAYL 46

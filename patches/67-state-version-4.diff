@@ -1,0 +1,149 @@
+# (states) the present layout is version 4; a state of 2 or 3 with an older layout is refused as "from an older version" before anything is loaded (no reset)
+diff -ruN -x .git -x .patched a/esp32ami/components/amiga/include/amiga.h b/esp32ami/components/amiga/include/amiga.h
+--- a/esp32ami/components/amiga/include/amiga.h	2026-12-28 01:59:20.060691696 +0100
++++ b/esp32ami/components/amiga/include/amiga.h	2026-12-28 23:22:31.993170580 +0100
+@@ -450,7 +450,16 @@
+  * disks (their files by name and hash, unless written to in memory): a
+  * load puts the saved disks back into their drives. Not with a hard disk.
+  */
+-#define AMIGA_STATE_VERSION     3   /* (2: the RAM inside; still loaded) */
++#define AMIGA_STATE_VERSION     4
++/* A unit's field more, less or of another size is another layout, and
++ * each layout has a number of its own: hosttest/statelayout.sh says so
++ * when a section's length changed and the number did not. The numbers
++ * before 4 each went through more than one layout:
++ *   2  the RAM inside (0.3.0 to 0.9.0); the input got fields in 0.7.0
++ *   3  the RAM after the head (0.10.0 to 0.16.4); a fourth board in 0.16.0
++ *   4  the layout of 0.16.0 to 0.16.4, from 0.17.0 on under its own number
++ * States of 2 and 3 are still read when their sections have this build's
++ * lengths (those of 0.16.0 to 0.16.4 do); amiga_state_older() tells. */
+ 
+ /* The machine a state needs: amiga_init() with these first */
+ typedef struct {
+@@ -483,11 +492,19 @@
+ /* The machine a state needs (from its first bytes); false if it's no
+  * state of these versions */
+ bool amiga_state_machine(const uint8_t *buf, size_t have, amiga_state_machine_t *m);
++/* True for a state of a version still read (its head: buf, len) with an
++ * older layout: a section of another length than this build reads. Changes
++ * nothing and needs no machine: ask before one is set up for the state. */
++bool amiga_state_older(const uint8_t *buf, size_t len);
++/* (for a test) The i-th section of a fixed length: its tag and the length
++ * this build reads and writes; 0 after the last */
++size_t amiga_state_section(int i, char tag[5]);
+ /* The machine as saved, from the head (buf, len) of a state of `total`
+  * bytes; read() fills the RAM's parts from the file after the head, in
+- * order. False (why: a reason) if the state is of another version or
+- * machine or a saved disk can't be had (nothing changed then); a RAM
+- * that can't be read or a damaged state resets the Amiga. */
++ * order. False (why: a reason) if the state is of another version, of an
++ * older layout or of another machine, or a saved disk can't be had
++ * (nothing changed then); a RAM that can't be read or a damaged state
++ * resets the Amiga. */
+ bool amiga_state_load(const uint8_t *buf, size_t len, size_t total, bool (*read)(void *p, size_t n, void *ctx),
+                       void *ctx, char *why, size_t why_len);
+ 
+diff -ruN -x .git -x .patched a/esp32ami/components/amiga/state.c b/esp32ami/components/amiga/state.c
+--- a/esp32ami/components/amiga/state.c	2026-12-28 01:59:20.060890780 +0100
++++ b/esp32ami/components/amiga/state.c	2026-12-28 23:22:31.994131250 +0100
+@@ -14,7 +14,9 @@
+  *            from and to the Amiga's memory (amiga_state_ram())
+  *
+  * Version 2 (still loaded) had the RAM in a MEMS section after ACON, in
+- * the buffer.
++ * the buffer. A layout has a number of its own (AMIGA_STATE_VERSION,
++ * amiga.h); the numbers 2 and 3 had more than one, so a state of those is
++ * also asked for its sections' lengths (amiga_state_older()).
+  *
+  * Saved with the machine stopped between two frames (amiga_run_frame()
+  * returned): no instruction, line or event is under way then. The ROM is
+@@ -304,6 +306,56 @@
+     }
+ }
+ 
++/* The sections of a fixed length: their units' fields, the same for
++ * every machine and at any time. (DISP and FLOP have parts of a length
++ * the state gives; the hosts' parts have their own length in front.) */
++static const struct {
++    char tag[5];
++    void (*state)(ami_state_t *st);
++} s_fixed[] = {
++    { "AMIG", amiga_state },  { "ACON", autoconf_state }, { "CPU ", cpu_state },     { "CIA ", cia_state },
++    { "CUST", custom_state }, { "COPR", copper_state },   { "BLIT", blitter_state }, { "AUDI", audio_state },
++    { "INPT", input_state },  { "RTC ", rtc_state },      { "WAIT", wait_state },    { "GAYL", gayle_state },
++};
++
++size_t amiga_state_section(int i, char tag[5])
++{
++    if (i < 0 || i >= (int)(sizeof(s_fixed) / sizeof(s_fixed[0]))) {
++        return 0;
++    }
++    /* (a save that only counts: nothing is read from or written to) */
++    ami_state_t count = { .cap = (size_t)-1 };
++    s_fixed[i].state(&count);
++    memcpy(tag, s_fixed[i].tag, 5);
++    return count.at;
++}
++
++bool amiga_state_older(const uint8_t *buf, size_t len)
++{
++    char tag[5];
++    size_t n;
++    for (int i = 0; (n = amiga_state_section(i, tag)) != 0; i++) {
++        ami_state_t in;
++        if (st_find(buf, len, tag, &in) && in.section_end - in.at != n) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/* A host's part (Akiko, the CDTV, the FMV card) of another length than
++ * this build's: its length is in its section, after `skip` bytes */
++static bool host_older(const uint8_t *buf, size_t len, const char *tag, size_t skip, size_t want)
++{
++    ami_state_t in;
++    uint32_t n;
++    if (!st_find(buf, len, tag, &in) || in.section_end - in.at < skip + 4) {
++        return false;
++    }
++    memcpy(&n, buf + in.at + skip, 4);
++    return n != want;
++}
++
+ static bool savable(void)
+ {
+     for (int i = 0; i < AMIGA_HARD_DISKS; i++) {
+@@ -383,7 +435,7 @@
+     memcpy(version, buf + 8, 4);
+     memcpy(total, buf + 12, 4);
+     memcpy(hash, buf + 16, 4);
+-    if (*version != 2 && *version != AMIGA_STATE_VERSION) {
++    if (*version < 2 || *version > AMIGA_STATE_VERSION) {
+         return false;
+     }
+     ami_state_t st = { .buf = (uint8_t *)buf, .cap = have, .at = STATE_HEADER, .load = true };
+@@ -426,11 +478,23 @@
+         snprintf(why, why_len, "not a save state of this version");
+         return false;
+     }
++    /* (an older layout under the same number: known by its sections'
++     * lengths before anything is loaded, so the Amiga runs on) */
++    if (amiga_state_older(buf, len)) {
++        snprintf(why, why_len, "this state is from an older version");
++        return false;
++    }
+     this_machine(&have);
+     if (memcmp(&want, &have, sizeof(want)) != 0) {
+         snprintf(why, why_len, "made with other memory or another Kickstart");
+         return false;
+     }
++    if ((ami.akiko && host_older(buf, len, "AKIK", 0, ami.akiko->state_size())) ||
++        (ami.cdtv && host_older(buf, len, "CDTV", sizeof(ami.cdtv_base), ami.cdtv->state_size())) ||
++        (ami.fmv && host_older(buf, len, "FMVC", sizeof(ami.fmv_base), ami.fmv->state_size()))) {
++        snprintf(why, why_len, "this state is from an older version");
++        return false;
++    }
+     if (version >= 3 && len + ram_size() != total) {
+         snprintf(why, why_len, "not a save state of this version");
+         return false;

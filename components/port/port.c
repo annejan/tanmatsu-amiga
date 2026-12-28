@@ -1125,6 +1125,12 @@ static bool load_state(int slot, char* why, size_t len) {
         snprintf(why, len, "Slot %d: not a state of this version.", slot + 1);
         return false;
     }
+    // (a version that is still read, an older layout: before the machine is
+    // set up for it, so the Amiga runs on)
+    if (amiga_state_older(core, core_len)) {
+        snprintf(why, len, "Slot %d: a state of an older version.", slot + 1);
+        return false;
+    }
     // The machine it needs, and its disks, before anything changes (the
     // CD32: the A1200 with the extended ROM)
     int memory = port_memory_find(m.ext ? 32 : m.model == AMIGA_A1200 ? 1200 : 500, (int)(m.chip_size / 1024),

@@ -48,6 +48,15 @@ slots 1 to 3 of the four.
   save state's day and time were UTC: an hour early in winter, two in
   summer, and so were the times of the files that the app writes on the
   card. A state saved by an older version keeps the time it shows.
+- A save state of 0.15.2 or older is refused as "a state of an older
+  version", and the Amiga runs on as it was. Since 0.16.0 such a state was
+  called damaged and the Amiga was reset: 0.16.0 changed the state's layout
+  and kept its number (0.7.0 did the same to the states before it). The
+  states of 0.16.0 to 0.16.4 load as before. The layout now has a number of
+  its own (4), so 0.16.4 and older do not read a state that 0.17.0 saved:
+  they say "not a state of this version" and change nothing. A test on the
+  PC (`hosttest/statelayout.sh`) fails when a layout changes and its number
+  does not.
 - Opening the menu lets go of the joystick on the keys in port 1 and of the
   CD32 pad's buttons on the keys too. Before, a direction held while the
   menu opened stayed down on the Amiga.

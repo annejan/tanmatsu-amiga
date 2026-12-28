@@ -42,7 +42,10 @@
 // HT_SAVE=<frame>[,<frame>...] HT_STATE=<prefix> (saved after those frames
 // to <prefix>-<frame>.ast), HT_LOAD=<file> (loaded before the first frame:
 // the frames go on from the saved one), HT_LOADAT=<frame>:<file> (loaded
-// into the running machine before that frame, the same way).
+// into the running machine before that frame, the same way). HT_GOON=1: a
+// state that is refused is said and the run goes on (statelayout.sh: the
+// machine must be as it was). HT_LAYOUT=1: only prints the state's version
+// and the lengths of its sections with a fixed length.
 // Patch 49 (the app's builds): HT_JOY1=<bits> (a joystick in port 1 in
 // place of the mouse, held at AMIGA_JOY_* bits from the start).
 // And the switch of patch 42: HT_CRT=<frame> (the colours as a PAL monitor
@@ -206,6 +209,9 @@ static int load_state(const char* path, uint8_t* buf, size_t cap) {
     ram_reader_t r    = {buf + head, buf + n};
     if (head == 0 || !amiga_state_load(buf, head, n, read_ram, &r, why, sizeof(why))) {
         fprintf(stderr, "%s: %s\n", path, why);
+        if (set("HT_GOON")) {
+            return -1;
+        }
         exit(1);
     }
     amiga_status_t st;
@@ -221,6 +227,18 @@ static int load_state(const char* path, uint8_t* buf, size_t cap) {
 #endif
 
 int main(int argc, char** argv) {
+#ifdef HT_STATES
+    if (set("HT_LAYOUT")) {
+        // (statelayout.sh) the state's version and its fixed sections
+        char   tag[5];
+        size_t n;
+        printf("version %d\n", AMIGA_STATE_VERSION);
+        for (int i = 0; (n = amiga_state_section(i, tag)) != 0; i++) {
+            printf("%s %u\n", tag, (unsigned)n);
+        }
+        return 0;
+    }
+#endif
     if (argc < 3) {
         fprintf(stderr, "usage: %s <kickstart.rom> <frames>\n", argv[0]);
         return 1;
@@ -428,8 +446,9 @@ int main(int argc, char** argv) {
             amiga_set_crt_colours(true);
         }
         if (loadat && f == loadat) {
-            f = load_state(loadat_file, sbuf, scap) + 1;
-            loadat = 0;
+            const int at = load_state(loadat_file, sbuf, scap);
+            f            = at >= 0 ? at + 1 : f;
+            loadat       = 0;
         }
         if (nopic > 1) {
             amiga_build_picture(f % nopic == 0);

@@ -5,7 +5,7 @@
 #
 #   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
 #                                   the five builds, keystest, statstest,
-#                                   amenutest, starttest, settingstest, drawtest and gapfadetest
+#                                   amenutest, starttest, statelayout, settingstest, drawtest and gapfadetest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
@@ -51,6 +51,7 @@ all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest
 	$(B)/settingstest $(B)/out
 	$(HERE)amenutest.sh $(B)/out/menu
 	$(HERE)starttest.sh
+	$(HERE)statelayout.sh
 	$(B)/drawtest
 	$(B)/gapfadetest
 
