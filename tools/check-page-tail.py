@@ -10,9 +10,9 @@
 # maps a flash segment's 64 KB pages by its length alone. A segment starts
 # 0x20 bytes into its first page, so when its end lies 1 to 0x20 bytes over a
 # page edge the last page is not mapped. Code there hangs the app before
-# app_main, with the launcher's last screen still up and nothing on the
+# app_main, on the launcher's blue screen and with nothing on the
 # console. Constants there read as garbage. Any other size of the segment
-# helps: tools for that are in the tanmatsu skill, diagnostics.
+# helps, 128 bytes more code for example.
 #
 # Exit 1 when an image has such a segment, 2 when a file is no P4 image.
 import struct
