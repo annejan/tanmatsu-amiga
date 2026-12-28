@@ -52,6 +52,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/timers.h"
 #include "keys.h"
 #include "amenu.h"
 #include "overlay.h"
@@ -2724,6 +2725,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         } else {
             ESP_LOGW(TAG, "no coprocessor task \"%s\": keys may lag", name);
         }
+        // (the timer task too, which is at 1: what the BSP and the USB host
+        // do by a timer must not wait for a gap either)
+        vTaskPrioritySet(xTimerGetTimerDaemonTaskHandle(), 7);
         vTaskPrioritySet(NULL, 6);
     }
     if (xTaskCreatePinnedToCore(pres_task, "ami-pres", 8192, NULL, 5, &s_pres_task, 0) != pdPASS ||

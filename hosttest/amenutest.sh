@@ -21,7 +21,21 @@ gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DTPK_MENU_COUNT_P
     -I "$menu/include" -I "$menu/src" -I "$menu/test" -I "$root/components/port" \
     -o "$out/amenutest" "$root/hosttest/amenutest.c" "$root/components/port/amenu.c" \
     "$menu/src/tpk_menu.c" "$menu/src/tpk_menu_draw.c" "$menu/src/tpk_menu_font.c"
-if [ -n "$1" ]; then
+if [ "$1" = "--keys" ]; then
+    # A badge script on the PC: amenutest.sh --keys "<steps>" [folder]
+    [ -n "$3" ] && mkdir -p "$3"
+    "$out/amenutest" "$@"
+    code=$?
+    [ -n "$3" ] && set -- "$3" || exit $code
+    python3 - "$1" <<'PY' || true
+import pathlib, sys
+from PIL import Image
+for p in sorted(pathlib.Path(sys.argv[1]).glob("*.ppm")):
+    Image.open(p).save(p.with_suffix(".png"))
+    p.unlink()
+PY
+    exit $code
+elif [ -n "$1" ]; then
     mkdir -p "$1"
     "$out/amenutest" "$1"
     # PNG beside each picture, when Python has PIL

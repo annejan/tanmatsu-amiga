@@ -858,7 +858,116 @@ static void volume_keys(void) {
     expect("");
 }
 
+// ---- A badge script on the PC ------------------------------------------------
+
+// The "keys" line that a debug build plays on the badge (port.c,
+// player_task()), played here against the stand-in Amiga: which rows it
+// lands on, and what it asks of the Amiga, is known before a slot on the
+// badge is spent. Outside the menu a wait and a picture do nothing and the
+// power button opens the menu, as on the badge. The Amiga here is begin()'s:
+// an A1200 with this test's disks, hard disk images and Kickstarts.
+//   amenutest --keys "<steps>" [folder for the menu's pictures]
+static int replay(const char* steps) {
+    static const struct {
+        const char*                name;
+        bsp_input_navigation_key_t key;
+    } keys[] = {
+        {"esc", BSP_INPUT_NAVIGATION_KEY_ESC},        {"up", BSP_INPUT_NAVIGATION_KEY_UP},
+        {"down", BSP_INPUT_NAVIGATION_KEY_DOWN},      {"left", BSP_INPUT_NAVIGATION_KEY_LEFT},
+        {"right", BSP_INPUT_NAVIGATION_KEY_RIGHT},    {"enter", BSP_INPUT_NAVIGATION_KEY_RETURN},
+        {"back", BSP_INPUT_NAVIGATION_KEY_BACKSPACE}, {"home", BSP_INPUT_NAVIGATION_KEY_HOME},
+        {"end", BSP_INPUT_NAVIGATION_KEY_END},        {"f1", BSP_INPUT_NAVIGATION_KEY_F1},
+    };
+    static char words[400][24];
+    static int  word_of[MAX_STEPS];
+    int         count = 0, shots = 0, at = 0;
+    for (const char* c = steps; *c != '\0' && count < 400;) {
+        const size_t n = strcspn(c, ",");
+        snprintf(words[count++], sizeof(words[0]), "%.*s", (int)(n < 23 ? n : 23), c);
+        c += n + (c[n] == ',');
+    }
+    by = BY_KEYS;
+    begin("a badge script");
+    script_steps = script_at = 0;
+    while (at < count) {
+        // Outside the menu
+        if (strcmp(words[at], "shot") == 0) {
+            printf("  %3d shot-%c: the Amiga's picture\n", at, 'a' + shots++ % 26);
+        }
+        if (strcmp(words[at++], "power") != 0) {
+            continue;
+        }
+        // The menu opens: the rest of the steps are for it, as far as it takes them
+        script_steps = script_at = 0;
+        wait_ms(60);
+        const int shots_before   = shots;
+        for (int w = at; w < count; w++) {
+            const int from = script_steps;
+            char      word[24];
+            snprintf(word, sizeof(word), "%s", words[w]);
+            char* star = strchr(word, '*');
+            if (star != NULL) *star = '\0';
+            if (word[0] >= '0' && word[0] <= '9') {
+                wait_ms(atoi(word));
+            } else if (strcmp(word, "shot") == 0) {
+                char name[16];
+                snprintf(name, sizeof(name), "shot-%c", 'a' + shots++ % 26);
+                wait_ms(150);
+                shot(name);
+            } else if (strcmp(word, "power") == 0) {
+                power();
+                wait_ms(120);
+            } else if (word[0] == '=') {
+                letter(word[1]);
+                wait_ms(60);
+            } else {
+                bsp_input_navigation_key_t k = BSP_INPUT_NAVIGATION_KEY_NONE;
+                for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+                    if (strcmp(word, keys[i].name) == 0) k = keys[i].key;
+                }
+                if (k == BSP_INPUT_NAVIGATION_KEY_NONE) {
+                    printf("no key \"%s\"\n", word);
+                    return 1;
+                }
+                nav_event(k, true, 0);
+                wait_ms(star != NULL ? atoi(star + 1) : 60);
+                nav_event(k, false, 0);
+                wait_ms(60);
+            }
+            for (int i = from; i < script_steps; i++) word_of[i] = w;
+        }
+        wait_ms(5000);  // (the badge's player closes a menu that the steps left open)
+        word_of[script_steps - 1] = count;
+        did_log[0]                = '\0';
+        host.toast[0]             = '\0';
+        const amenu_did_t did_now = amenu_run(&host);
+        const int         used    = script_at > 0 ? word_of[script_at - 1] : at - 1;
+        // (the pictures of the steps that the menu did not take are not taken)
+        int taken = shots_before;
+        for (int w = at; w <= used && w < count; w++) taken += strcmp(words[w], "shot") == 0;
+        shots = taken;
+        printf("  %3d the menu closes after \"%s\" (%s): asked: %s%s%s\n", used < count ? used : count - 1,
+               used < count ? words[used] : "the end of the steps", did_now == AMENU_LEAVE ? "LEAVE" : "back to the Amiga",
+               did_log[0] ? did_log : "nothing", host.toast[0] ? "; says: " : "", host.toast);
+        if (used >= count) {
+            printf("the steps ended inside the menu\n");
+            return 1;
+        }
+        if (did_now == AMENU_LEAVE) {
+            printf("  the app leaves; %d steps were not used\n", count - used - 1);
+            return 0;
+        }
+        at = used + 1;
+    }
+    printf("  the steps are done, the Amiga runs\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 2 && strcmp(argv[1], "--keys") == 0) {
+        script_shots = argc > 3 ? argv[3] : NULL;
+        return replay(argv[2]);
+    }
     script_shots = argc > 1 ? argv[1] : NULL;
     for (by = BY_KEYS; by <= BY_MOUSE; by++) {
         every_page();

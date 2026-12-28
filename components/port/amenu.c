@@ -141,7 +141,9 @@ static int name_list(const char* head, const char* first, const char* const* nam
     if (row < 0 || row >= before + count) {
         row = 0;
     }
-    if (in >= -before && in < count) {
+    // (not on "No disk": "No disk, in the drive" says the wrong thing. The
+    // list opens on the row as it is now.)
+    if (in >= 0 && in < count) {
         list_rows[in + before].value = in_text;
     }
     for (;;) {

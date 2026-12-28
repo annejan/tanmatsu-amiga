@@ -149,6 +149,13 @@ the menu's opening and closing. A script cannot make a gamepad or a mouse:
 those are USB reports. A test build takes `autorun` away when it has read
 it.
 
+Play the same steps on the PC first:
+`hosttest/amenutest.sh --keys "<steps>" [folder]` runs them against the
+menu with a stand-in Amiga (an A1200 with a dozen disks). It prints what
+the menu asked of the Amiga each time it closed, and writes the menu's
+pictures to the folder. So the rows that the steps land on are known
+before a slot on the badge is spent.
+
 ## PC checks
 
 `hosttest/` builds the emulator five times on the PC: as upstream, with the
