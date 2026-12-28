@@ -745,7 +745,8 @@ static void every_page(void) {
     expect("reset; ");
 
     // Other game: the list of the disks, without "No disk", at the one in
-    // the drive. The Amiga starts again with the chosen one.
+    // the drive. The Amiga starts again with the chosen one, after a
+    // question with "No" chosen.
     begin("other game");
     go(5);
     choose();
@@ -754,8 +755,28 @@ static void every_page(void) {
     shot_by("other-game");
     go(6);
     choose();
+    on_question(4);
+    if (by == BY_MOUSE) go(0);
+    shot_by("other-game-question");
+    go(1);
+    choose();
     CHECK(amenu_run(&host) == AMENU_BACK);
     expect("other 6; ");
+    // Enter three times on Other game does not throw the running game away:
+    // the list opens on it, and the question on "No"
+    begin("other game, the same one, by Enter alone");
+    go(5);
+    choose();
+    on(COUNT(disks), 0, 0, 1);
+    go(1);
+    choose();
+    on_question(4);
+    go(0);
+    choose();
+    on(COUNT(disks), 0, 0, 1);
+    close_menu(2);
+    CHECK(amenu_run(&host) == AMENU_BACK);
+    expect("");
     begin("back from other game");
     go(5);
     choose();
@@ -809,6 +830,9 @@ static void every_page(void) {
     go(5);
     choose();
     on(COUNT(cds), 0, 0, 0);
+    go(1);
+    choose();
+    on_question(4);
     go(1);
     choose();
     CHECK(amenu_run(&host) == AMENU_BACK);

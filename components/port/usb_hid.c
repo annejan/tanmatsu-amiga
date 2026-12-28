@@ -67,7 +67,7 @@ void usb_hid_stop(void) {
 static int  s_mouse_x, s_mouse_y;
 static bool s_mouse_seen;
 static bool s_mouse_wait_up;  // a button was down when the menu closed: not the Amiga's until it is up
-static bool s_pad_wait_up;
+static uint32_t s_pad_held;  // the pad's buttons that were down when the menu closed, until each is let go
 static bool s_pad_menu_was;  // Home, or Select with Start, was down at the last look
 static int  s_menu_by = -1;  // a tpk_device_t: the menu was asked for; -1: it was not
 
@@ -150,14 +150,12 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
         now |= (g->dpad_down || g->ly > 192) ? AMIGA_JOY_DOWN : 0;
         now |= (g->dpad_left || g->lx < 64) ? AMIGA_JOY_LEFT : 0;
         now |= (g->dpad_right || g->lx > 192) ? AMIGA_JOY_RIGHT : 0;
-        uint32_t b = g->usage_buttons | state.gamepad_pressed;
-        if (s_pad_wait_up) {
-            // The button that chose "Back to the game" is no fire button
-            if (g->usage_buttons == 0) {
-                s_pad_wait_up = false;
-            }
-            b = 0;
-        }
+        // The button that chose "Back to the game" is no fire button until
+        // it was let go. Only the buttons that were down then: on a pad
+        // whose D-pad is buttons too, a held direction must not keep fire
+        // dead.
+        s_pad_held       &= g->usage_buttons;
+        const uint32_t b  = (g->usage_buttons | state.gamepad_pressed) & ~s_pad_held;
         if (s_cd32) {
             now |= (b & 0x001) ? AMIGA_JOY_FIRE : 0;
             now |= (b & 0x002) ? AMIGA_JOY_FIRE2 : 0;
@@ -172,7 +170,7 @@ bool usb_hid_poll_pad(uint8_t* joy, uint8_t* cd32) {
     } else {
         announced      = false;
         s_pad_menu_was = false;
-        s_pad_wait_up  = false;
+        s_pad_held     = 0;
     }
     if (now == last && pad == last_cd32) {
         return false;
@@ -229,6 +227,6 @@ void usb_hid_menu_closed(void) {
     s_mouse_y       = state.mouse_y;
     s_mouse_wait_up = state.mouse_seen && (state.mouse.buttons.val & MOUSE_BUTTONS) != 0;
     const bool pad  = state.gamepad_seen && state.gamepad.valid;
-    s_pad_wait_up   = pad && state.gamepad.usage_buttons != 0;
+    s_pad_held      = pad ? state.gamepad.usage_buttons : 0;
     s_pad_menu_was  = pad && pad_asks_menu(&state.gamepad);
 }

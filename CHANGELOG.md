@@ -21,7 +21,13 @@ A test version, on the branch `menu`. It has not run on a badge yet.
   menu stays. Enter shows all disks.
 - Save and Load are rows of the menu, with the slot and the date of what it
   holds. There are four slots for each disk (there were three).
-- Other game puts a disk in DF0: and starts the Amiga again.
+- Other game puts a disk in DF0: and starts the Amiga again, after a
+  question.
+- Opening the menu lets go of the joystick on the keys in port 1 and of the
+  CD32 pad's buttons on the keys too. Before, a direction held while the
+  menu opened stayed down on the Amiga.
+- On a gamepad whose D-pad is buttons, fire no longer stays dead after the
+  menu while a direction is held.
 - The wheel's click is no longer the Amiga's middle mouse button.
 - The button of a gamepad or a mouse that chose in the menu is no press for
   the Amiga until it was let go, and how far the mouse went in the menu

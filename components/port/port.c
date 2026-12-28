@@ -2297,8 +2297,8 @@ static const char* host_said(int got) {
     }
     ESP_LOGW(TAG, "menu: not done: %s", got == ANSWER_FAILED && s_req_message[0] ? s_req_message : "no answer");
     if (got == ANSWER_FAILED && s_req_message[0]) {
-        snprintf(s_host_why, sizeof(s_host_why), "%s", s_req_message);
-        // (a line of the menu has no full stop)
+        // (a line of the menu: the first line of the reason, and no full stop)
+        snprintf(s_host_why, sizeof(s_host_why), "%.*s", (int)strcspn(s_req_message, "\n"), s_req_message);
         const size_t n = strlen(s_host_why);
         if (n > 0 && s_host_why[n - 1] == '.') {
             s_host_why[n - 1] = '\0';
@@ -2520,6 +2520,8 @@ static void run_menu(QueueHandle_t queue, keys_t* keys, tpk_device_t by) {
         amiga_key(codes[i], false);
     }
     amiga_joystick(0);
+    amiga_joystick1(0);  // (the keys' joystick in port 1, and the CD32 pad's buttons on the keys)
+    amiga_cd32_pad(0);
     amiga_mouse(0, 0, 0);
 
     // What came while the Amiga stopped (or while the app started) was meant
@@ -2856,6 +2858,7 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         if (s_ports_changed) {
             s_ports_changed = false;
             joy_changed     = true;
+            pad_changed     = true;  // (after the menu: the CD32 pad as the gamepad has it now)
         }
         if (joy_changed && s_port1_joy) {
             // The keys in port 1 (the mouse is not read), the gamepad in port 2
@@ -2945,9 +2948,19 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         }
 
         // (after Fn+N's change, if one is open: the menu shows the drives as they are)
+#ifndef AMIGA_RELEASE
+        // (a test's save, load or restart is on its way: the menu's own
+        // request would take its answer away)
+        if (s_auto_busy) {
+        } else
+#endif
         if (menu_wanted && !disk_busy && !disk_wanted) {
             menu_wanted = false;
             run_menu(queue, &keys, menu_by);
+            // The keys were let go for the Amiga when the menu opened: the
+            // CD32 pad's buttons and the second fire button on them too
+            kb_cd32 = kb_blue = 0;
+            s_ports_changed   = true;
         }
 
         const int64_t now = esp_timer_get_time();

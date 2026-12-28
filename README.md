@@ -302,7 +302,7 @@ F1 shows the app's keys.
 | CD (the CD32 and the CDTV, in the place of Disk) | Enter shows the CD images and "No CD". The disc changes as through the lid: the drive is empty for a second, then the new disc is in. The CD32's CD player goes on with the new disc; a CD32 that booted from its CD restarts, and a CD32 without a disc boots the one put in. The save states are those of the new CD. |
 | Save, Load | The whole Amiga to the SD card, and back. The row shows the slot and the date of what it holds; Left and Right choose another of the four slots. Enter saves over it or loads it, and the Amiga goes on. The slots belong to the disk in DF0:, in `/sd/amiga/states/<disk>-<slot>.ast` (about 1.2 MB each, more with fast RAM). A load puts the saved disks back in the drives, and restarts the Amiga first if the state needs another Kickstart or memory. A load reads the disk images and does not write them. A state of a disk that changed since ("Disk writes" on) does not load. On the A1200 a state is about 2.2 MB, 6.5 MB with 4 MB fast RAM, 10.6 MB with 8 MB. On the CD32 the slots are those of the CD (about 2.5 MB). A CD32 state holds the CD drive and where its music plays, and loads only with the same CD in the drive; the NVRAM is not in it (it keeps what the games saved last). **With a hard disk in, both rows are gone:** the image changes as the Amiga runs. |
 | Options | The page below. |
-| Other game | The list of the disk images (of the CD images on the CD32 and the CDTV). The one chosen goes into DF0: and the Amiga starts again. |
+| Other game | The list of the disk images (of the CD images on the CD32 and the CDTV). The one chosen goes into DF0: and the Amiga starts again, after a question with "No" chosen. |
 | Leave | Back to the launcher. |
 
 Options:
@@ -324,8 +324,12 @@ Options:
 | Keys | The app's keys, on the badge and on a gamepad. |
 | Restart | A reset: the Amiga starts again with the same Kickstart, memory and disks. |
 
-A restart (Kickstart, Machine, Hard disk, Restart) loses what the Amiga was
-doing. The menu asks first, with "No" chosen. The disks stay in the drives.
+A restart (Kickstart, Machine, Hard disk, Restart, Other game) loses what
+the Amiga was doing. The menu asks first, with "No" chosen. The disks stay
+in the drives (Other game changes the one in DF0:).
+
+With a mouse, a click while no pointer shows only brings the pointer: the
+next click chooses.
 
 | | Keyboard | Gamepad | Mouse |
 |---|---|---|---|

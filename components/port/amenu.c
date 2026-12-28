@@ -124,6 +124,9 @@ static bool done(const char* why) {
 // use now (-1: the first row) and says so. The list opens at *choice.
 // Returns GO_ON or CLOSED, or DONE with the chosen name in *choice (-1: the
 // first row).
+static const char* list_head;  // the list that was chosen from last, for working()
+static int         list_count, list_at;
+
 static int name_list(const char* head, const char* first, const char* const* names, int count, int in,
                      const char* in_text, int* choice) {
     const int before = first != NULL ? 1 : 0;
@@ -151,10 +154,21 @@ static int name_list(const char* head, const char* first, const char* const* nam
         if (did == TPK_CLOSE) return CLOSED;
         if (did == TPK_BACK) return GO_ON;
         if (did == TPK_CHOOSE) {
-            *choice = row - before;
+            *choice    = row - before;
+            list_head  = head;
+            list_count = before + count;
+            list_at    = row;
             return DONE;
         }
     }
+}
+
+// The Amiga's work takes seconds (a new hard disk of 500 MB: much longer).
+// Say what goes on, on the list that the player chose from: the question's
+// page went with its answer.
+static void working(const char* note) {
+    tpk_menu_note(note, false);
+    tpk_menu_list_show(list_head, list_rows, list_count, list_at);
 }
 
 // A disk for a drive, from the list. "No disk" takes the disk out.
@@ -196,14 +210,26 @@ static void next_disk(amenu_host_t* h, int step) {
 // Other game: a disk into DF0:, or a CD into its drive, and the Amiga
 // starts again
 static int other_game(amenu_host_t* h) {
-    int       choice = h->cd_machine ? h->cd : h->df[0];
-    const int went = h->cd_machine ? name_list("Other game", NULL, h->cds, h->cd_count, h->cd, "in the drive", &choice)
-                                   : name_list("Other game", NULL, h->disks, h->disk_count, h->df[0], "in the drive",
-                                               &choice);
-    if (went != DONE) {
-        return went;
+    int choice = h->cd_machine ? h->cd : h->df[0];
+    for (;;) {
+        const int went =
+            h->cd_machine ? name_list("Other game", NULL, h->cds, h->cd_count, h->cd, "in the drive", &choice)
+                          : name_list("Other game", NULL, h->disks, h->disk_count, h->df[0], "in the drive", &choice);
+        if (went != DONE) {
+            return went;
+        }
+        // The Amiga starts again: ask, as Restart does. (The list opens on
+        // the game that runs: Enter twice must not throw it away.)
+        static char text[200];
+        snprintf(text, sizeof(text), "%s\n\nThe Amiga starts again with this %s.\nWhat it was doing is lost.",
+                 h->cd_machine ? h->cds[choice] : h->disks[choice], h->cd_machine ? "CD in the drive" : "disk in DF0:");
+        const tpk_did_t answer = tpk_menu_ask("Other game", "Start this game?", text, "Start");
+        if (answer == TPK_CLOSE) return CLOSED;
+        if (answer == TPK_CHOOSE) {
+            working("Starting the Amiga again");
+            return done(h->other(choice)) ? DONE : GO_ON;
+        }
     }
-    return done(h->other(choice)) ? DONE : GO_ON;
 }
 
 #define RESTARTS "The Amiga restarts: what it was doing is lost.\nThe disks stay in the drives."
@@ -226,6 +252,7 @@ static int kick_list(amenu_host_t* h) {
         const int answer = ask_restart("Kickstart", "Start the Amiga with this Kickstart?", h->kicks[choice], "");
         if (answer == CLOSED) return CLOSED;
         if (answer == DONE) {
+            working("Starting the Amiga again");
             return done(h->restart(choice, h->memory)) ? DONE : GO_ON;
         }
     }
@@ -241,6 +268,7 @@ static int machine_list(amenu_host_t* h) {
         const int answer = ask_restart("Machine", "Start the Amiga as this machine?", h->memories[choice], "");
         if (answer == CLOSED) return CLOSED;
         if (answer == DONE) {
+            working("Starting the Amiga again");
             return done(h->restart(h->kick, choice)) ? DONE : GO_ON;
         }
     }
@@ -278,6 +306,7 @@ static int hd_list(amenu_host_t* h) {
                          "save states while it is in.");
         if (answer == CLOSED) return CLOSED;
         if (answer == DONE) {
+            working(made ? "Making the hard disk: this can take a while" : "Starting the Amiga again");
             const char* why = made ? h->hard_disk(-1, amenu_new_hd_mb[choice - images]) : h->hard_disk(choice, 0);
             return done(why) ? DONE : GO_ON;
         }
