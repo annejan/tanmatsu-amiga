@@ -156,6 +156,50 @@ the menu asked of the Amiga each time it closed, and writes the menu's
 pictures to the folder. So the rows that the steps land on are known
 before a slot on the badge is spent.
 
+### The save state test
+
+`make build DEVICE=tanmatsu RELEASE=1 TEST=1 STATE=1` makes a release
+build that checks, with nobody at the badge, that it loads a save state
+of a released version. It is `test.amiga` too. It works on a copy:
+
+1. Copy one state from `/sd/amiga/states` to the folder
+   `/sd/amiga-test/state-test`, as slot 1: `<disk>-2.ast` becomes
+   `<disk>-1.ast`. The folder holds this one file.
+2. Install the build and start it. It takes the machine, the Kickstart
+   and the disks from the state's header (they are read from `/sd/amiga`),
+   starts with no sound, and after 150 frames loads slot 1 as the menu's
+   Load row does. After 250 more frames it leaves to the launcher. A
+   watchdog leaves after 90 seconds whatever happens.
+3. Read `/sd/amiga-test/state-test.txt`. A good run has these lines:
+
+```
+save state test: Amiga 0.17.0, release build, 2026-12-28 21:14:03
+state: /sd/amiga-test/state-test/desert-dream-a-1.ast (1 in the folder), 1204224 bytes, version 3
+state: machine 0 (A500: 512 KB chip + 512 KB slow), Kickstart /sd/amiga/kick13.rom, DF0 /sd/amiga/desert-dream-a.adf, DF1 (none), CD (none)
+load: slot 1 asked at frame 151: /sd/amiga-test/state-test/desert-dream-a-1.ast, 1204224 bytes
+load: slot 1 OK in 262 ms
+after: 250 frames since the load, PC 00c1a2, the 68000 runs; picture 360 x 284 written
+leaving
+```
+
+   (The numbers and names are examples.) A state that does not load gives
+   `load: slot 1 FAILED in ... ms:` and the sentence that the menu would
+   show. `no state:` or `cannot start:` means that the test did not come
+   as far as the load: the line says why.
+4. `/sd/amiga-test/state-test.raw` is the Amiga's picture five seconds
+   after the load: `port-kit/tools/shot2png.py state-test.raw
+   state-test.png`.
+
+The build writes no choices and no state, and it writes, deletes and
+moves files in `/sd/amiga-test` only (`components/port/rofiles.c`): a
+state brings its drives' write protection with it, and the Amiga must not
+write to a disk of `/sd/amiga` here. So the files in `/sd/amiga` stay as
+they are, and so does `/sd/amiga-test/amiga500.cfg`. A state of an `.rp9`
+disk cannot be tried this way (its disk is unpacked to a file). The last
+line of a run that ended as it should is `leaving`: without it the app
+crashed (a release build then goes back to the launcher by itself) or the
+watchdog took it away. It is never a build for a player.
+
 ## PC checks
 
 `hosttest/` builds the emulator five times on the PC: as upstream, with the

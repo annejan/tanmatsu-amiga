@@ -3,6 +3,7 @@
 #   make build DEVICE=tanmatsu [RELEASE=1]     patches core/ first (tools/get-core.sh)
 #   make build DEVICE=tanmatsu RELEASE=1 TEST=1  a test build beside the released app (test.amiga)
 #   make build DEVICE=tanmatsu RELEASE=1 TEST=1 LEAVE=20  the same, and it leaves by itself after 20 s
+#   make build DEVICE=tanmatsu RELEASE=1 TEST=1 STATE=1   the save state test: loads a state, notes, leaves
 #   make install DEVICE=tanmatsu [RELEASE=1]   into AppFS, over badgelink
 #   make install-sd DEVICE=tanmatsu [RELEASE=1]  onto the SD card, over badgelink
 #   make uninstall-appfs                       the launcher's AppFS copy away (after install-sd)
@@ -59,6 +60,19 @@ $(error LEAVE=$(LEAVE) is for a test build: add TEST=1)
 endif
 VARIANT := $(VARIANT)-leave
 endif
+# STATE=1, with TEST=1: the save state test. The build loads the state
+# <disk>-1.ast in /sd/amiga-test/state-test by itself (a copy of a state that
+# a released version wrote), writes what it found to
+# /sd/amiga-test/state-test.txt and the Amiga's picture to state-test.raw,
+# and leaves. In a build folder of its own; never a build for a player.
+STATE ?= 0
+ifneq ($(STATE), 0)
+ifneq ($(TEST), 1)
+$(error STATE=$(STATE) is for a test build: add TEST=1)
+endif
+APP_TITLE := Amiga state test
+VARIANT := $(VARIANT)-state
+endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)
 FAT ?= 0
@@ -88,7 +102,7 @@ else
 $(error "The Amiga emulator only runs on the Tanmatsu: DEVICE=tanmatsu")
 endif
 
-IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE) -DAMIGA_TEST=$(TEST) -DAMIGA_TEST_LEAVE=$(LEAVE)
+IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE) -DAMIGA_TEST=$(TEST) -DAMIGA_TEST_LEAVE=$(LEAVE) -DAMIGA_TEST_STATE=$(STATE)
 
 #####
 

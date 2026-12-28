@@ -254,6 +254,19 @@ static void test_leave_task(void* arg) {
 }
 #endif
 
+#ifdef AMIGA_TEST_STATE
+// The save state test (make ... TEST=1 STATE=1; port.c) must leave whatever
+// happens: after so long, a line in its file and the launcher.
+#define STATE_TEST_WATCH_S 90
+static void state_test_watch_task(void* arg) {
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(STATE_TEST_WATCH_S * 1000));
+    port_state_test_note("watchdog: %d s, and the test had not left", STATE_TEST_WATCH_S);
+    bsp_device_restart_to_launcher();
+    vTaskDelete(NULL);
+}
+#endif
+
 // ---- Files ----
 
 static esp_err_t mount_sd_card(void) {
@@ -480,6 +493,17 @@ void app_main(void) {
     }
     mkdir(PORT_DIR, 0777);
     mkdir(PORT_OWN, 0777);  // (a test build's own folder; else the same one)
+#ifdef AMIGA_TEST_STATE
+    {
+        const time_t now = time(NULL);
+        struct tm    tm;
+        localtime_r(&now, &tm);
+        port_state_test_note("save state test: Amiga " APP_VERSION ", %s build, %04d-%02d-%02d %02d:%02d:%02d",
+                             BUILD_NAME, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
+                             tm.tm_sec);
+        xTaskCreate(state_test_watch_task, "state-watch", 6144, NULL, 5, NULL);
+    }
+#endif
 #ifndef AMIGA_RELEASE
     // No serial console on the Tanmatsu: the log goes to the card
     sdlog_start(PORT_LOG, PORT_LOG_OLD);
@@ -589,7 +613,14 @@ void app_main(void) {
     // The last choices, as far as their files are still there
     settings_t last;
     settings_defaults(&last);
+#ifdef AMIGA_TEST_STATE
+    // The save state test: the choices are those of the state it will load
+    // (port.c), with no sound
+    const bool had_settings = port_state_test_choices(&last);
+    last.volume             = 0;
+#else
     const bool had_settings = settings_load(&last, PORT_SETTINGS);
+#endif
     int        rom          = find_name(s_roms, rom_count, last.kick);
     int        df0          = find_name(&s_disks[1], disk_count, last.df0);
     int        df1          = find_name(&s_disks[1], disk_count, last.df1);
@@ -617,7 +648,9 @@ void app_main(void) {
         }
         strcpy(s_start[0], "Start");
         strcpy(s_start[1], "Choose again");
-#ifndef AMIGA_RELEASE
+#ifdef AMIGA_TEST_STATE
+        const int answer = 0;  // (the state test: nobody is asked)
+#elif !defined(AMIGA_RELEASE)
         // (debug builds: an autorun file starts with them, nobody asked; port.c)
         struct stat auto_st;
         const int   answer = stat(PORT_OWN "/autorun", &auto_st) == 0
@@ -639,6 +672,16 @@ void app_main(void) {
         }
     }
 
+#ifdef AMIGA_TEST_STATE
+    if (ask_all) {
+        // (the questions would wait for a player)
+        port_state_test_note("cannot start: %s", !had_settings ? "no state to take the choices from"
+                                                 : rom < 0     ? "the state's Kickstart is not in " PORT_DIR
+                                                               : s_message);
+        leave();
+        return;
+    }
+#endif
     if (ask_all) {
         // The machine first, then its Kickstart, then the CD (the CD32) or
         // the disks and the hard disk
@@ -787,8 +830,13 @@ void app_main(void) {
         .hds        = hd_ptrs,
         .hd_count   = hd_count,
         .hd         = hd,
+#ifdef AMIGA_TEST_STATE
+        .hd_write   = false,  // (the state test: the Amiga writes to no disk)
+        .fd_write   = false,
+#else
         .hd_write   = last.hd_write,
         .fd_write   = last.fd_write,
+#endif
         .port1_joy  = last.port1_joy,
         .cds        = cd_ptrs,
         .cd_count   = cd_count,

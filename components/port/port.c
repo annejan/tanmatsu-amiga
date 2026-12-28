@@ -27,6 +27,7 @@
 #include "prof.h"
 #include "port.h"
 
+#include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -201,6 +202,9 @@ static uint16_t* s_menu_pic;
 #ifndef AMIGA_RELEASE
 // (debug builds, for a test's pictures: what is on the panel now)
 static volatile bool s_in_menu;           // the menu's picture, not the Amiga's
+#endif
+#if !defined(AMIGA_RELEASE) || defined(AMIGA_TEST_STATE)
+// (for a test's pictures too, and for the save state test's)
 static volatile int  s_shown_w, s_shown_h;  // the Amiga's in s_src; 0: none, or the FMV card's YUV
 #endif
 
@@ -1546,7 +1550,7 @@ static void pres_task(void* arg) {
         panel_times_t times;
         esp_err_t     res = video ? panel_present_yuv((const uint8_t*)s_src, &layout, &times)
                                   : panel_present(s_src, &layout, &times);
-#ifndef AMIGA_RELEASE
+#if !defined(AMIGA_RELEASE) || defined(AMIGA_TEST_STATE)
         s_shown_w = video ? 0 : layout.src_w;
         s_shown_h = video ? 0 : layout.src_h;
 #endif
@@ -1825,6 +1829,9 @@ static void measure(int64_t now) {
 // ---- The last choices ----
 
 static void save_settings(void) {
+#ifndef AMIGA_TEST_STATE
+    // (the state test starts with a state's choices at volume 0: there the
+    // test folder's own choices stay as they are)
     settings_t s;
     settings_defaults(&s);
     snprintf(s.kick, sizeof(s.kick), "%s", base_name(s_conf->kicks[s_kick_index]));
@@ -1846,6 +1853,7 @@ static void save_settings(void) {
     if (!settings_save(&s, PORT_SETTINGS)) {
         ESP_LOGW(TAG, "cannot write %s", PORT_SETTINGS);
     }
+#endif
 }
 
 // ---- Leaving ----
@@ -2165,6 +2173,153 @@ static int wait_answer(void) {
     }
     return ANSWER_NONE;
 }
+
+#ifdef AMIGA_TEST_STATE
+// ---- The save state test (make build ... RELEASE=1 TEST=1 STATE=1) ----
+//
+// A build for a badge with nobody there. It starts with the machine, the
+// Kickstart and the disks of the state "<disk>-1.ast" in PORT_STATES (here
+// /sd/amiga-test/state-test: a copy of a state that a released version
+// wrote), loads it as the menu's Load row does, lets the Amiga run for five
+// seconds, writes what it found to PORT_STATE_TEST and the Amiga's picture
+// to PORT_STATE_SHOT, and leaves. It writes no choices and no state, and
+// the Amiga cannot write to a disk (main.c): the files in /sd/amiga stay
+// as they are. Never a build for a player.
+
+void port_state_test_note(const char* fmt, ...) {
+    static bool again;
+    FILE*       f = fopen(PORT_STATE_TEST, again ? "a" : "w");
+    again         = true;
+    if (f == NULL) {
+        return;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+
+bool port_state_test_choices(settings_t* last) {
+    // The state of slot 1 (the first by name, when the folder has more)
+    char name[96] = "";
+    int  found    = 0;
+    DIR* dir      = opendir(PORT_STATES);
+    for (struct dirent* e; dir != NULL && (e = readdir(dir)) != NULL;) {
+        const size_t n = strlen(e->d_name);
+        if (n > 6 && n < sizeof(name) && strcasecmp(e->d_name + n - 6, "-1.ast") == 0) {
+            found++;
+            if (name[0] == '\0' || strcmp(e->d_name, name) < 0) {
+                snprintf(name, sizeof(name), "%s", e->d_name);
+            }
+        }
+    }
+    if (dir != NULL) {
+        closedir(dir);
+    }
+    if (found == 0) {
+        port_state_test_note("no state: %s in " PORT_STATES,
+                             dir != NULL ? "no file whose name ends in -1.ast" : "cannot open the folder");
+        return false;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), PORT_STATES "/%s", name);
+    port_state_t h;
+    memset(&h, 0, sizeof(h));
+    struct stat  st  = {0};
+    FILE*        f   = fopen(path, "rb");
+    const size_t got = f != NULL ? fread(&h, 1, sizeof(h), f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    if (stat(path, &st) != 0 || got < STATE_HEADER_V1 || memcmp(h.magic, STATE_MAGIC, sizeof(h.magic)) != 0) {
+        port_state_test_note("no state: %s (%d of %d files) does not begin as a state does", path, 1, found);
+        return false;
+    }
+    // (versions 1 and 2 have no CD's name: there the file goes on with other things)
+    if (h.version < 3) {
+        h.cd[0] = '\0';
+    }
+    h.kick[sizeof(h.kick) - 1] = h.df[0][sizeof(h.df[0]) - 1] = h.df[1][sizeof(h.df[1]) - 1] = '\0';
+    h.cd[sizeof(h.cd) - 1]                                                                   = '\0';
+    const bool known = h.memory < PORT_MEMORY_COUNT;
+    port_state_test_note("state: %s (%d in the folder), %ld bytes, version %u", path, found, (long)st.st_size,
+                         (unsigned)h.version);
+    port_state_test_note("state: machine %u (%s), Kickstart %s, DF0 %s, DF1 %s, CD %s", (unsigned)h.memory,
+                         known ? port_memory[h.memory].name : "not a machine of this version", h.kick,
+                         h.df[0][0] ? h.df[0] : "(none)", h.df[1][0] ? h.df[1] : "(none)", h.cd[0] ? h.cd : "(none)");
+    snprintf(last->kick, sizeof(last->kick), "%.80s", base_name(h.kick));
+    snprintf(last->df0, sizeof(last->df0), "%.80s", h.df[0][0] ? base_name(h.df[0]) : "");
+    snprintf(last->df1, sizeof(last->df1), "%.80s", h.df[1][0] ? base_name(h.df[1]) : "");
+    snprintf(last->cd, sizeof(last->cd), "%.80s", h.cd[0] ? base_name(h.cd) : "");
+    last->hd[0] = '\0';
+    if (known) {
+        last->model   = port_memory[h.memory].model;
+        last->chip_kb = (int)port_memory[h.memory].chip_kb;
+        last->slow_kb = (int)port_memory[h.memory].slow_kb;
+        last->fast_kb = (int)port_memory[h.memory].fast_kb;
+    }
+    return true;
+}
+
+#define STATE_TEST_START 150  // frames before the load: the Amiga runs
+#define STATE_TEST_AFTER 250  // frames after it: five seconds
+
+// One step; true while it waits for the emulation task's answer
+static bool state_test_step(void) {
+    static int      phase;
+    static uint32_t at;
+    static int64_t  t0;
+    if (phase == 0 && s_frames >= STATE_TEST_START) {
+        char        path[160];
+        struct stat st = {0};
+        state_path(0, path, sizeof(path));
+        const bool there = stat(path, &st) == 0;
+        t0               = esp_timer_get_time();
+        if (ask(REQ_LOAD, 0, 0, 0, 0)) {
+            port_state_test_note("load: slot 1 asked at frame %lu: %s, %ld bytes%s", (unsigned long)s_frames, path,
+                                 (long)st.st_size, there ? "" : " (NOT there)");
+            phase = 1;
+        }
+        return phase == 1;
+    }
+    if (phase == 1) {
+        const int a = answer();
+        if (a == ANSWER_NONE) {
+            return true;
+        }
+        at = s_frames;
+        port_state_test_note("load: slot 1 %s in %lu ms%s%s", a == ANSWER_OK ? "OK" : "FAILED",
+                             (unsigned long)((esp_timer_get_time() - t0) / 1000), a == ANSWER_OK ? "" : ": ",
+                             a == ANSWER_OK ? "" : s_req_message);
+        phase = a == ANSWER_OK ? 2 : 3;
+        return false;
+    }
+    if (phase == 2 && s_frames >= at + STATE_TEST_AFTER) {
+        amiga_status_t status;
+        amiga_get_status(&status);
+        const int w = s_shown_w, h = s_shown_h;
+        FILE*     f  = w > 0 && h > 0 ? fopen(PORT_STATE_SHOT, "wb") : NULL;
+        bool      ok = f != NULL;
+        if (ok) {
+            ok = fprintf(f, "%d %d\n", w, h) > 0 && fwrite(s_src, 2, (size_t)w * h, f) == (size_t)w * h;
+            ok = fclose(f) == 0 && ok;
+        }
+        port_state_test_note("after: %lu frames since the load, PC %06lx, the 68000 %s; picture %d x %d %s",
+                             (unsigned long)(s_frames - at), (unsigned long)status.pc,
+                             status.halted ? "HALTED" : "runs", w, h, ok ? "written" : "NOT written");
+        phase = 3;
+        return false;
+    }
+    if (phase == 3) {
+        phase = 4;
+        port_state_test_note("leaving");
+        leave();
+    }
+    return false;
+}
+#endif
 
 // ---- The menu ----
 //
@@ -2929,6 +3084,9 @@ void port_run(const port_config_t* c, char* message, size_t len) {
         } else
 #ifndef AMIGA_RELEASE
             if (!autorun_step())
+#endif
+#ifdef AMIGA_TEST_STATE
+            if (!state_test_step())
 #endif
         {
             answer();  // (a reset's: nothing to show)

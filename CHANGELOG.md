@@ -53,26 +53,29 @@ disk are slots 1 to 3 of the four.
   `/sd/amiga`, and keeps its own choices, save states and CD32 memory in
   `/sd/amiga-test`. `make build` now checks that the bootloader will map
   all of the app (`tools/check-page-tail.py`): a build whose code ended 28
-  bytes over a 64 KB page edge hung at its start.
+  bytes over a 64 KB page edge hung at its start. `STATE=1` beside
+  `TEST=1` makes the save state test: a build that loads a copy of a
+  state by itself, writes what it found to the card and leaves
+  (`docs/development.md`).
 
 Not yet: the list of files in place of the questions at the start, and
 going on where the Amiga was left.
 
-How it was tested. By hand on the badge, by the owner on 2026-12-28: a
-test build of this menu ("yes works perfectly"). That build had the menu
-in orange with a mark of a disk. This version has the common blue of all
+How it was tested. By hand on the badge, by the owner on 2026-12-28: a test
+build of this menu ("yes works perfectly"). That build had the menu in
+orange with a mark of a disk. This version has the common blue of all
 emulators and no mark, and differs from that build in nothing else. By
-script on the badge,
-with nobody there, in debug test builds, with an A500, Kickstart 1.3 and
-Desert Dream: every row of the main menu, a disk change by Left and Right,
-Save and Load, the lists of disks, hard disks, Kickstarts and machines,
-Port 1, the Keys page, Restart, Leave, and the day and time of a state. A
-release test build with a test's timer left to the launcher twice. On the
-PC: every page by the keys alone, by a gamepad alone and by a mouse alone
-(`hosttest/amenutest.sh`), and settings files as 0.16.4 writes them
-(`hosttest/compattest.sh`). Not tested on the badge by script: a gamepad
-and a mouse in the menu, the A1200, the CD32 and the CDTV with this menu,
-a hard disk, Other game, and a save state of 0.16.4 in this version.
+script on the badge, also in orange, with nobody there, in debug test
+builds, with an A500, Kickstart 1.3 and Desert Dream: every row of the main
+menu, a disk change by Left and Right, Save and Load, the lists of disks,
+hard disks, Kickstarts and machines, Port 1, the Keys page, Restart, Leave,
+and the day and time of a state. A release test build with a test's timer
+left to the launcher twice. On the PC: every page by the keys alone, by a
+gamepad alone and by a mouse alone (`hosttest/amenutest.sh`), and settings
+files as 0.16.4 writes them (`hosttest/compattest.sh`). Not tested on the
+badge by script: a gamepad and a mouse in the menu, the A1200, the CD32 and
+the CDTV with this menu, a hard disk, Other game, and a save state of 0.16.4
+in this version.
 
 ## 0.16.4
 

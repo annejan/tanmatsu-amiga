@@ -25,7 +25,15 @@
 #define PORT_SETTINGS PORT_OWN "/amiga500.cfg"  // the last choices (settings.h)
 #define PORT_LOG      PORT_OWN "/log.txt"       // the debug build's log
 #define PORT_LOG_OLD  PORT_OWN "/log.old.txt"   // the run before's
+#ifdef AMIGA_TEST_STATE
+// The save state test (make ... TEST=1 STATE=1; port.c) loads from a folder
+// that holds nothing but the state to try
+#define PORT_STATES     PORT_OWN "/state-test"
+#define PORT_STATE_TEST PORT_OWN "/state-test.txt"  // what it found
+#define PORT_STATE_SHOT PORT_OWN "/state-test.raw"  // the Amiga's picture after it
+#else
 #define PORT_STATES   PORT_OWN "/states"        // save states: <disk in DF0>-<slot>.ast
+#endif
 #define PORT_MAX_FILES 64                       // Kickstarts, disk images
 #define PORT_NEW_HDS   8                        // hard disks the menu may make in one run
 
@@ -108,3 +116,13 @@ bool port_check_kickstart(const char* path, char* message, size_t len);
 // Runs the Amiga. Returns only on failure, with a message for the user;
 // leaving (the power button twice, the menu) goes back to the launcher.
 void port_run(const port_config_t* config, char* message, size_t len);
+
+#ifdef AMIGA_TEST_STATE
+#include "settings.h"
+// The save state test. A line into PORT_STATE_TEST (the first one of a run
+// starts the file again):
+void port_state_test_note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// The choices to start with, from the header of the state in PORT_STATES;
+// false, and a line in the file, when there is none
+bool port_state_test_choices(settings_t* last);
+#endif

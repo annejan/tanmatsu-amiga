@@ -65,12 +65,28 @@ static bool guarded(const char* path) {
     return !s_hdf_writable && n >= 4 && strcasecmp(path + n - 4, ".hdf") == 0;
 }
 
+#ifdef AMIGA_TEST_STATE
+// The save state test (make ... TEST=1 STATE=1; port.c) runs on the owner's
+// card with nobody there, and a state brings its drives' write protection
+// with it. So this build writes, deletes and moves files in its own folder
+// only (port.h: PORT_OWN), whatever a state says.
+static bool outside(const char* path) {
+    static const char own[] = "/sd/amiga-test/";
+    return path == NULL || strncmp(path, own, sizeof(own) - 1) != 0;
+}
+#else
+static bool outside(const char* path) {
+    (void)path;
+    return false;
+}
+#endif
+
 static bool writes(const char* mode) {
     return mode != NULL && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+'));
 }
 
 FILE* __wrap_fopen(const char* path, const char* mode) {
-    if (writes(mode) && guarded(path)) {
+    if (writes(mode) && (guarded(path) || outside(path))) {
         errno = EROFS;
         return NULL;
     }
@@ -78,7 +94,7 @@ FILE* __wrap_fopen(const char* path, const char* mode) {
 }
 
 int __wrap_remove(const char* path) {
-    if (guarded(path)) {
+    if (guarded(path) || outside(path)) {
         errno = EROFS;
         return -1;
     }
@@ -86,7 +102,7 @@ int __wrap_remove(const char* path) {
 }
 
 int __wrap_rename(const char* from, const char* to) {
-    if (guarded(from) || guarded(to)) {
+    if (guarded(from) || guarded(to) || outside(from) || outside(to)) {
         errno = EROFS;
         return -1;
     }
