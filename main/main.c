@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "bsp/device.h"
 #include "bsp/display.h"
@@ -24,6 +25,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "pax_fonts.h"
 #include "pax_gfx.h"
@@ -394,6 +396,28 @@ static int find_view(const char* name) {
     return VIEW_PAL;
 }
 
+// The badge's time zone, which the launcher keeps in NVS. Without it every
+// time is UTC: the day and time on a save state's row, and the times of the
+// files on the card (FAT keeps local time, and stat() reads it back as local
+// time, so both must run with the zone). The clock itself is the system's,
+// which the launcher set from the badge's clock: it is right at the start.
+static char s_zone[64];
+
+static void set_time_zone(void) {
+    nvs_handle_t nvs;
+    if (nvs_open("system", NVS_READONLY, &nvs) == ESP_OK) {
+        size_t size = sizeof(s_zone);
+        if (nvs_get_str(nvs, "tz", s_zone, &size) != ESP_OK) {
+            s_zone[0] = '\0';
+        }
+        nvs_close(nvs);
+    }
+    if (s_zone[0] != '\0') {
+        setenv("TZ", s_zone, 1);
+        tzset();
+    }
+}
+
 void app_main(void) {
     const bool crashed = crashlog_pending();
 #ifdef AMIGA_RELEASE
@@ -409,6 +433,7 @@ void app_main(void) {
         nvs_flash_erase();
         nvs_flash_init();
     }
+    set_time_zone();  // (before the first file is written)
     const bsp_configuration_t bsp_configuration = {
         .display =
             {
@@ -432,6 +457,13 @@ void app_main(void) {
     // No serial console on the Tanmatsu: the log goes to the card
     sdlog_start(PORT_LOG, PORT_LOG_OLD);
     ESP_LOGI(TAG, "Amiga " APP_VERSION " %s build starting", BUILD_NAME);
+    {
+        const time_t now = time(NULL);
+        struct tm    tm;
+        localtime_r(&now, &tm);
+        ESP_LOGI(TAG, "clock: %04d-%02d-%02d %02d:%02d:%02d, time zone %s", tm.tm_year + 1900, tm.tm_mon + 1,
+                 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, s_zone[0] != '\0' ? s_zone : "not set: UTC");
+    }
     crashlog_report();
     crashlog_report_stall();
     sdlog_flush();

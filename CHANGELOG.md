@@ -23,6 +23,10 @@ A test version, on the branch `menu`. It has not run on a badge yet.
   holds. There are four slots for each disk (there were three).
 - Other game puts a disk in DF0: and starts the Amiga again, after a
   question.
+- The app takes the badge's time zone (the launcher's setting). Before, a
+  save state's day and time were UTC: an hour early in winter, two in
+  summer, and so were the times of the files that the app writes on the
+  card. A state saved by an older version keeps the time it shows.
 - Opening the menu lets go of the joystick on the keys in port 1 and of the
   CD32 pad's buttons on the keys too. Before, a direction held while the
   menu opened stayed down on the Amiga.
