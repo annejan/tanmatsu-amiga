@@ -2212,8 +2212,9 @@ static int state_test_index(void) {
     return index;
 }
 
-// The first start of a round (no PORT_STATE_NEXT, or 0 in it) begins the
-// file anew; the others add to it, after an empty line.
+// The first start of a round (no PORT_STATE_NEXT, or 0 in it: the badge's
+// file tools can write a file and cannot take one away) begins the file
+// anew; the others add to it, after an empty line.
 void port_state_test_note(const char* fmt, ...) {
     static bool again;
     const bool  first = !again && state_test_index() == 0;
@@ -2260,8 +2261,8 @@ bool port_state_test_choices(settings_t* last) {
     qsort(names, (size_t)found, sizeof(names[0]), state_test_by_name);
     const int index = state_test_index();
     if (index >= found) {
-        port_state_test_note("no state: all %d of " PORT_STATES " are done. Take " PORT_STATE_NEXT
-                             " away to begin again.",
+        port_state_test_note("no state: all %d of " PORT_STATES " are done. To begin again put 0 in " PORT_STATE_NEXT
+                             " (or take that file away).",
                              found);
         return false;
     }

@@ -127,11 +127,13 @@ A USB gamepad and a USB mouse answer the questions too, each alone:
 | Back to the launcher | Esc, or the power button | Right button (B) | Right button |
 
 While a gamepad is in, a second line at the bottom of the screen shows its
-buttons. It may be plugged in while a question waits. A direction that is
-held comes again as in the menu, and stops at the end of the list. A
-button that is down when a question comes up is no answer until it was let
-go. A message of the app (no card, no Kickstart) goes away on any key, or
-on a button of the gamepad or the mouse.
+buttons. It may be plugged in while a question waits. A gamepad that sends
+nothing until it is touched is taken up with its first press, and that
+press counts. A direction that is held comes again as in the menu, and
+stops at the end of the list. A button that is down when a question comes
+up is no answer until it was let go. A message of the app (no card, no
+Kickstart) goes away on any key, or on a button of the gamepad or the
+mouse.
 
 The fast RAM is a Zorro II autoconfig board. Kickstart 1.3 and 3.1 put it
 at $200000 and add it to the free memory: Workbench 3.1 shows about 2.4 MB

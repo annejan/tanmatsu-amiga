@@ -165,8 +165,9 @@ states of a released version. It is `test.amiga` too. It works on copies:
 
 1. Copy the states from `/sd/amiga/states` to the folder
    `/sd/amiga-test/state-test`, with their names (`<disk>-<slot>.ast`,
-   slot 1 to 4). The folder holds nothing else. Take
-   `/sd/amiga-test/state-test.next` away if it is there.
+   slot 1 to 4). The folder holds nothing else. If
+   `/sd/amiga-test/state-test.next` is there, put a `0` in it (or take it
+   away): it counts the starts of a round.
 2. Install the build and start it once for each state. Each start takes
    one state, the next one by name (`state-test.next` holds the count; it
    is written before the state is read, so a state that stops the app
@@ -200,7 +201,7 @@ leaving; 9 states in the folder
    show. `no state:` or `cannot start:` means that the start did not come
    as far as the load: the line says why. The last start ends with
    `leaving; that was the last of 9 states`, and one start more says
-   `no state: all 9 of ... are done`.
+   `no state: all 9 of ... are done` and how to begin again.
 4. `/sd/amiga-test/state-test-<number>.raw` is the Amiga's picture five
    seconds after the load of state `<number>`:
    `port-kit/tools/shot2png.py state-test-1.raw state-test-1.png`.
@@ -312,7 +313,7 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
 - `starttest.sh` plays the app's start: `main/main.c` as it is, with a
   stand-in for the badge (the BSP's input queue and the gamepad's report
   come from a script, the screen is the lines of text on it, the card is a
-  folder, the port writes down what it was started with). 41 cases: each
+  folder, the port writes down what it was started with). 44 cases: each
   question by the keys alone, by a gamepad alone and by a mouse alone, the
   way out of each, a gamepad plugged in and pulled out while a question
   waits, one that is silent until it is touched, a button or a direction

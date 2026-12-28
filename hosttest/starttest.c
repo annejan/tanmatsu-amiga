@@ -1101,7 +1101,40 @@ static void all_three_in_one_run(void) {
     expected = RUN_AGAIN;
 }
 
-// -- A gamepad that sends nothing until it is touched
+// -- A gamepad that sends nothing until it is touched. The USB library says
+// that a gamepad is in from its first report on, so on the badge such a pad
+// is not there until then (first_touch_*); the cases after those are for a
+// library that names a pad before it has sent anything.
+
+static void first_touch_is_a_direction(void) {
+    card_full();
+    last_choices();
+    see("The last choices:");
+    wait(2000);
+    now_not("Gamepad");
+    pad(P_DOWN);  // its first report: the press itself
+    see("> Choose again");
+    now("Gamepad: D-pad or stick, A or Start to go on, B to leave");
+    pad(0);
+    press(P_A);
+    see("Which Amiga, and how much memory?");
+    press(P_B);
+    expected = "launcher";
+}
+static void first_touch_is_the_answer(void) {
+    card_full();
+    last_choices();
+    see("The last choices:");
+    wait(2000);
+    pad(P_A);
+    expected = RUN_LAST;
+}
+static void first_touch_on_a_message(void) {
+    see("No Kickstart ROM found.");
+    wait(2000);
+    pad(P_X);
+    expected = "launcher";
+}
 
 static void silent_pad(void) {
     card_full();
@@ -1372,6 +1405,9 @@ static const struct {
     CASE(plug_in_the_middle),
     CASE(unplug_in_the_middle),
     CASE(all_three_in_one_run),
+    CASE(first_touch_is_a_direction),
+    CASE(first_touch_is_the_answer),
+    CASE(first_touch_on_a_message),
     CASE(silent_pad),
     CASE(silent_pad_plugged_later),
     CASE(held_button_answers_once),

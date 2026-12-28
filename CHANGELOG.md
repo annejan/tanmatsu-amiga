@@ -91,7 +91,7 @@ gamepad alone and by a mouse alone (`hosttest/amenutest.sh`), settings
 files as 0.16.4 writes them (`hosttest/compattest.sh`), and the app's start
 as it is, each question by the keys alone, by a gamepad alone and by a
 mouse alone, with a gamepad plugged in and pulled out in the middle and
-with one that is silent until it is touched (`hosttest/starttest.sh`, 41
+with one that is silent until it is touched (`hosttest/starttest.sh`, 44
 cases). Not tested on the badge when this was written: the questions at the
 start by a gamepad or a mouse, and the USB host that starts before the
 first screen (the builds that ran on the badge started it after the Amiga).
