@@ -217,4 +217,17 @@ and a mouse in the menu, the A1200, the CD32 and the CDTV with this menu,
 a hard disk, Other game, the questions after a list, and a save state of
 0.16.4 loaded by 0.17.0 (the code that reads it is unchanged).
 
+The questions at the start take a USB gamepad and a USB mouse beside the
+keys since 0.17.0, and the USB host starts before the first screen for
+that (it started three seconds after the Amiga). They keep their look.
+On the PC the app's start is played as it is (`hosttest/starttest.sh`):
+each question by the keys alone, by a gamepad alone and by a mouse alone, a
+gamepad plugged in and pulled out while a question waits, one that is
+silent until it is touched, a button held from the question before. Not
+tried on the badge yet: all of this, and what the USB host takes of the
+memory when it starts first. The save state test writes that down
+(`docs/development.md`): the bytes of internal memory and of PSRAM that the
+start of the USB host took, what is free before the Amiga starts, and what
+is free while it runs.
+
 Kickstarts for the A3000 and the A4000 are refused.

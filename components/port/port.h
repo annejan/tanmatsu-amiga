@@ -12,7 +12,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef PORT_SD_MOUNT  // (the test of the start on the PC, hosttest/starttest.c, has its own card)
 #define PORT_SD_MOUNT "/sd"
+#endif
 #define PORT_DIR      PORT_SD_MOUNT "/amiga"  // Kickstarts, disks, hard disks, CDs
 // What the app writes itself. A test build (make TEST=1) stands beside the
 // released app and leaves that one's choices and save states as they are.
@@ -27,10 +29,11 @@
 #define PORT_LOG_OLD  PORT_OWN "/log.old.txt"   // the run before's
 #ifdef AMIGA_TEST_STATE
 // The save state test (make ... TEST=1 STATE=1; port.c) loads from a folder
-// that holds nothing but the state to try
+// that holds nothing but the states to try, one at each start
 #define PORT_STATES     PORT_OWN "/state-test"
-#define PORT_STATE_TEST PORT_OWN "/state-test.txt"  // what it found
-#define PORT_STATE_SHOT PORT_OWN "/state-test.raw"  // the Amiga's picture after it
+#define PORT_STATE_TEST PORT_OWN "/state-test.txt"     // what it found
+#define PORT_STATE_NEXT PORT_OWN "/state-test.next"    // which state the next start takes, from 0
+#define PORT_STATE_SHOT PORT_OWN "/state-test-%d.raw"  // the Amiga's picture after state number %d
 #else
 #define PORT_STATES   PORT_OWN "/states"        // save states: <disk in DF0>-<slot>.ast
 #endif
@@ -119,10 +122,10 @@ void port_run(const port_config_t* config, char* message, size_t len);
 
 #ifdef AMIGA_TEST_STATE
 #include "settings.h"
-// The save state test. A line into PORT_STATE_TEST (the first one of a run
-// starts the file again):
+// The save state test. A line into PORT_STATE_TEST (the first one of a
+// round of starts begins the file again):
 void port_state_test_note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
-// The choices to start with, from the header of the state in PORT_STATES;
-// false, and a line in the file, when there is none
+// The choices to start with, from the header of this start's state in
+// PORT_STATES; false, and a line in the file, when there is none
 bool port_state_test_choices(settings_t* last);
 #endif

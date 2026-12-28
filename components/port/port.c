@@ -30,6 +30,7 @@
 #include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <fcntl.h>
@@ -2177,22 +2178,53 @@ static int wait_answer(void) {
 #ifdef AMIGA_TEST_STATE
 // ---- The save state test (make build ... RELEASE=1 TEST=1 STATE=1) ----
 //
-// A build for a badge with nobody there. It starts with the machine, the
-// Kickstart and the disks of the state "<disk>-1.ast" in PORT_STATES (here
-// /sd/amiga-test/state-test: a copy of a state that a released version
-// wrote), loads it as the menu's Load row does, lets the Amiga run for five
-// seconds, writes what it found to PORT_STATE_TEST and the Amiga's picture
-// to PORT_STATE_SHOT, and leaves. It writes no choices and no state, and
-// the Amiga cannot write to a disk (main.c): the files in /sd/amiga stay
-// as they are. Never a build for a player.
+// A build for a badge with nobody there. Each start takes one of the states
+// in PORT_STATES (here /sd/amiga-test/state-test: copies of states that a
+// released version wrote, "<disk>-<slot>.ast"), by name, the next one at
+// each start (PORT_STATE_NEXT counts). It starts with the machine, the
+// Kickstart and the disks of that state, loads it as the menu's Load row
+// does, lets the Amiga run for five seconds, writes what it found to
+// PORT_STATE_TEST and the Amiga's picture to state-test-<number>.raw, and
+// leaves. One start for each state, because the machines differ and a
+// player loads a state after a start too. It writes no choices and no
+// state, and the Amiga cannot write to a disk (main.c): the files in
+// /sd/amiga stay as they are. Never a build for a player.
 
+#define STATE_TEST_MAX 32  // states in the folder
+
+static int s_state_test_slot;    // the slot of this start's state: 0 is slot 1
+static int s_state_test_number;  // this start's state, from 1; 0: none
+static int s_state_test_count;   // the states in the folder
+
+// Which state this start takes, from 0: the number in PORT_STATE_NEXT
+static int state_test_index(void) {
+    static int index = -1;
+    if (index < 0) {
+        index   = 0;
+        FILE* f = fopen(PORT_STATE_NEXT, "r");
+        if (f != NULL) {
+            if (fscanf(f, "%d", &index) != 1 || index < 0) {
+                index = 0;
+            }
+            fclose(f);
+        }
+    }
+    return index;
+}
+
+// The first start of a round (no PORT_STATE_NEXT, or 0 in it) begins the
+// file anew; the others add to it, after an empty line.
 void port_state_test_note(const char* fmt, ...) {
     static bool again;
-    FILE*       f = fopen(PORT_STATE_TEST, again ? "a" : "w");
-    again         = true;
+    const bool  first = !again && state_test_index() == 0;
+    FILE*       f     = fopen(PORT_STATE_TEST, first ? "w" : "a");
     if (f == NULL) {
         return;
     }
+    if (!again && !first) {
+        fputc('\n', f);
+    }
+    again = true;
     va_list ap;
     va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -2201,18 +2233,20 @@ void port_state_test_note(const char* fmt, ...) {
     fclose(f);
 }
 
+static int state_test_by_name(const void* a, const void* b) {
+    return strcmp((const char*)a, (const char*)b);
+}
+
 bool port_state_test_choices(settings_t* last) {
-    // The state of slot 1 (the first by name, when the folder has more)
-    char name[96] = "";
-    int  found    = 0;
-    DIR* dir      = opendir(PORT_STATES);
+    // The folder's states by name: "<disk>-<slot>.ast"
+    static char names[STATE_TEST_MAX][96];
+    int         found = 0;
+    DIR*        dir   = opendir(PORT_STATES);
     for (struct dirent* e; dir != NULL && (e = readdir(dir)) != NULL;) {
         const size_t n = strlen(e->d_name);
-        if (n > 6 && n < sizeof(name) && strcasecmp(e->d_name + n - 6, "-1.ast") == 0) {
-            found++;
-            if (name[0] == '\0' || strcmp(e->d_name, name) < 0) {
-                snprintf(name, sizeof(name), "%s", e->d_name);
-            }
+        if (n > 6 && n < sizeof(names[0]) && found < STATE_TEST_MAX && strcasecmp(e->d_name + n - 4, ".ast") == 0 &&
+            e->d_name[n - 6] == '-' && e->d_name[n - 5] >= '1' && e->d_name[n - 5] < '1' + AMENU_SLOTS) {
+            snprintf(names[found++], sizeof(names[0]), "%.95s", e->d_name);
         }
     }
     if (dir != NULL) {
@@ -2220,11 +2254,29 @@ bool port_state_test_choices(settings_t* last) {
     }
     if (found == 0) {
         port_state_test_note("no state: %s " PORT_STATES,
-                             dir != NULL ? "no file whose name ends in -1.ast in" : "cannot open the folder");
+                             dir != NULL ? "no file whose name ends in -1.ast to -4.ast in" : "cannot open the folder");
         return false;
     }
+    qsort(names, (size_t)found, sizeof(names[0]), state_test_by_name);
+    const int index = state_test_index();
+    if (index >= found) {
+        port_state_test_note("no state: all %d of " PORT_STATES " are done. Take " PORT_STATE_NEXT
+                             " away to begin again.",
+                             found);
+        return false;
+    }
+    // The next start takes the next state, whatever this one does
+    FILE* next = fopen(PORT_STATE_NEXT, "w");
+    if (next != NULL) {
+        fprintf(next, "%d\n", index + 1);
+        fclose(next);
+    }
+    const char* name    = names[index];
+    s_state_test_number = index + 1;
+    s_state_test_count  = found;
+    s_state_test_slot   = name[strlen(name) - 5] - '1';
     char path[160];
-    snprintf(path, sizeof(path), PORT_STATES "/%s", name);
+    snprintf(path, sizeof(path), PORT_STATES "/%.95s", name);
     port_state_t h;
     memset(&h, 0, sizeof(h));
     struct stat  st  = {0};
@@ -2234,7 +2286,8 @@ bool port_state_test_choices(settings_t* last) {
         fclose(f);
     }
     if (stat(path, &st) != 0 || got < STATE_HEADER_V1 || memcmp(h.magic, STATE_MAGIC, sizeof(h.magic)) != 0) {
-        port_state_test_note("no state: %s (%d of %d files) does not begin as a state does", path, 1, found);
+        port_state_test_note("no state: %s (%d of %d) does not begin as a state does%s", path, index + 1, found,
+                             next != NULL ? "" : "; " PORT_STATE_NEXT " could NOT be written");
         return false;
     }
     // (versions 1 and 2 have no CD's name: there the file goes on with other things)
@@ -2244,8 +2297,8 @@ bool port_state_test_choices(settings_t* last) {
     h.kick[sizeof(h.kick) - 1] = h.df[0][sizeof(h.df[0]) - 1] = h.df[1][sizeof(h.df[1]) - 1] = '\0';
     h.cd[sizeof(h.cd) - 1]                                                                   = '\0';
     const bool known = h.memory < PORT_MEMORY_COUNT;
-    port_state_test_note("state: %s (%d in the folder), %ld bytes, version %u", path, found, (long)st.st_size,
-                         (unsigned)h.version);
+    port_state_test_note("state %d of %d: %s, %ld bytes, version %u%s", index + 1, found, path, (long)st.st_size,
+                         (unsigned)h.version, next != NULL ? "" : "; " PORT_STATE_NEXT " could NOT be written");
     port_state_test_note("state: machine %u (%s), Kickstart %s, DF0 %s, DF1 %s, CD %s", (unsigned)h.memory,
                          known ? port_memory[h.memory].name : "not a machine of this version", h.kick,
                          h.df[0][0] ? h.df[0] : "(none)", h.df[1][0] ? h.df[1] : "(none)", h.cd[0] ? h.cd : "(none)");
@@ -2275,16 +2328,16 @@ static bool state_test_step(void) {
         // (the line first: its write must not share the card with the load)
         char        path[160];
         struct stat st = {0};
-        state_path(0, path, sizeof(path));
+        state_path(s_state_test_slot, path, sizeof(path));
         const bool there = stat(path, &st) == 0;
-        port_state_test_note("load: slot 1 asked at frame %lu: %s, %ld bytes%s", (unsigned long)s_frames, path,
-                             (long)st.st_size, there ? "" : " (NOT there)");
+        port_state_test_note("load: slot %d asked at frame %lu: %s, %ld bytes%s", s_state_test_slot + 1,
+                             (unsigned long)s_frames, path, (long)st.st_size, there ? "" : " (NOT there)");
         phase = 1;
         return false;
     }
     if (phase == 1) {
         t0 = esp_timer_get_time();
-        if (ask(REQ_LOAD, 0, 0, 0, 0)) {
+        if (ask(REQ_LOAD, 0, s_state_test_slot, 0, 0)) {
             phase = 2;
         }
         return phase == 2;
@@ -2295,9 +2348,9 @@ static bool state_test_step(void) {
             return true;
         }
         at = s_frames;
-        port_state_test_note("load: slot 1 %s in %lu ms%s%s", a == ANSWER_OK ? "OK" : "FAILED",
-                             (unsigned long)((esp_timer_get_time() - t0) / 1000), a == ANSWER_OK ? "" : ": ",
-                             a == ANSWER_OK ? "" : s_req_message);
+        port_state_test_note("load: slot %d %s in %lu ms%s%s", s_state_test_slot + 1,
+                             a == ANSWER_OK ? "OK" : "FAILED", (unsigned long)((esp_timer_get_time() - t0) / 1000),
+                             a == ANSWER_OK ? "" : ": ", a == ANSWER_OK ? "" : s_req_message);
         phase = a == ANSWER_OK ? 3 : 4;
         return false;
     }
@@ -2305,21 +2358,29 @@ static bool state_test_step(void) {
         amiga_status_t status;
         amiga_get_status(&status);
         const int w = s_shown_w, h = s_shown_h;
-        FILE*     f  = w > 0 && h > 0 ? fopen(PORT_STATE_SHOT, "wb") : NULL;
+        char      shot[96];
+        snprintf(shot, sizeof(shot), PORT_STATE_SHOT, s_state_test_number);
+        FILE*     f  = w > 0 && h > 0 ? fopen(shot, "wb") : NULL;
         bool      ok = f != NULL;
         if (ok) {
             ok = fprintf(f, "%d %d\n", w, h) > 0 && fwrite(s_src, 2, (size_t)w * h, f) == (size_t)w * h;
             ok = fclose(f) == 0 && ok;
         }
-        port_state_test_note("after: %lu frames since the load, PC %06lx, the 68000 %s; picture %d x %d %s",
+        port_state_test_note("after: %lu frames since the load, PC %06lx, the 68000 %s; picture %d x %d %s: %s",
                              (unsigned long)(s_frames - at), (unsigned long)status.pc,
-                             status.halted ? "HALTED" : "runs", w, h, ok ? "written" : "NOT written");
+                             status.halted ? "HALTED" : "runs", w, h, ok ? "written" : "NOT written", shot);
+        port_state_test_note("memory with the Amiga running: internal %u free (least %u), PSRAM %u free",
+                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         phase = 4;
         return false;
     }
     if (phase == 4) {
         phase = 5;
-        port_state_test_note("leaving");
+        port_state_test_note(s_state_test_number == s_state_test_count ? "leaving; that was the last of %d states"
+                                                                       : "leaving; %d states in the folder",
+                             s_state_test_count);
         leave();
     }
     return false;

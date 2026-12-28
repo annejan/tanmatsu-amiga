@@ -26,8 +26,9 @@ Only esp32emu's `musashi` and `emudbg` components are built, and esp32ami's
 | `ami-emu` | 1, alone | `amiga_run_frame()`. Keeps two frames of sound ahead of the speaker. With the draw rate auto, it chooses the draw rate after each frame (`drawrate.c`). Between two frames it changes disks, resets and restarts the Amiga, and stops for the menu. |
 | `ami-pres` | 0 | Draws the view, scales and turns it with the PPA, flips the panel |
 | `ami-snd` | 0 | Sound to the speaker at 44100 Hz |
-| main | 0 | Keys, the menu, the figures |
-| `usb-hid`, `ami-log`, `ami-watch` | 0 | USB mouse and gamepad; the debug build's log writer and stall watch |
+| main | 0 | The questions at the start, then the keys, the menu, the figures |
+| `usb_events`, `hid_events`, the HID driver's task | 0 | USB mouse, gamepad and keyboard (`tpk_badge_hid`). `main.c` starts the USB host before its first screen (`usb_hid_start()`), so that a gamepad or a mouse answers the questions at the start (`startask.c`) |
+| `ami-log`, `ami-watch` | 0 | The debug build's log writer and stall watch |
 
 ## The emulator and the patches
 
@@ -159,36 +160,55 @@ before a slot on the badge is spent.
 ### The save state test
 
 `make build DEVICE=tanmatsu RELEASE=1 TEST=1 STATE=1` makes a release
-build that checks, with nobody at the badge, that it loads a save state
-of a released version. It is `test.amiga` too. It works on a copy:
+build that checks, with nobody at the badge, that it loads the save
+states of a released version. It is `test.amiga` too. It works on copies:
 
-1. Copy one state from `/sd/amiga/states` to the folder
-   `/sd/amiga-test/state-test`, as slot 1: `<disk>-2.ast` becomes
-   `<disk>-1.ast`. The folder holds this one file.
-2. Install the build and start it. It takes the machine, the Kickstart
-   and the disks from the state's header (they are read from `/sd/amiga`),
-   starts with no sound, and after 150 frames loads slot 1 as the menu's
-   Load row does. After 250 more frames it leaves to the launcher. A
-   watchdog leaves after 90 seconds whatever happens.
-3. Read `/sd/amiga-test/state-test.txt`. A good run has these lines:
+1. Copy the states from `/sd/amiga/states` to the folder
+   `/sd/amiga-test/state-test`, with their names (`<disk>-<slot>.ast`,
+   slot 1 to 4). The folder holds nothing else. Take
+   `/sd/amiga-test/state-test.next` away if it is there.
+2. Install the build and start it once for each state. Each start takes
+   one state, the next one by name (`state-test.next` holds the count; it
+   is written before the state is read, so a state that stops the app
+   does not stop the ones after it). The start takes the machine, the
+   Kickstart and the disks from the state's header (they are read from
+   `/sd/amiga`), starts with no sound, and after 150 frames loads the
+   state's slot as the menu's Load row does. After 250 more frames it
+   leaves to the launcher. A watchdog leaves after 90 seconds whatever
+   happens. One start for each state because the machines differ, and
+   because a player loads a state after a start too.
+3. Read `/sd/amiga-test/state-test.txt`. The first start of a round
+   begins the file; each later start adds its lines after an empty line.
+   A good start has these lines:
 
 ```
 save state test: Amiga 0.17.0, release build, 2026-12-28 21:14:03
-state: /sd/amiga-test/state-test/desert-dream-a-1.ast (1 in the folder), 1204224 bytes, version 3
+USB host: started in <ms> ms before the card; it took <bytes> bytes of internal memory and <bytes> of PSRAM, free after it <bytes> and <bytes>
+state 1 of 9: /sd/amiga-test/state-test/desert-dream-a-1.ast, 1204224 bytes, version 3
 state: machine 0 (A500: 512 KB chip + 512 KB slow), Kickstart /sd/amiga/kick13.rom, DF0 /sd/amiga/desert-dream-a.adf, DF1 (none), CD (none)
+before the Amiga starts: internal memory <bytes> free, PSRAM <bytes> free, largest block <bytes>
 load: slot 1 asked at frame 151: /sd/amiga-test/state-test/desert-dream-a-1.ast, 1204224 bytes
 load: slot 1 OK in 262 ms
-after: 250 frames since the load, PC 00c1a2, the 68000 runs; picture 360 x 284 written
-leaving
+after: 250 frames since the load, PC 00c1a2, the 68000 runs; picture 360 x 284 written: /sd/amiga-test/state-test-1.raw
+memory with the Amiga running: internal <bytes> free (least <bytes>), PSRAM <bytes> free
+leaving; 9 states in the folder
 ```
 
-   (The numbers and names are examples.) A state that does not load gives
+   (The numbers and names are examples; the memory's numbers are for the
+   badge to say.) A state that does not load gives
    `load: slot 1 FAILED in ... ms:` and the sentence that the menu would
-   show. `no state:` or `cannot start:` means that the test did not come
-   as far as the load: the line says why.
-4. `/sd/amiga-test/state-test.raw` is the Amiga's picture five seconds
-   after the load: `port-kit/tools/shot2png.py state-test.raw
-   state-test.png`.
+   show. `no state:` or `cannot start:` means that the start did not come
+   as far as the load: the line says why. The last start ends with
+   `leaving; that was the last of 9 states`, and one start more says
+   `no state: all 9 of ... are done`.
+4. `/sd/amiga-test/state-test-<number>.raw` is the Amiga's picture five
+   seconds after the load of state `<number>`:
+   `port-kit/tools/shot2png.py state-test-1.raw state-test-1.png`.
+
+The three lines about memory are there because the USB host starts before
+the first screen since 0.17.0, and so before the Amiga takes its memory:
+what the start of the host took, what the Amiga finds, and what is left
+while it runs.
 
 The build writes no choices and no state, and it writes, deletes and
 moves files in `/sd/amiga-test` only (`components/port/rofiles.c`): a
@@ -196,9 +216,11 @@ state brings its drives' write protection with it, and the Amiga must not
 write to a disk of `/sd/amiga` here. So the files in `/sd/amiga` stay as
 they are, and so does `/sd/amiga-test/amiga500.cfg`. A state of an `.rp9`
 disk cannot be tried this way (its disk is unpacked to a file). The last
-line of a run that ended as it should is `leaving`: without it the app
-crashed (a release build then goes back to the launcher by itself) or the
-watchdog took it away. It is never a build for a player.
+line of a start that ended as it should begins with `leaving`: without it
+the app crashed (a release build then goes back to the launcher by itself
+at its next start, which takes no state and writes no line: start it once
+more) or the watchdog's line says that it hung. It is never a build for
+a player.
 
 ## PC checks
 
@@ -210,7 +232,7 @@ It also builds the port's plain-C parts and PAX. It takes PAX from
 
 ```
 make build DEVICE=tanmatsu   # once: fetches PAX
-make hosttest                # builds the checks; runs keystest, statstest, settingstest, amenutest, drawtest, cdimagetest, gapfadetest
+make hosttest                # builds the checks; runs keystest, statstest, settingstest, amenutest, starttest, drawtest, cdimagetest, gapfadetest
 hosttest/run.sh ew1m <kickstart 3.1> <disk.adf> - 1024 0 3000 3000
 P40=1518 hosttest/run.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 512 17000 16247
 hosttest/restart.sh <kickstart 1.3> <kickstart 3.1> - 1024 0 400 1500
@@ -287,6 +309,19 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   asked, so the test also checks what each row asks of the Amiga. It
   draws the pages to `hosttest/build/out/menu/`. Run it alone with
   `hosttest/amenutest.sh [folder]`.
+- `starttest.sh` plays the app's start: `main/main.c` as it is, with a
+  stand-in for the badge (the BSP's input queue and the gamepad's report
+  come from a script, the screen is the lines of text on it, the card is a
+  folder, the port writes down what it was started with). 41 cases: each
+  question by the keys alone, by a gamepad alone and by a mouse alone, the
+  way out of each, a gamepad plugged in and pulled out while a question
+  waits, one that is silent until it is touched, a button or a direction
+  that is down when a screen opens, a held direction, the messages for a
+  missing card and Kickstart, and the USB host not starting. It also
+  checks that the USB host starts before the first screen and the card,
+  that it is stopped before the launcher, and that a line of the small
+  text fits the screen. `hosttest/starttest.sh -v [case]` shows the
+  screens.
 - `compattest.sh [tag]` asks before a release whether the files of the
   released version still load (not a part of `make hosttest`: it needs
   the tag in the clone). It builds `settings.c` of the tag and of this

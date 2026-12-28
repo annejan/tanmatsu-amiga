@@ -5,7 +5,7 @@
 #
 #   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
 #                                   the five builds, keystest, statstest,
-#                                   amenutest, settingstest, drawtest and gapfadetest
+#                                   amenutest, starttest, settingstest, drawtest and gapfadetest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
@@ -24,6 +24,8 @@
 # and rofiles.c (the read-only guard) and PAX for the overlay's text.
 # amenutest.sh plays the menu's pages by the keys, by a gamepad and by a
 # mouse, with the port kit's tpk_menu, and draws them into build/out/menu.
+# starttest.sh plays the app's start (main/main.c as it is): its questions
+# by the keys, by a gamepad and by a mouse.
 
 HERE    := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 PROJ    := $(abspath $(HERE)..)
@@ -48,6 +50,7 @@ all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest
 	$(B)/statstest $(B)/out/statstest-log.txt
 	$(B)/settingstest $(B)/out
 	$(HERE)amenutest.sh $(B)/out/menu
+	$(HERE)starttest.sh
 	$(B)/drawtest
 	$(B)/gapfadetest
 

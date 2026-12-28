@@ -12,22 +12,31 @@
 #include "badge_hid_host.h"
 #include "bsp/input.h"
 #include "bsp/power.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static char const TAG[] = "usb-hid";
 
-static volatile bool s_started;
+static volatile bool  s_started;
+static bool           s_asked;
+static usb_hid_cost_t s_cost;
 
-static void usb_hid_task(void* arg) {
-    (void)arg;
-    // Let the machine start before the USB host claims its share
-    vTaskDelay(pdMS_TO_TICKS(3000));
-    esp_err_t err = bsp_power_set_usb_host_boost_enabled(true);
+void usb_hid_start(void) {
+    if (s_asked) {
+        return;
+    }
+    s_asked = true;
+    esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);  // it logs every report
+    esp_log_level_set("BADGE_HID_DRIVER", ESP_LOG_ERROR);
+    const int64_t t0       = esp_timer_get_time();
+    const size_t  internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const size_t  psram    = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    esp_err_t     err      = bsp_power_set_usb_host_boost_enabled(true);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "USB host power failed: %s", esp_err_to_name(err));
-        vTaskDelete(NULL);
         return;
     }
     QueueHandle_t queue = NULL;
@@ -36,19 +45,19 @@ static void usb_hid_task(void* arg) {
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "USB HID host failed: %s", esp_err_to_name(err));
         bsp_power_set_usb_host_boost_enabled(false);
-        vTaskDelete(NULL);
         return;
     }
-    ESP_LOGI(TAG, "USB HID host started, %u bytes of this task's stack never used",
-             (unsigned)uxTaskGetStackHighWaterMark(NULL));
-    s_started = true;
-    vTaskDelete(NULL);
+    s_cost.internal      = (int)internal - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    s_cost.psram         = (int)psram - (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    s_cost.internal_free = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    s_cost.psram_free    = (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    s_cost.ms            = (int)((esp_timer_get_time() - t0) / 1000);
+    s_started            = true;
 }
 
-void usb_hid_start(void) {
-    esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);  // it logs every report
-    esp_log_level_set("BADGE_HID_DRIVER", ESP_LOG_ERROR);
-    xTaskCreatePinnedToCore(usb_hid_task, "usb-hid", 4096, NULL, 4, NULL, 0);
+bool usb_hid_cost(usb_hid_cost_t* cost) {
+    *cost = s_cost;
+    return s_started;
 }
 
 void usb_hid_stop(void) {

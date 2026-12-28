@@ -10,5 +10,7 @@ idf_component_register(
         nvs_flash
         pax-gfx
         port
+        tpk_badge_hid
+        tpk_menu
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter)

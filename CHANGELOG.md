@@ -10,9 +10,10 @@ Prepared on 2026-12-28. Not released yet.
 
 Version 0.17.0 has a new menu: the common menu of the emulators for the
 Tanmatsu. A USB gamepad or a USB mouse can each do all of it, and the power
-button opens it and closes it. The choices, the save states and the CD32's
-and the CDTV's memory of 0.16.4 are read as they are; the three slots of a
-disk are slots 1 to 3 of the four.
+button opens it and closes it. A gamepad or a mouse alone also answers the
+questions at the start. The choices, the save states and the CD32's and the
+CDTV's memory of 0.16.4 are read as they are; the three slots of a disk are
+slots 1 to 3 of the four.
 
 - The menu is the common menu of the emulators for the Tanmatsu (the port
   kit's `tpk_menu`), with the Amiga's rows: Back to the game, Disk, Save,
@@ -21,6 +22,20 @@ disk are slots 1 to 3 of the four.
   and Load, View is "Picture".
 - A USB gamepad and a USB mouse can each do all of the menu. The gamepad's
   Home (or Select with Start) and a click of the mouse's wheel open it.
+- The questions at the start (the last choices, the machine, the
+  Kickstart, the CD, the disks, the hard disk) take a USB gamepad and a USB
+  mouse, each alone, beside the badge's keys: the D-pad or the left stick
+  chooses, the bottom button (A) or Start goes on, the right button (B)
+  goes back to the launcher; the mouse's wheel chooses, its left button
+  goes on, its right button goes back. A second line at the bottom shows
+  the gamepad's buttons while one is in. A gamepad that is plugged in while
+  a question waits works at once, and so does one that sends nothing until
+  it is touched. The messages for a missing card or Kickstart go away on a
+  button too. The keys do what they did. Before, a gamepad did nothing
+  until the Amiga ran.
+- The USB host starts before the first screen. Up to 0.16.4 it started
+  three seconds after the Amiga. It takes the same memory as before, but
+  before the Amiga takes its own and not after.
 - The power button opens the menu and closes it. Two presses no longer
   leave to the launcher: that is the last row, Leave.
 - Left and Right on Disk put the next or the last disk in DF0:, and the
@@ -55,11 +70,12 @@ disk are slots 1 to 3 of the four.
   all of the app (`tools/check-page-tail.py`): a build whose code ended 28
   bytes over a 64 KB page edge hung at its start. `STATE=1` beside
   `TEST=1` makes the save state test: a build that loads a copy of a
-  state by itself, writes what it found to the card and leaves
-  (`docs/development.md`).
+  state by itself, writes what it found to the card and leaves, one state
+  of its folder at each start (`docs/development.md`).
 
-Not yet: the list of files in place of the questions at the start, and
-going on where the Amiga was left.
+As before: the questions at the start keep their look (the common menu's
+list of files is not in their place), and the Amiga does not go on where
+it was left.
 
 How it was tested. By hand on the badge, by the owner on 2026-12-28: a test
 build of this menu ("yes works perfectly"). That build had the menu in
@@ -71,11 +87,17 @@ menu, a disk change by Left and Right, Save and Load, the lists of disks,
 hard disks, Kickstarts and machines, Port 1, the Keys page, Restart, Leave,
 and the day and time of a state. A release test build with a test's timer
 left to the launcher twice. On the PC: every page by the keys alone, by a
-gamepad alone and by a mouse alone (`hosttest/amenutest.sh`), and settings
-files as 0.16.4 writes them (`hosttest/compattest.sh`). Not tested on the
-badge by script: a gamepad and a mouse in the menu, the A1200, the CD32 and
-the CDTV with this menu, a hard disk, Other game, and a save state of 0.16.4
-in this version.
+gamepad alone and by a mouse alone (`hosttest/amenutest.sh`), settings
+files as 0.16.4 writes them (`hosttest/compattest.sh`), and the app's start
+as it is, each question by the keys alone, by a gamepad alone and by a
+mouse alone, with a gamepad plugged in and pulled out in the middle and
+with one that is silent until it is touched (`hosttest/starttest.sh`, 41
+cases). Not tested on the badge when this was written: the questions at the
+start by a gamepad or a mouse, and the USB host that starts before the
+first screen (the builds that ran on the badge started it after the Amiga).
+Not tested on the badge by script: a gamepad and a mouse in the menu, the
+A1200, the CD32 and the CDTV with this menu, a hard disk, Other game, and a
+save state of 0.16.4 in this version.
 
 ## 0.16.4
 

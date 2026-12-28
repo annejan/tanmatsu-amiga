@@ -118,6 +118,21 @@ Each list starts on the last choice. Up and Down choose. Enter goes to the
 next question; on the last one it starts the Amiga. Esc or the power button
 goes back to the launcher.
 
+A USB gamepad and a USB mouse answer the questions too, each alone:
+
+| | Keyboard | Gamepad | Mouse |
+|---|---|---|---|
+| Choose | Up, Down | D-pad or left stick | Wheel |
+| Go on, start | Enter or a space bar | Bottom button (A), or Start | Left button |
+| Back to the launcher | Esc, or the power button | Right button (B) | Right button |
+
+While a gamepad is in, a second line at the bottom of the screen shows its
+buttons. It may be plugged in while a question waits. A direction that is
+held comes again as in the menu, and stops at the end of the list. A
+button that is down when a question comes up is no answer until it was let
+go. A message of the app (no card, no Kickstart) goes away on any key, or
+on a button of the gamepad or the mouse.
+
 The fast RAM is a Zorro II autoconfig board. Kickstart 1.3 and 3.1 put it
 at $200000 and add it to the free memory: Workbench 3.1 shows about 2.4 MB
 or 4.5 MB of "other mem". Some old demos and games do not run with fast

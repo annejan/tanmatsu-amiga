@@ -20,6 +20,7 @@
 #include "bsp/input.h"
 #include "bsp/storage.h"
 #include "crashlog.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -33,6 +34,8 @@
 #include "port.h"
 #include "sdlog.h"
 #include "settings.h"
+#include "startask.h"
+#include "usb_hid.h"
 #include "views.h"
 
 static char const TAG[] = "main";
@@ -72,8 +75,18 @@ static bool      s_fb_made;
 static struct {
     const char* heading;
     const void* names;
+    const char* pad_footer;
     int         count, first, selected, top, rows;
 } s_list;
+
+// The USB gamepad and mouse on the screen that waits now (startask.h)
+static startask_t s_ask;
+
+static startask_act_t ask_look(void) {
+    tpk_menu_usb_t usb;
+    usb_hid_menu(&usb);
+    return startask_look(&s_ask, &usb, (uint32_t)(esp_timer_get_time() / 1000));
+}
 
 static bool screen_begin(pax_buf_t* fb, size_t* h_res, size_t* v_res) {
     bsp_display_color_format_t format = 0;
@@ -108,6 +121,15 @@ static bool screen_begin(pax_buf_t* fb, size_t* h_res, size_t* v_res) {
     return true;
 }
 
+// The second bottom line: the gamepad's buttons, while one is in (NULL: none)
+static void pad_line(pax_buf_t* fb, const char* pad_footer) {
+    const int y = pax_buf_get_height(fb) - 34;
+    pax_simple_rect(fb, 0xFF000000, 40, y, pax_buf_get_width(fb) - 40, 20);
+    if (pad_footer != NULL) {
+        pax_draw_text(fb, 0xFFA0A0A0, pax_font_sky_mono, 16, 48, y, pad_footer);
+    }
+}
+
 static void screen_end(pax_buf_t* fb, size_t h_res, size_t v_res, const char* footer) {
     pax_draw_text(fb, 0xFFA0A0A0, pax_font_sky_mono, 16, 48, pax_buf_get_height(fb) - 56, footer);
     bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(fb));
@@ -133,9 +155,11 @@ static void show_screen(const char* message, const char* footer) {
 }
 
 // heading: one line; text: lines below it (or NULL), the list under those;
-// footer: the keys. Drawing all of it takes 200-700 ms on the badge (PAX's
+// footer: the keys; pad_footer: the gamepad's buttons, under it (NULL: no
+// gamepad is in). Drawing all of it takes 200-700 ms on the badge (PAX's
 // text in the rotated picture): when only the selection moved within the
-// lines shown, only its old and its new line are drawn again.
+// lines shown, only its old and its new line are drawn again, and the
+// gamepad's line when a gamepad came or went.
 
 static void list_line(pax_buf_t* fb, char names[][NAME_MAX_LEN], int i, int selected, int top, int first) {
     char line[NAME_MAX_LEN + 4];
@@ -144,7 +168,7 @@ static void list_line(pax_buf_t* fb, char names[][NAME_MAX_LEN], int i, int sele
 }
 
 static void show_list(const char* heading, const char* text, char names[][NAME_MAX_LEN], int count, int selected,
-                      const char* footer) {
+                      const char* footer, const char* pad_footer) {
     pax_buf_t     fb    = {0};
     size_t        h_res = 0, v_res = 0;
     const int64_t t0    = esp_timer_get_time();
@@ -162,6 +186,10 @@ static void show_list(const char* heading, const char* text, char names[][NAME_M
             const int i = k == 0 ? old : selected;
             pax_simple_rect(&fb, 0xFF000000, 40, s_list.top + 34 * (i - s_list.first), pax_buf_get_width(&fb) - 40, 34);
             list_line(&fb, names, i, selected, s_list.top, s_list.first);
+        }
+        if (s_list.pad_footer != pad_footer) {
+            pad_line(&fb, pad_footer);
+            s_list.pad_footer = pad_footer;
         }
         bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&fb));
         bsp_display_wait(UINT32_MAX);
@@ -183,9 +211,11 @@ static void show_list(const char* heading, const char* text, char names[][NAME_M
         for (int i = first; i < count && i < first + rows; i++) {
             list_line(&fb, names, i, selected, top, first);
         }
+        pad_line(&fb, pad_footer);
         screen_end(&fb, h_res, v_res, footer);
-        s_list.heading  = heading;
-        s_list.names    = names;
+        s_list.heading    = heading;
+        s_list.names      = names;
+        s_list.pad_footer = pad_footer;
         s_list.count    = count;
         s_list.first    = first;
         s_list.selected = selected;
@@ -195,10 +225,18 @@ static void show_list(const char* heading, const char* text, char names[][NAME_M
     ESP_LOGI(TAG, "list drawn in %lu ms", (unsigned long)((esp_timer_get_time() - t0) / 1000));
 }
 
-// A message until a key, then back to the launcher
+// Back to the launcher, with the USB host stopped as the port stops it
+static void to_launcher(void) {
+    usb_hid_stop();
+    vTaskDelay(pdMS_TO_TICKS(50));  // (the host's own tasks take it down: the time they have when the port leaves)
+    bsp_device_restart_to_launcher();
+}
+
+// A message until a key, a button of a gamepad or of a mouse, then back to
+// the launcher
 static void fatal_message(const char* message) {
     ESP_LOGE(TAG, "%s", message);
-    show_screen(message, "Press any key to return to the launcher");
+    show_screen(message, "Press a key or a gamepad button to return to the launcher");
 #ifndef AMIGA_RELEASE
     sdlog_flush();
 #endif
@@ -208,7 +246,15 @@ static void fatal_message(const char* message) {
         // A key still down from before is released about now: not an answer
         vTaskDelay(pdMS_TO_TICKS(500));
         xQueueReset(queue);
-        while (xQueueReceive(queue, &event, portMAX_DELAY) == pdTRUE) {
+        startask_open(&s_ask);
+        for (;;) {
+            if (xQueueReceive(queue, &event, pdMS_TO_TICKS(10)) != pdTRUE) {
+                // No key: the gamepad and the mouse (what is down now is not a press)
+                if (ask_look() != STARTASK_NONE) {
+                    break;
+                }
+                continue;
+            }
             if (event.type == INPUT_EVENT_TYPE_KEYBOARD) {
                 break;
             }
@@ -224,14 +270,14 @@ static void fatal_message(const char* message) {
 #ifndef AMIGA_RELEASE
     sdlog_stop();
 #endif
-    bsp_device_restart_to_launcher();
+    to_launcher();
 }
 
 static void leave(void) {
 #ifndef AMIGA_RELEASE
     sdlog_stop();
 #endif
-    bsp_device_restart_to_launcher();
+    to_launcher();
 }
 
 #ifdef AMIGA_TEST_LEAVE
@@ -355,8 +401,13 @@ static int drop_cue_tracks(char names[][NAME_MAX_LEN], int count) {
 // The footers of the choosers: the last question starts the Amiga
 static const char FOOT_NEXT[]  = "Up and down to choose, Enter to go on, Esc to leave";
 static const char FOOT_START[] = "Up and down to choose, Enter to start, Esc to leave";
+// The line under them while a gamepad is in (60 letters fit the screen)
+static const char PAD_NEXT[]  = "Gamepad: D-pad or stick, A or Start to go on, B to leave";
+static const char PAD_START[] = "Gamepad: D-pad or stick, A or Start to start, B to leave";
 
 // The place of the chosen name, or -1 to leave. selected: the one to start on.
+// By the badge's keys (and a USB keyboard's), by a USB gamepad or by a USB
+// mouse: startask.h.
 static int choose(const char* heading, const char* text, char names[][NAME_MAX_LEN], int count, int selected,
                   const char* footer) {
     QueueHandle_t queue = NULL;
@@ -366,19 +417,45 @@ static int choose(const char* heading, const char* text, char names[][NAME_MAX_L
     if (selected < 0 || selected >= count) {
         selected = 0;
     }
-    show_list(heading, text, names, count, selected, footer);
+    const char* const pad_footer = footer == FOOT_START ? PAD_START : PAD_NEXT;
+    startask_open(&s_ask);
+    bool pad_in = s_ask.pad;  // a gamepad is in: its line shows
+    show_list(heading, text, names, count, selected, footer, pad_in ? pad_footer : NULL);
     vTaskDelay(pdMS_TO_TICKS(300));  // the key that started the app is not an answer
     xQueueReset(queue);
     bool moved = false;  // the selection moved since the last picture
     for (;;) {
         // A picture when no other key waits: a held key's repeats move the
         // line without one each
-        if (moved && uxQueueMessagesWaiting(queue) == 0) {
-            show_list(heading, text, names, count, selected, footer);
+        if ((moved || pad_in != s_ask.pad) && uxQueueMessagesWaiting(queue) == 0) {
+            pad_in = s_ask.pad;
+            show_list(heading, text, names, count, selected, footer, pad_in ? pad_footer : NULL);
             moved = false;
         }
         bsp_input_event_t event;
-        if (xQueueReceive(queue, &event, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(queue, &event, pdMS_TO_TICKS(10)) != pdTRUE) {
+            // No key: the gamepad and the mouse. A direction that is held
+            // stops at the end of the list; a new press goes round.
+            switch (ask_look()) {
+                case STARTASK_UP:
+                    if (selected > 0 || !s_ask.repeated) {
+                        selected = (selected + count - 1) % count;
+                        moved    = true;
+                    }
+                    break;
+                case STARTASK_DOWN:
+                    if (selected < count - 1 || !s_ask.repeated) {
+                        selected = (selected + 1) % count;
+                        moved    = true;
+                    }
+                    break;
+                case STARTASK_CHOOSE:
+                    return selected;
+                case STARTASK_BACK:
+                    return -1;
+                default:
+                    break;
+            }
             continue;
         }
         if (event.type == INPUT_EVENT_TYPE_ACTION && event.args_action.type == BSP_INPUT_ACTION_TYPE_POWER_BUTTON &&
@@ -455,7 +532,9 @@ void app_main(void) {
     // Never run, only there: it moves the end of the code off a 64 KB page edge. The bootloader does not map a last
     // page that holds at most 0x20 bytes, and the release build of 73c9e8e hung before app_main() for its last 28.
     // tools/check-page-tail.py stops a build that ends so again: change the size here.
+#ifdef __riscv  // (not in the test on the PC, hosttest/starttest.c)
     __asm__ volatile("j 1f\n.space 128\n1:");
+#endif
     const bool crashed = crashlog_pending();
 #ifdef AMIGA_RELEASE
     // A release build keeps no crash report: after a crash, back to the launcher
@@ -484,6 +563,10 @@ void app_main(void) {
         bsp_device_restart_to_launcher();
         return;
     }
+    // The USB host before the first screen: a gamepad, a mouse or a USB
+    // keyboard answers the questions like the badge's keys. It takes its
+    // memory here, before the card and before the Amiga, in every run.
+    usb_hid_start();
 #ifdef AMIGA_TEST_LEAVE
     xTaskCreate(test_leave_task, "test-leave", 2048, NULL, 5, NULL);
 #endif
@@ -502,6 +585,14 @@ void app_main(void) {
                              BUILD_NAME, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
                              tm.tm_sec);
         xTaskCreate(state_test_watch_task, "state-watch", 6144, NULL, 5, NULL);
+        usb_hid_cost_t usb;
+        if (usb_hid_cost(&usb)) {
+            port_state_test_note("USB host: started in %d ms before the card; it took %d bytes of internal memory "
+                                 "and %d of PSRAM, free after it %d and %d",
+                                 usb.ms, usb.internal, usb.psram, usb.internal_free, usb.psram_free);
+        } else {
+            port_state_test_note("USB host: it did not start");
+        }
     }
 #endif
 #ifndef AMIGA_RELEASE
@@ -514,6 +605,16 @@ void app_main(void) {
         localtime_r(&now, &tm);
         ESP_LOGI(TAG, "clock: %04d-%02d-%02d %02d:%02d:%02d, time zone %s", tm.tm_year + 1900, tm.tm_mon + 1,
                  tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, s_zone[0] != '\0' ? s_zone : "not set: UTC");
+    }
+    {
+        usb_hid_cost_t usb;
+        if (usb_hid_cost(&usb)) {
+            ESP_LOGI(TAG, "USB host: started in %d ms before the card; it took %d bytes of internal memory and %d of "
+                          "PSRAM, free after it %d and %d",
+                     usb.ms, usb.internal, usb.psram, usb.internal_free, usb.psram_free);
+        } else {
+            ESP_LOGW(TAG, "USB host: it did not start");
+        }
     }
     crashlog_report();
     crashlog_report_stall();
@@ -684,7 +785,7 @@ void app_main(void) {
 #ifdef AMIGA_TEST_STATE
     if (ask_all) {
         // (the questions would wait for a player)
-        port_state_test_note("cannot start: %s", !had_settings ? "no state to take the choices from"
+        port_state_test_note("cannot start: %s", !had_settings ? "no state to take the choices from (the line above)"
                                                  : rom < 0     ? "the state's Kickstart is not in " PORT_DIR
                                                                : s_message);
         leave();
@@ -858,6 +959,23 @@ void app_main(void) {
         .build      = BUILD_NAME,
     };
     screens_done();  // the port draws on the panel itself
+    // A button that answered the last question is not the Amiga's fire
+    // button until it was let go
+    usb_hid_menu_closed();
+#if !defined(AMIGA_RELEASE) || defined(AMIGA_TEST_STATE)
+    // What the Amiga finds, with the USB host and what is plugged in served
+    {
+        const unsigned internal = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        const unsigned psram    = (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        const unsigned largest  = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        ESP_LOGI(TAG, "before the Amiga starts: internal memory %u free, PSRAM %u free, largest block %u", internal,
+                 psram, largest);
+#ifdef AMIGA_TEST_STATE
+        port_state_test_note("before the Amiga starts: internal memory %u free, PSRAM %u free, largest block %u",
+                             internal, psram, largest);
+#endif
+    }
+#endif
     port_run(&config, s_message, sizeof(s_message));
     fatal_message(s_message);
 }
