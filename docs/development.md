@@ -342,6 +342,16 @@ hosttest/statetest.sh dd <kickstart 3.1> <Desert Dream A> <Desert Dream B> 512 5
   number of frames and a state of an older layout as arguments, it also
   loads that state into the running machine: it must be refused as "from
   an older version" and the run must go on as without it.
+- `padmousetest` checks the gamepad's right stick as the mouse. It builds
+  `usb_hid.c` as it is, with `padmouse.c` and a stand-in USB host and
+  clock. Nothing moves in the dead zone, with a stick that rests off the
+  middle, or with an axis that rests at an end (a trigger). Full tilt gives
+  the same counts in 1.5 s at 100, 50 and 25 frames a second and in every
+  direction, and a diagonal is no faster. It checks the buttons on each
+  numbering of a pad, the CD32's shoulders, a tap between two frames, what
+  is held through the menu, a pad that is pulled out, and port 1 as a
+  joystick. The speed comes from a measurement: Workbench 3.1 moves its
+  pointer one pixel of 640 for a count (`HT_MOUSE` of `hosttest.c`).
 - `drawtest` checks the rule of the draw rate auto: step by step, and on
   frame times shaped like the ones measured on the badge (Desert Dream's
   heavy parts at 88 to 96 %, a heavy part followed by one at full speed,

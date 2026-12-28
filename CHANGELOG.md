@@ -33,6 +33,16 @@ slots 1 to 3 of the four.
   it is touched. The messages for a missing card or Kickstart go away on a
   button too. The keys do what they did. Before, a gamepad did nothing
   until the Amiga ran.
+- A USB gamepad's right stick is the Amiga's mouse, beside a USB mouse: slow
+  near the middle, the Workbench screen across in about 1.5 seconds at full
+  tilt, the same at any frame rate. The right stick pressed in is the left
+  mouse button, the left stick pressed in the right one. On the A500, the
+  A1200 and the CDTV the right shoulder buttons are the left mouse button
+  too and the left shoulder buttons the right one; on the CD32 they stay
+  its pad's. With "Port 1: joystick" the stick does nothing. The left stick
+  and the D-pad are the joystick as before.
+- A tap on a gamepad's fire button or on a USB mouse's button that was over
+  between two frames no longer stays down until the device's next report.
 - The USB host starts before the first screen. Up to 0.16.4 it started
   three seconds after the Amiga. It takes the same memory as before, but
   before the Amiga takes its own and not after.

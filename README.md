@@ -283,13 +283,25 @@ keyboard they work: Caps Lock is Caps Lock, F11 and Insert give Help, and
 Delete gives Del.
 
 A USB mouse is the Amiga's mouse in port 1. A USB gamepad is the joystick
-in port 2.
+in port 2: its D-pad or its left stick, and any of its first four buttons
+is fire.
+
+The gamepad's right stick is the mouse too, beside a USB mouse. A small
+tilt moves the pointer slowly, for exact pointing; at full tilt it crosses
+the Workbench screen in about 1.5 seconds. Nothing moves near the middle of
+the stick. The right stick pressed in is the left mouse button, and the left
+stick pressed in is the right one. On the A500, the A1200 and the CDTV the
+right shoulder buttons are the left mouse button too, and the left shoulder
+buttons the right one (buttons 5 to 8 on most pads); on the CD32 the
+shoulders are its pad's. The stick's rest is where it lies when the pad is
+plugged in, so leave the right stick alone then: a stick that rests a little
+off the middle does not make the pointer creep.
 
 "Port 1" in the menu's Options puts a joystick in port 1 in place of the mouse.
 The badge's keys (the arrow keys, left space fire, middle space the second
 button) are then that joystick, and the USB gamepad stays the joystick in
 port 2: two players, or a game that reads its joystick in port 1. The mouse
-does nothing then. The setting stays for the next start (`port1=` in
+does nothing then, and neither does the gamepad's right stick. The setting stays for the next start (`port1=` in
 `amiga500.cfg`).
 
 On the CD32 the joystick in port 2 is the CD32's pad. The badge's keys:
