@@ -2219,8 +2219,8 @@ bool port_state_test_choices(settings_t* last) {
         closedir(dir);
     }
     if (found == 0) {
-        port_state_test_note("no state: %s in " PORT_STATES,
-                             dir != NULL ? "no file whose name ends in -1.ast" : "cannot open the folder");
+        port_state_test_note("no state: %s " PORT_STATES,
+                             dir != NULL ? "no file whose name ends in -1.ast in" : "cannot open the folder");
         return false;
     }
     char path[160];
@@ -2272,19 +2272,24 @@ static bool state_test_step(void) {
     static uint32_t at;
     static int64_t  t0;
     if (phase == 0 && s_frames >= STATE_TEST_START) {
+        // (the line first: its write must not share the card with the load)
         char        path[160];
         struct stat st = {0};
         state_path(0, path, sizeof(path));
         const bool there = stat(path, &st) == 0;
-        t0               = esp_timer_get_time();
-        if (ask(REQ_LOAD, 0, 0, 0, 0)) {
-            port_state_test_note("load: slot 1 asked at frame %lu: %s, %ld bytes%s", (unsigned long)s_frames, path,
-                                 (long)st.st_size, there ? "" : " (NOT there)");
-            phase = 1;
-        }
-        return phase == 1;
+        port_state_test_note("load: slot 1 asked at frame %lu: %s, %ld bytes%s", (unsigned long)s_frames, path,
+                             (long)st.st_size, there ? "" : " (NOT there)");
+        phase = 1;
+        return false;
     }
     if (phase == 1) {
+        t0 = esp_timer_get_time();
+        if (ask(REQ_LOAD, 0, 0, 0, 0)) {
+            phase = 2;
+        }
+        return phase == 2;
+    }
+    if (phase == 2) {
         const int a = answer();
         if (a == ANSWER_NONE) {
             return true;
@@ -2293,10 +2298,10 @@ static bool state_test_step(void) {
         port_state_test_note("load: slot 1 %s in %lu ms%s%s", a == ANSWER_OK ? "OK" : "FAILED",
                              (unsigned long)((esp_timer_get_time() - t0) / 1000), a == ANSWER_OK ? "" : ": ",
                              a == ANSWER_OK ? "" : s_req_message);
-        phase = a == ANSWER_OK ? 2 : 3;
+        phase = a == ANSWER_OK ? 3 : 4;
         return false;
     }
-    if (phase == 2 && s_frames >= at + STATE_TEST_AFTER) {
+    if (phase == 3 && s_frames >= at + STATE_TEST_AFTER) {
         amiga_status_t status;
         amiga_get_status(&status);
         const int w = s_shown_w, h = s_shown_h;
@@ -2309,11 +2314,11 @@ static bool state_test_step(void) {
         port_state_test_note("after: %lu frames since the load, PC %06lx, the 68000 %s; picture %d x %d %s",
                              (unsigned long)(s_frames - at), (unsigned long)status.pc,
                              status.halted ? "HALTED" : "runs", w, h, ok ? "written" : "NOT written");
-        phase = 3;
+        phase = 4;
         return false;
     }
-    if (phase == 3) {
-        phase = 4;
+    if (phase == 4) {
+        phase = 5;
         port_state_test_note("leaving");
         leave();
     }
