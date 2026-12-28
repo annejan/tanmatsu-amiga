@@ -2,6 +2,7 @@
 #
 #   make build DEVICE=tanmatsu [RELEASE=1]     patches core/ first (tools/get-core.sh)
 #   make build DEVICE=tanmatsu RELEASE=1 TEST=1  a test build beside the released app (test.amiga)
+#   make build DEVICE=tanmatsu RELEASE=1 TEST=1 LEAVE=20  the same, and it leaves by itself after 20 s
 #   make install DEVICE=tanmatsu [RELEASE=1]   into AppFS, over badgelink
 #   make install-sd DEVICE=tanmatsu [RELEASE=1]  onto the SD card, over badgelink
 #   make uninstall-appfs                       the launcher's AppFS copy away (after install-sd)
@@ -46,6 +47,18 @@ APP_SLUG := test.amiga
 APP_TITLE := Amiga menu test
 VARIANT := -test$(VARIANT)
 endif
+# LEAVE=<seconds>, with TEST=1: a test build that leaves by itself. After so
+# many seconds the power button's event goes to the question that waits, and
+# the app leaves by its own way. A release build has no script, so with
+# nobody at the badge this is its only way out without a key. In a build
+# folder of its own; never a build for a player.
+LEAVE ?= 0
+ifneq ($(LEAVE), 0)
+ifneq ($(TEST), 1)
+$(error LEAVE=$(LEAVE) is for a test build: add TEST=1)
+endif
+VARIANT := $(VARIANT)-leave
+endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)
 FAT ?= 0
@@ -75,7 +88,7 @@ else
 $(error "The Amiga emulator only runs on the Tanmatsu: DEVICE=tanmatsu")
 endif
 
-IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE) -DAMIGA_TEST=$(TEST)
+IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DAMIGA_RELEASE=$(RELEASE) -DAMIGA_TEST=$(TEST) -DAMIGA_TEST_LEAVE=$(LEAVE)
 
 #####
 

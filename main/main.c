@@ -234,6 +234,26 @@ static void leave(void) {
     bsp_device_restart_to_launcher();
 }
 
+#ifdef AMIGA_TEST_LEAVE
+// A test of the way out with nobody at the badge (make ... TEST=1 LEAVE=20):
+// after so many seconds the power button's event goes into the input queue,
+// and the question that waits takes it as it takes the button. A release
+// build has no script and no log, so the launcher that answers again is the
+// whole result.
+static void test_leave_task(void* arg) {
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(AMIGA_TEST_LEAVE * 1000));
+    QueueHandle_t queue = NULL;
+    if (bsp_input_get_queue(&queue) == ESP_OK) {
+        bsp_input_event_t event = {.type = INPUT_EVENT_TYPE_ACTION};
+        event.args_action.type  = BSP_INPUT_ACTION_TYPE_POWER_BUTTON;
+        event.args_action.state = true;
+        xQueueSend(queue, &event, 0);
+    }
+    vTaskDelete(NULL);
+}
+#endif
+
 // ---- Files ----
 
 static esp_err_t mount_sd_card(void) {
@@ -447,6 +467,9 @@ void app_main(void) {
         bsp_device_restart_to_launcher();
         return;
     }
+#ifdef AMIGA_TEST_LEAVE
+    xTaskCreate(test_leave_task, "test-leave", 2048, NULL, 5, NULL);
+#endif
     if (mount_sd_card() != ESP_OK) {
         fatal_message("No SD card found.\n\nPut a Kickstart ROM and disk images in\n" FOLDER " on the SD card.");
         return;

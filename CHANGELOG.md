@@ -6,7 +6,11 @@ emulator from 0.6.0.
 
 ## Not released: the common menu (test build `test.amiga`)
 
-A test version, on the branch `menu`. It has not run on a badge yet.
+A test version, on the branch `menu`. Its debug build has run on a badge
+by script, with nobody at the badge (2026-12-28: every row of the main
+menu, a disk change, Save, Load and Leave). Its release build has only
+been started there: no key was pressed, and nobody has left it by its own
+way yet.
 
 - The menu is the common menu of the emulators for the Tanmatsu (the port
   kit's `tpk_menu`), with the Amiga's rows: Back to the game, Disk, Save,
