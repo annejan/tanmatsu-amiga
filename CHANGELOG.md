@@ -9,8 +9,9 @@ emulator from 0.6.0.
 A test version, on the branch `menu`. Its debug build has run on a badge
 by script, with nobody at the badge (2026-12-28: every row of the main
 menu, a disk change, Save, Load and Leave). Its release build has only
-been started there: no key was pressed, and nobody has left it by its own
-way yet.
+been started there, with no key pressed. A release build with a test's
+timer (`LEAVE=20`) left from its first question twice, and the launcher
+came back; nobody has left the release build by hand yet.
 
 - The menu is the common menu of the emulators for the Tanmatsu (the port
   kit's `tpk_menu`), with the Amiga's rows: Back to the game, Disk, Save,
