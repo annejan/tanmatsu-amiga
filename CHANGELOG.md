@@ -6,7 +6,7 @@ emulator from 0.6.0.
 
 ## 0.17.0
 
-Prepared on 2026-12-28. Not released yet.
+Released on 2026-12-29.
 
 Version 0.17.0 has a new menu: the common menu of the emulators for the
 Tanmatsu. A USB gamepad or a USB mouse can each do all of it, and the power
