@@ -6,12 +6,12 @@ emulator from 0.6.0.
 
 ## 0.17.1
 
-Prepared on 2026-12-30, not released yet.
+Released on 2026-12-30.
 
 Version 0.17.1 repairs short presses of a USB gamepad and clicks of a USB
 mouse that were lost in the menu and in the questions at the start. The
 choices, the save states and the CD32's and the CDTV's memory are as in
-0.17.0. This version did not run on a badge when this was written.
+0.17.0.
 
 - A short press of a gamepad's button and a click of the mouse are no
   longer lost in the menu. A press that began and ended while the app read
@@ -50,12 +50,12 @@ and by a mouse alone, the start (44 cases), the right stick as the mouse
 (248 checks), and the choices that 0.16.4 and 0.17.0 write. The tests of
 the emulator's core on the PC (the machines, save states, packed disks)
 were not run again: nothing that they build changed. By hand on a Tanmatsu,
-by the owner on 2026-12-30, in the Mega Drive app with the same port kit and the
-kit's own door, not in this app: two quick taps of the gamepad while a
+by the owner on 2026-12-30, this version: quick taps in the questions at the
+start and quick clicks in the menu; no fault was named. The same port kit in
+the Mega Drive app, with the kit's own door: two quick taps of the gamepad while a
 folder loads, the menu opened with a button held, back to the game, and a
-click of the mouse; all four were good. Not tested: this version on a
-badge, by hand or by script; a gamepad with twelve buttons in Sony's order
-(the kit's test on the PC only).
+click of the mouse; all four were good. Not tested on a badge: a
+gamepad with twelve buttons in Sony's order (the kit's test on the PC only).
 
 ## 0.17.0
 
