@@ -4,6 +4,59 @@ The versions of the Amiga emulator for Tanmatsu, the newest first.
 The app was called Amiga 500 Plus from 0.3.1 to 0.5.0, and Amiga
 emulator from 0.6.0.
 
+## 0.17.1
+
+Prepared on 2026-12-30, not released yet.
+
+Version 0.17.1 repairs short presses of a USB gamepad and clicks of a USB
+mouse that were lost in the menu and in the questions at the start. The
+choices, the save states and the CD32's and the CDTV's memory are as in
+0.17.0. This version did not run on a badge when this was written.
+
+- A short press of a gamepad's button and a click of the mouse are no
+  longer lost in the menu. A press that began and ended while the app read
+  a folder (the lists of disks, hard disks and Kickstarts) or drew a page
+  was gone before, and one that was still held then did nothing.
+- The same in the questions at the start: a press or a click while the
+  next question's screen is drawn now answers that question. The button
+  that answered the question before, still down or let go meanwhile, is no
+  answer, as before.
+- The cause was in the app's own door from USB to the menu
+  (`components/port/usb_hid.c`, `usb_hid_menu()`): it read the gamepad as
+  it is now, so what happened between two looks was gone. It now takes the
+  changes one by one from the port kit (`badge_hid_look()`, new in the
+  kit's 0.3.1). The Amiga reads the gamepad and the mouse as before.
+- A gamepad that numbers its twelve buttons in Sony's order, such as a
+  Logitech F310 in its D mode, has the right names for its buttons now: the
+  bottom button chooses in the menu, and the sticks pressed in and the
+  shoulder buttons are the mouse buttons that 0.17.0 describes. Every other
+  gamepad is read as before.
+- The licence file has the notice of the motion sensor's driver BMI270
+  (Nicolai Electronics and Bosch Sensortec, BSD-3-Clause), which the board
+  support puts into every app.
+- The port kit is at version 0.3.1 (it was at a commit before its 0.1.0).
+
+How it was tested. On the PC, `hosttest/looktest.c` (new): the app's
+`usb_hid.c` and `startask.c` as they are, with the port kit's own USB code
+and its own menu, a clock and a player whose reports come in while the app
+is busy. With the door of 0.17.0 it fails 7 of its 20 checks: taps while a
+folder is read and while a slow page is drawn, a press that is still held
+at the first look, a click while a folder is read, and taps and a click
+while the next question's screen is drawn. With this version all 20 pass,
+and what the Amiga read is still not the menu's, nor the other way round.
+The tests on the PC that use the menu, the start or the USB code pass as
+for 0.17.0: every page of the menu by the keys alone, by a gamepad alone
+and by a mouse alone, the start (44 cases), the right stick as the mouse
+(248 checks), and the choices that 0.16.4 and 0.17.0 write. The tests of
+the emulator's core on the PC (the machines, save states, packed disks)
+were not run again: nothing that they build changed. By hand on a Tanmatsu,
+by the owner on 2026-12-30, in the Mega Drive app with the same port kit and the
+kit's own door, not in this app: two quick taps of the gamepad while a
+folder loads, the menu opened with a button held, back to the game, and a
+click of the mouse; all four were good. Not tested: this version on a
+badge, by hand or by script; a gamepad with twelve buttons in Sony's order
+(the kit's test on the PC only).
+
 ## 0.17.0
 
 Released on 2026-12-29.
