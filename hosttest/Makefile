@@ -6,7 +6,7 @@
 #   make hosttest (or make -C hosttest -j8 after tools/get-core.sh)
 #                                   the five builds, keystest, statstest,
 #                                   amenutest, starttest, statelayout, settingstest, drawtest, gapfadetest
-#                                   and padmousetest
+#                                   padmousetest and looktest
 #   hosttest/run.sh ...             see run.sh
 #   hosttest/restart.sh ...         see restart.sh
 #   hosttest/statetest.sh ...       see statetest.sh
@@ -44,7 +44,7 @@ PAX_LIB := $(B)/pax/libpax_gfx.a
 PAX_INC := -I$(PAX)/core/include -I$(PAX)/core/src/ptq/src
 
 all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest $(B)/statstest \
-     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest $(B)/gapfadetest $(B)/padmousetest
+     $(B)/settingstest $(B)/drawtest $(B)/cdimagetest $(B)/gapfadetest $(B)/padmousetest $(B)/looktest
 	mkdir -p $(B)/out $(B)/out/cd
 	$(B)/cdimagetest $(B)/out/cd
 	$(B)/keystest
@@ -56,6 +56,7 @@ all: $(B)/ht-up $(B)/ht-tune $(B)/ht-fix $(B)/ht-pre40 $(B)/ht-app $(B)/keystest
 	$(B)/drawtest
 	$(B)/gapfadetest
 	$(B)/padmousetest
+	$(B)/looktest
 
 $(B)/.trees: $(HERE)mktrees.sh $(wildcard $(PROJ)/patches/*.diff) $(HERE)ref/hang-fix-original.diff $(PROJ)/core/.patched
 	$(HERE)mktrees.sh
@@ -120,6 +121,25 @@ $(B)/padmousetest: $(HERE)padmousetest.c $(PORT)/padmouse.c $(PORT)/padmouse.h $
 	    -I$(PROJ)/port-kit/components/tpk_badge_hid/include -I$(PROJ)/port-kit/components/tpk_menu/include \
 	    -I$(PORT) -I$(PROJ)/core/esp32ami/components/amiga/include \
 	    -o $@ $(HERE)padmousetest.c $(PORT)/usb_hid.c $(PORT)/padmouse.c -lm
+
+# usb_hid.c and startask.c as they are, with the port kit's own USB code and
+# menu and the kit's stand-ins for ESP-IDF (port-kit/test/stubs), as the
+# kit's test_look.c is built. The linker drops what starts the USB host.
+KIT      := $(PROJ)/port-kit
+MANAGED  := $(PROJ)/managed_components
+$(B)/looktest: $(HERE)looktest.c $(PORT)/usb_hid.c $(PORT)/usb_hid.h $(PORT)/startask.c $(PORT)/startask.h $(PORT)/padmouse.c \
+               $(KIT)/components/tpk_badge_hid/src/badge_hid_host.c $(wildcard $(KIT)/components/tpk_menu/src/*.[ch])
+	mkdir -p $(B)
+	$(CC) -std=gnu17 -O1 -g -D_GNU_SOURCE $(WARN) -Werror -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-function \
+	    -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
+	    -DESP_LOG_WARN=2 -DESP_LOG_ERROR=1 '-Desp_log_level_set(tag,level)=((void)0)' \
+	    -I$(KIT)/test/stubs -iquote $(MANAGED)/espressif__usb_host_hid/include -I$(MANAGED)/badgeteam__hid-host/include \
+	    -I$(MANAGED)/badgeteam__badge-bsp -I$(KIT)/components/tpk_badge_hid/include -I$(KIT)/components/tpk_badge_hid/src \
+	    -I$(KIT)/components/tpk_menu/include -I$(KIT)/components/tpk_menu/src \
+	    -I$(PORT) -I$(PROJ)/core/esp32ami/components/amiga/include \
+	    -o $@ $(HERE)looktest.c $(PORT)/usb_hid.c $(PORT)/startask.c $(PORT)/padmouse.c \
+	    $(KIT)/components/tpk_menu/src/tpk_menu.c $(KIT)/components/tpk_menu/src/tpk_menu_draw.c \
+	    $(KIT)/components/tpk_menu/src/tpk_menu_font.c -lm
 
 $(B)/gapfadetest: $(HERE)gapfadetest.c $(PORT)/gapfade.c $(PORT)/gapfade.h
 	mkdir -p $(B)

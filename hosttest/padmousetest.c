@@ -64,6 +64,11 @@ void badge_hid_take_state(badge_hid_state_t* out, bool mouse, bool gamepad) {
         host.gamepad_pressed = host.gamepad_released = 0;
     }
 }
+// (the menu's look: this stand-in keeps no presses; hosttest/looktest.c has
+// the port kit's own)
+void badge_hid_look(badge_hid_state_t* out) {
+    badge_hid_take_state(out, true, true);
+}
 esp_err_t badge_hid_init(QueueHandle_t queue) {
     (void)queue;
     return ESP_OK;

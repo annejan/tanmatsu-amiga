@@ -285,8 +285,11 @@ void usb_hid_menu(tpk_menu_usb_t* usb) {
     if (!s_started) {
         return;
     }
+    // badge_hid_look(), not badge_hid_take_state(): the menu and the start's
+    // questions look seldom while a page is drawn or a folder is read, and
+    // a press that began and ended in between must still come
     badge_hid_state_t state;
-    badge_hid_take_state(&state, true, true);
+    badge_hid_look(&state);
     usb->pad    = state.gamepad_seen;
     usb->report = state.gamepad;
     if (state.mouse_seen) {

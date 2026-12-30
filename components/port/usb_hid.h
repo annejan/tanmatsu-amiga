@@ -71,7 +71,10 @@ bool usb_hid_poll_stick(bool mouse, int* dx, int* dy, uint8_t* buttons);
 bool usb_hid_menu_wanted(tpk_device_t* by);
 
 // While the menu shows: the gamepad and the mouse for the menu
-// (tpk_menu_port_usb()). Without one, all of *usb is zero.
+// (tpk_menu_port_usb()). Without one, all of *usb is zero. The gamepad is
+// the next change of what is down that no call had yet (the port kit's
+// badge_hid_look()): a press that began and ended between two calls, while
+// a page was drawn or a folder read, still comes. hosttest/looktest.c.
 void usb_hid_menu(tpk_menu_usb_t* usb);
 
 // The menu has closed: how far the mouse went in it is not the Amiga's, and
